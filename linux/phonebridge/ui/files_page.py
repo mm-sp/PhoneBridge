@@ -362,6 +362,9 @@ class FilesPage(Gtk.Box, LoadingMixin):
         for path in paths:
             if path.is_file():
                 self._send_one(fingerprints[0], path, dest)
+            else:   # a dropped folder, or a file that went away: say so rather than send nothing in silence
+                why = "folders can't be sent; choose the files in it" if path.is_dir() else "file not found"
+                self._transfer_row(f"skipped:{path}", path.name, f"Failed: {why}", incoming=False)
         self._stack.set_visible_child_name("transfers")
 
     def _mark_sent(self, key: str) -> bool:

@@ -114,6 +114,15 @@ def main():
         page.on_phone_failed("unknown", "x")
         check("…and stays failed", subtitle("out:1.0:data.jpg").startswith("Failed"))
 
+        # dropped things that aren't files are explained, not silently ignored
+        (tmp / "A folder").mkdir()
+        page._send_paths([tmp / "A folder", tmp / "gone.txt"])
+        check("a dropped folder says it can't be sent",
+              subtitle(f"skipped:{tmp / 'A folder'}") == "Failed: folders can't be sent; choose the files in it")
+        check("…and so does a file that no longer exists", subtitle(f"skipped:{tmp / 'gone.txt'}") == "Failed: file not found")
+        page._send_paths([tmp / "A folder"])
+        check("dropping it again adds no second row", sum(k.startswith("skipped:") for k in page._transfer_rows) == 2)
+
         # a running upload from the phone: partial file + registered inbound transfer
         async def setup():
             inb = file_transfer._Inbound(payload={"size": 10}, device_fp="aaaa", dest_dir=tmp, part_path=tmp / ".pb-x.part", offset=0)

@@ -5,6 +5,7 @@ import os
 import shutil
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -15,8 +16,9 @@ import gi  # noqa: E402
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw  # noqa: E402
+from gi.repository import Adw, GLib  # noqa: E402
 
+from phonebridge.ui.loading import LoadingBar  # noqa: E402
 from phonebridge.ui.photos_page import PAGE_SIZE, PhotosPage  # noqa: E402
 
 PASS = FAIL = 0
@@ -67,6 +69,27 @@ def main():
         page.on_shown()
         answer(page, 0, 2, 2)
         check("a phone with fewer photos replaces the old grid", tiles(page) == 2)
+
+        # The loading bar every tab uses goes away shortly after an answer, but not if it is needed again by then.
+        def wait(seconds: float) -> None:
+            end = time.monotonic() + seconds
+            while time.monotonic() < end:
+                GLib.MainContext.default().iteration(False)
+                time.sleep(0.005)
+
+        bar = LoadingBar("photos")
+        bar.start(), bar.done()
+        wait(0.45)
+        check("after an answer the loading bar goes away", not bar.get_reveal_child())
+        for what, again in (("a new request", lambda: bar.start()), ("progress", lambda: bar.progress(1, 2)),
+                            ("a refusal", lambda: bar.refused("not allowed"))):
+            bar.start(), bar.done()
+            again()
+            wait(0.45)
+            check(f"{what} right after an answer keeps the bar on screen", bar.get_reveal_child())
+        bar.start(), bar.done(), bar.done()
+        wait(0.45)
+        check("two answers in a row still hide it", not bar.get_reveal_child())
         app.quit()
 
     app.connect("activate", run)
