@@ -218,8 +218,10 @@ info="phonebridge-v4|rekey|<generation>")`. The exporter is unchanged for the se
   `emergency`, `app_stopped`). A link that ends without one is recorded as *abrupt* (reset or truncation).
 * **Identity rotation.** `identity.rotate {new_pub, sig}` where `sig = Ed25519_old("phonebridge-v4|rotate|<fp>|<new_pub>")`
   is accepted in either direction; the receiver replies `identity.rotated {new_pub}`. The PC keeps a rotated phone's previous
-  key acceptable until the phone signs in with the new one, and signs a phone's handshake with the PC key that phone last
-  acknowledged (so an offline phone is never locked out); a PC rotation notice is sent right after such a handshake.
+  key acceptable until the phone signs in with the new one (and, while the phone still signs in with the previous key,
+  repeats `identity.rotated` after each handshake in case the first one was lost), and signs a phone's handshake with the
+  PC key that phone last acknowledged (so an offline phone is never locked out); a PC rotation notice is sent right after
+  such a handshake.
 * **Cancelling transfers.** `file.cancel {transfer_id}` (either direction) stops the stream, closes the data connection and
   deletes the receiver's partial download. Partial downloads are private (PC: 0600; phone: app-private storage, copied into
   the shared folder only after the SHA-256 check) and partials older than 7 days are purged.
@@ -354,7 +356,7 @@ with `ch` set to `file`/`video` and `payload` holding raw bytes directly
 | `notification.action` (extended) | pc→phone | `action_id`: `dismiss`, `dismiss_all`, `open`, `reply` (+`reply_text`), or `action:<index>` |
 | `sms.thread_list` (extended) | phone→pc | threads add `name` (contact), `count` |
 | `sms.thread_messages` (extended) | phone→pc | adds `address, name`; messages add `status: ok\|sending\|failed` |
-| `sms.sent` | phone→pc | `{thread_id, address}` after an `sms.send` |
+| `sms.sent` | phone→pc | `{thread_id, address}` after an `sms.send`, once the phone's radio has confirmed every part. If sending fails the phone sends `error {message, sms_address, reason}` instead; with no answer from the radio it sends neither |
 | `calls.history_request` | pc→phone | `{limit}` |
 | `calls.history` | phone→pc | `{calls:[{number, name, type: incoming\|outgoing\|missed\|rejected\|blocked\|voicemail, ts, duration}]}` — also pushed after every call ends |
 | `contacts.list_request` | pc→phone | `{}` |

@@ -1,6 +1,21 @@
 # Changelog
 
 ## 1.5.0 - unreleased
+- Identity rotation on the phone: if the PC's acknowledgement is lost (the link drops at that moment), the PC now repeats it at the next connection, so the phone switches to its new key instead of being refused once the old key's 7-day grace period ends.
+- Pairing: the "Pair a device" dialog keeps accepting phones over Wi-Fi (and Bluetooth) after it swaps in a new code. Every other code could not be reached ("Wi-Fi pairing unavailable: address already in use"), because the previous code's listener still held the port.
+- Android: a file picked on the phone to send to the PC whose size the holding app does not give is now explained instead of silently skipped.
+- Messages: older messages loaded in a conversation stay on screen when a new text or picture message refreshes it; "New message" no longer carries the previous conversation's messages over (they reappeared under the new recipient once the text was answered).
+- Android privacy: "Hide sensitive notifications" now also hides messages worded like "Your code is 482913", "482913 is your … code" or "Your PIN is 4821", which reached the PC with their text.
+- Loading bars: a request made just after the previous answer no longer loses its progress bar.
+- Files tab: dropping a folder (or a file that is gone) now says it can't be sent instead of doing nothing.
+- Texting from the PC: a text is marked as sent only once the phone's radio confirms it. No service, airplane mode or another failure is now reported on the PC with the reason, instead of looking sent.
+- Audit ledger: an unusable `anchor.json` no longer leaves the PC app without any audit ledger; the Security page says when the anchors could not be checked (service unreachable), and a malformed anchor answer is reported as a failed verification instead of breaking the page.
+- Video over UDP: a lost frame is no longer reported to the phone twice, and the replay protection now forgets the oldest retired stream first.
+- Phone-to-PC screen view: ending the share from the PC's desktop, or a capture that fails, is now reported on the phone instead of leaving a frozen picture; touch and typing alone cannot reopen the share for 30 s.
+- Clipboard: copying the same text or picture again after something else (a picture, files, a password) now syncs it again; the phone no longer receives old text that has left the PC clipboard.
+- Clipboard: a picture from the phone is no longer sent straight back to it, is placed on the PC clipboard also without the background helper, and a picture that cannot be read is reported instead of "Copied".
+- Android clipboard: a picture is only ever sent as a picture (opening the app again could replace the PC clipboard with its `content://` address), and what the PC put on the phone's clipboard is no longer sent back to it.
+- PC files on the phone: browsing and downloading work when the PC's home folder is reached through a symbolic link, and an invalid path no longer disconnects the phone.
 - Android privacy: tapping Deny on an "Ask" prompt (messages, calls, notifications, clipboard) now also stops the phone sending that data by itself until the PC disconnects.
 - Android: pairing with another PC while connected now switches to it at once (the phone used to stay linked to the old PC while showing the new one as paired).
 - Android: a notification reply typed on the PC that cannot be delivered (the notification is gone) is now reported instead of looking sent.
