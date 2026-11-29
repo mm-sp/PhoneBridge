@@ -213,23 +213,29 @@ def listening_ports() -> list[dict]:
 # --------------------------------------------------------------------------- files
 
 
-def _inside_home_visible(target: Path) -> bool:
-    """True if `target` (already resolved) is HOME or below it with no hidden (dot) component.
-    Keeps ~/.ssh, ~/.gnupg, ~/.config/phonebridge (keys!), browser profiles etc. out of reach even
-    though a symlink or a typed path could name them; the listing already hides dotfiles."""
-    if target == HOME:
-        return True
-    if HOME not in target.parents:
-        return False
-    return not any(part.startswith(".") for part in target.relative_to(HOME).parts)
+def _home_path(rel: str) -> tuple[Path | None, Path | None]:
+    """(home, target), both with symlinks resolved, for a path the phone gave relative to ~. The target is None unless it
+    is the home folder or below it with no hidden (dot) component. That keeps ~/.ssh, ~/.gnupg, ~/.config/phonebridge
+    (keys!), browser profiles etc. out of reach even though a symlink or a typed path could name them; the listing
+    already hides dotfiles. Home is resolved too: where it is itself reached through a link (/home -> /var/home on some
+    distributions) nothing would otherwise count as inside it."""
+    try:
+        home = HOME.resolve()
+        target = (home / rel.lstrip("/")).resolve()
+    except (OSError, ValueError, RuntimeError):   # a NUL byte, a link loop
+        return None, None
+    if target != home and (home not in target.parents
+                           or any(part.startswith(".") for part in target.relative_to(home).parts)):
+        return home, None
+    return home, target
 
 
 def list_dir(rel: str) -> dict:
     """Listing of a folder inside the user's home (paths are relative to ~)."""
-    target = (HOME / rel.lstrip("/")).resolve()
-    if not _inside_home_visible(target):
+    home, target = _home_path(rel)
+    if target is None:
         return {"path": "/", "entries": [], "error": "Only visible folders inside your home folder can be browsed"}
-    out = {"path": "/" + str(target.relative_to(HOME)) if target != HOME else "/"}
+    out = {"path": "/" + str(target.relative_to(home)) if target != home else "/"}
     try:
         children = list(target.iterdir())
     except OSError as exc:
@@ -256,10 +262,11 @@ def list_dir(rel: str) -> dict:
 
 
 def resolve_home_file(rel: str) -> Path | None:
-    target = (HOME / rel.lstrip("/")).resolve()
-    if _inside_home_visible(target) and target != HOME and target.is_file():
-        return target
-    return None
+    home, target = _home_path(rel)
+    try:
+        return target if target is not None and target != home and target.is_file() else None
+    except OSError:   # e.g. a name too long for the file system
+        return None
 
 
 # --------------------------------------------------------------------------- apps
