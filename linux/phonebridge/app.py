@@ -93,19 +93,26 @@ class PhoneBridgeApp(Adw.Application):
     def _maybe_anchor(local, cfg):
         """Optional: anchor the ledger on a private chain you host. Configure with ~/.config/phonebridge/anchor.json, e.g.
         {"url": "http://nas.local:8480", "service_pub": "<key printed by the anchor service>"} or {"file": "/mnt/usb/anchors.jsonl"}.
-        Absent or unreadable config means the plain local ledger; an unreachable service never affects the app."""
+        Absent, unreadable or unusable config means the plain local ledger; an unreachable service never affects the app."""
         import json
 
+        path = cfg / "anchor.json"
         try:
-            conf = json.loads((cfg / "anchor.json").read_text())
-        except (OSError, ValueError):
+            conf = json.loads(path.read_text())
+        except FileNotFoundError:
             return local
+        except (OSError, ValueError):
+            conf = None
         from .security import anchor
 
-        if conf.get("url"):
-            return anchor.PrivateBlockchain(local, anchor.HttpAnchor(conf["url"], conf.get("service_pub")))
-        if conf.get("file"):
-            return anchor.PrivateBlockchain(local, anchor.FileAnchor(conf["file"]))
+        if isinstance(conf, dict):
+            url, file, pub = conf.get("url"), conf.get("file"), conf.get("service_pub")
+            if isinstance(url, str) and url and (pub is None or isinstance(pub, str)):
+                return anchor.PrivateBlockchain(local, anchor.HttpAnchor(url, pub))
+            if not url and isinstance(file, str) and file:
+                return anchor.PrivateBlockchain(local, anchor.FileAnchor(file))
+        logging.getLogger("phonebridge.security").warning(
+            "anchor.json is unusable (it needs a \"url\" or a \"file\"); the ledger is not anchored")
         return local
 
     def _usb_tick(self) -> bool:

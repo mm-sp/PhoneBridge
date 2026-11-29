@@ -2,6 +2,7 @@
 """Builds the Security page against a real ControlChannelServer and drives its buttons (needs a display or xvfb-run).
 Run: `xvfb-run -a python3 tests/test_security_ui.py`"""
 import asyncio
+import json
 import os
 import shutil
 import sys
@@ -20,8 +21,9 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, GLib  # noqa: E402
 
 from phonebridge import pairing, tls_identity, transport  # noqa: E402
+from phonebridge.app import PhoneBridgeApp  # noqa: E402
 from phonebridge.net_thread import NetThread  # noqa: E402
-from phonebridge.security import keystore, ledger as L, permissions as P  # noqa: E402
+from phonebridge.security import anchor, keystore, ledger as L, permissions as P  # noqa: E402
 from phonebridge.ui.security_page import SecurityPage  # noqa: E402
 
 PASS = FAIL = 0
@@ -84,6 +86,51 @@ def main():
         check("a UI permission change persists", pairing.PairedDevice.load(dev.fingerprint).permissions["sms"] == "deny")
         check("…and is recorded in the ledger via the app's hook",
               any(r["type"] == L.PERMISSION and r["meta"] == {"feature": "sms", "mode": "deny"} for r in server.ledger.records()))
+
+        class Offline(anchor.AnchorBackend):
+            def blocks(self, _pub):
+                raise OSError("connection refused")
+
+        class Garbage(anchor.AnchorBackend):
+            def __init__(self, blocks):
+                self.answer = blocks
+
+            def blocks(self, _pub):
+                return self.answer
+
+        local = server.ledger
+        server.ledger = anchor.PrivateBlockchain(local, Offline(), every_records=10 ** 6, every_seconds=10 ** 9)
+        page.refresh()
+        check("an anchor check that could not be made is said, not passed over",
+              any("anchor service unreachable" in x and "local ledger verified only" in x for x in texts(page)))
+        for what, answer in (("a block without its fields", [{}]), ("something that is no list", 7),
+                             ("a list of numbers", [1])):
+            server.ledger = anchor.PrivateBlockchain(local, Garbage(answer), every_records=10 ** 6,
+                                                     every_seconds=10 ** 9)
+            try:
+                page.refresh()
+                shown = any("FAILED VERIFICATION" in x for x in texts(page))
+            except Exception:  # noqa: BLE001
+                shown = False
+            check(f"an anchor service answering with {what} fails verification instead of breaking the page", shown)
+        server.ledger = local
+
+        config = tmp / "anchorcfg"
+        config.mkdir()
+        check("no anchor.json: the plain ledger", PhoneBridgeApp._maybe_anchor(local, config) is local)
+        for bad in ("[1]", '{"url": 5}', '{"url": "http://x", "service_pub": 3}', '{"file": ["a"]}', "{}", "not json"):
+            (config / "anchor.json").write_text(bad)
+            try:
+                kept = PhoneBridgeApp._maybe_anchor(local, config) is local
+            except Exception:  # noqa: BLE001 - this used to leave the app without any audit ledger
+                kept = False
+            check(f"an unusable anchor.json ({bad}) keeps the plain ledger", kept)
+        for good, backend in (('{"url": "http://nas.local:8480"}', anchor.HttpAnchor),
+                              (json.dumps({"file": str(config / "a.jsonl")}), anchor.FileAnchor)):
+            (config / "anchor.json").write_text(good)
+            made = PhoneBridgeApp._maybe_anchor(local, config)
+            check(f"a usable anchor.json gives an anchored ledger ({backend.__name__})",
+                  isinstance(made, anchor.PrivateBlockchain) and isinstance(made.backend, backend))
 
         page._on_disconnect_all(None)
         check("DISCONNECT ALL puts the server in lockdown", server.locked_down and toasts and "blocked" in toasts[-1])

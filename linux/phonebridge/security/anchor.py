@@ -161,6 +161,12 @@ class PrivateBlockchain(SecurityLedger):
             blocks = self.backend.blocks(self.local.public_key_b64)
         except Exception as exc:  # noqa: BLE001
             return VerifyResult(True, local.records, f"anchor service unreachable ({str(exc)[:60]}); local ledger verified only")
+        try:
+            return self._check_anchors(local, blocks)
+        except (KeyError, TypeError, ValueError, AttributeError, IndexError):   # blocks that aren't blocks at all
+            return VerifyResult(False, local.records, "the anchor chain is malformed")
+
+    def _check_anchors(self, local: VerifyResult, blocks: list[dict]) -> VerifyResult:
         prev = GENESIS
         recs = self.local.records()
         mine = 0

@@ -100,8 +100,10 @@ class SecurityPage(Gtk.ScrolledWindow):
         else:
             res = led.verify()
             if res.ok:
-                g.add(self._row("Audit ledger verified", f"{res.records} signed, hash-chained records, no tampering found",
-                                "emblem-ok-symbolic"))
+                found = f"{res.records} signed, hash-chained records, no tampering found"
+                if res.error:   # a check that could not be made (e.g. the anchor service is unreachable) is said
+                    found += f" · {res.error}"
+                g.add(self._row("Audit ledger verified", found, "emblem-ok-symbolic"))
             else:
                 g.add(self._row("AUDIT LEDGER FAILED VERIFICATION",
                                 f"{res.error} (record {res.bad_index}). The log may have been tampered with.",
