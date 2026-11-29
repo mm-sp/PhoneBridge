@@ -90,6 +90,7 @@ class Reassembler:
         self._deliver = deliver
         self._request_keyframe = request_keyframe
         self._pending: dict[int, dict] = {}
+        self._evicted: set[int] = set()   # incomplete frames already given up and counted as lost
         self._last = -1
         self._need_key = True
         self._last_req = 0.0
@@ -100,7 +101,7 @@ class Reassembler:
         if len(body) < VIDEO_HEADER.size:
             return
         frame_id, idx, count, flags = VIDEO_HEADER.unpack_from(body)
-        if frame_id <= self._last or count == 0 or idx >= count:
+        if frame_id <= self._last or frame_id in self._evicted or count == 0 or idx >= count:
             return
         frame = self._pending.setdefault(frame_id, {"count": count, "parts": {}, "flags": flags})
         if frame["count"] != count:
@@ -111,6 +112,7 @@ class Reassembler:
         elif len(self._pending) > MAX_PENDING_FRAMES:
             oldest = min(self._pending)
             del self._pending[oldest]
+            self._evicted.add(oldest)
             self._mark_lost(1)
 
     def _complete(self, frame_id: int) -> None:
@@ -122,8 +124,9 @@ class Reassembler:
         # Frame ids are consecutive, so every id between the last delivered one and this one
         # was either an incomplete frame or never arrived at all.
         skipped = frame_id - self._last - 1 if self._last >= 0 else 0
-        if skipped > 0:
-            self._mark_lost(skipped)
+        if skipped > 0:   # the evicted ones among them are in the count already
+            self._mark_lost(skipped - sum(1 for f in self._evicted if self._last < f < frame_id))
+        self._evicted = {f for f in self._evicted if f > frame_id}
         self._last = frame_id
         key = bool(frame["flags"] & FLAG_KEYFRAME)
         if key:
@@ -159,9 +162,9 @@ class _Stream:
             if epoch in self._old_epochs:
                 return False
             if self._cur_epoch is not None:
-                self._old_epochs.add(self._cur_epoch)
+                self._old_epochs[self._cur_epoch] = None
                 if len(self._old_epochs) > MAX_OLD_EPOCHS:
-                    self._old_epochs.pop()
+                    del self._old_epochs[next(iter(self._old_epochs))]   # the longest retired one
             self._cur_epoch, self._max_counter, self._recent = epoch, 0, set()
         if counter in self._recent or counter <= self._max_counter - REPLAY_WINDOW:
             return False
@@ -174,7 +177,7 @@ class _Stream:
 
     def __init__(self, device: PairedDevice, key: bytes) -> None:
         self._cur_epoch: bytes | None = None
-        self._old_epochs: set[bytes] = set()
+        self._old_epochs: dict[bytes, None] = {}   # in the order they were retired
         self._max_counter = 0
         self._recent: set[int] = set()
         self.device = device

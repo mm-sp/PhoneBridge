@@ -85,6 +85,34 @@ async def main_async() -> int:
     feed_frame(r, 0, b"P-before-key", False)
     check("deltas before the first keyframe are held back", out == [])
 
+    # A frame given up while newer ones were still arriving is one lost frame, not two.
+    r, out, req = make_reassembler()
+    feed_frame(r, 0, b"K0", True)
+    for fid in range(1, uv.MAX_PENDING_FRAMES + 2):   # all incomplete: the oldest (1) is given up
+        feed_frame(r, fid, b"P" * 3000, False, drop=(1,))
+    check("giving up an incomplete frame counts it once", r.lost == 1)
+    for body in uv.fragment(1, b"P" * 3000, False):
+        r.feed(body)
+    check("…and its late fragments don't bring it back", len(out) == 1 and r.lost == 1)
+    feed_frame(r, uv.MAX_PENDING_FRAMES + 2, b"P-next", False)
+    check("the next complete frame counts only the frames not counted yet",
+          r.lost == uv.MAX_PENDING_FRAMES + 1 and len(out) == 1)
+    r, out, req = make_reassembler()
+    feed_frame(r, 0, b"K0", True)
+    for fid in range(2, uv.MAX_PENDING_FRAMES + 3):   # 2 is given up; 1 never arrives yet
+        feed_frame(r, fid, b"P" * 3000, False, drop=(1,))
+    feed_frame(r, 1, b"K1", True)
+    check("a keyframe older than a given-up frame resumes delivery", len(out) == 2 and r.lost == 1)
+    feed_frame(r, 3, b"P" * 3000, False)
+    check("…but a delta beyond that gap is still held back", len(out) == 2 and r.lost == 1)
+
+    stream = uv._Stream(pairing.PairedDevice(fingerprint=fp, name="x", session_key=key), key)  # noqa: SLF001
+    epochs = [i.to_bytes(3, "big") for i in range(uv.MAX_OLD_EPOCHS + 3)]
+    fresh = all(stream.accept_counter(e, 1) for e in epochs)
+    check("every new stream is accepted", fresh)
+    check("the most recently retired streams stay refused (the longest retired are forgotten first)",
+          not any(stream.accept_counter(e, 2) for e in epochs[2:-1]))
+
     print("4. real endpoint through ControlChannelServer")
     tmp = Path(tempfile.mkdtemp()) / "devices"
     pairing.DEVICES_DIR = tmp
