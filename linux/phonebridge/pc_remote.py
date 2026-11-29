@@ -47,6 +47,9 @@ KEYSYMS = {
 class RemoteDesktop:
     """One portal session (pointer + keyboard + one monitor stream)."""
 
+    # Called when a running session is ended from outside (the desktop's "stop sharing"), not by close().
+    on_closed = None
+
     def __init__(self) -> None:
         self._bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
         self._sender = self._bus.get_unique_name()[1:].replace(".", "_")
@@ -132,7 +135,7 @@ class RemoteDesktop:
         self.session = results["session_handle"]
         self._closed_sub = self._bus.signal_subscribe(
             PORTAL, "org.freedesktop.portal.Session", "Closed", self.session, None,
-            Gio.DBusSignalFlags.NONE, lambda *a: self._on_closed())
+            Gio.DBusSignalFlags.NONE, lambda *a: self._on_portal_closed())
         opts = {"types": GLib.Variant("u", 3), "persist_mode": GLib.Variant("u", 2)}
         try:
             saved = TOKEN_PATH.read_text().strip()
@@ -173,6 +176,12 @@ class RemoteDesktop:
         self.devices = int(results.get("devices", 0))
         log.info("remote desktop session ready (devices %d, %d streams: %s)", self.devices, len(self.streams), self.streams)
         self._finish(None)
+
+    def _on_portal_closed(self) -> None:
+        was_running = self.ready
+        self._on_closed()
+        if was_running and self.on_closed:
+            self.on_closed()
 
     def _on_closed(self) -> None:
         log.info("remote desktop session closed")
@@ -278,6 +287,8 @@ class ScreenStreamer:
     """PipeWire monitor stream -> scaled JPEG frames at a few fps (cheap to decode on the
     phone, no H.264 decoder needed there)."""
 
+    on_error = None   # on_error(message): the capture stopped by itself (called on the GTK thread)
+
     def __init__(self, remote: RemoteDesktop, on_frame, max_width: int = 1280, fps: int = 8, quality: int = 55) -> None:
         if not Gst.is_initialized():
             Gst.init(None)
@@ -295,7 +306,21 @@ class ScreenStreamer:
         scale = min(1.0, max_width / w) if w else 1.0
         self.size = (int(w * scale), int(h * scale))
         self._pipeline.get_by_name("sink").connect("new-sample", self._on_sample)
+        bus = self._pipeline.get_bus()
+        bus.add_signal_watch()
+        bus.connect("message::error", self._on_bus_message)
+        bus.connect("message::eos", self._on_bus_message)
         self._pipeline.set_state(Gst.State.PLAYING)
+
+    def _on_bus_message(self, _bus, message) -> None:
+        if message.type == Gst.MessageType.ERROR:
+            error, debug = message.parse_error()
+            log.warning("screen capture error: %s (%s)", error, debug)
+            reason = str(error.message)
+        else:
+            reason = "the shared screen is gone"
+        if self._pipeline is not None and self.on_error:
+            self.on_error(reason)
 
     def _on_sample(self, sink) -> Gst.FlowReturn:
         sample = sink.emit("pull-sample")
@@ -311,5 +336,6 @@ class ScreenStreamer:
 
     def stop(self) -> None:
         if self._pipeline is not None:
+            self._pipeline.get_bus().remove_signal_watch()
             self._pipeline.set_state(Gst.State.NULL)
             self._pipeline = None

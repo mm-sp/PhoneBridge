@@ -291,6 +291,7 @@ class PcControl:
         def go() -> bool:
             if self._remote is None:
                 self._remote = RemoteDesktop()
+                self._remote.on_closed = self._on_remote_closed
             remote = self._remote
             quiet = from_input and remote.starting  # a stream of touch events must not repeat every status message
             if not remote.ready and not quiet:
@@ -344,6 +345,8 @@ class PcControl:
 
     @staticmethod
     def _apply_input(remote: RemoteDesktop, kind: str, p: dict) -> bool:
+        if not remote.ready:   # the session ended while this was on its way to the GTK thread
+            return False
         if kind == "move":
             remote.move(float(p.get("dx", 0)), float(p.get("dy", 0)))
         elif kind == "click":
@@ -398,7 +401,8 @@ class PcControl:
         remote.current = max(0, min(index, len(remote.streams) - 1))
         try:
             self._stream_conn = conn
-            self._streamer = ScreenStreamer(remote, self._on_frame)
+            streamer = self._streamer = ScreenStreamer(remote, self._on_frame)
+            streamer.on_error = lambda message: self._on_stream_failed(streamer, message)
         except Exception as exc:  # noqa: BLE001
             self._stream_conn = None
             log.warning("screen stream failed: %s", exc)
@@ -416,6 +420,22 @@ class PcControl:
         """The phone asked to stop: end the stream, and don't start one that is still waiting for the PC's dialog."""
         self._screen_request += 1
         return self._stop_screen()
+
+    def _end_view(self, message: str) -> None:
+        """The screen view stopped on the PC's side: say so, instead of leaving the phone on a frozen picture."""
+        conn = self._stream_conn
+        self._stop_screen()
+        if conn is not None:
+            self._send_from_gtk(conn, "pc.remote_status", {"state": "denied", "message": message})
+
+    def _on_remote_closed(self) -> None:
+        """The owner ended the share from the desktop. Like a refusal, touch and typing alone can't reopen it at once."""
+        self._portal_refused_at = time.monotonic()
+        self._end_view("Screen sharing was stopped on the PC")
+
+    def _on_stream_failed(self, streamer: ScreenStreamer, message: str) -> None:
+        if streamer is self._streamer:
+            self._end_view(f"Screen capture stopped: {message}")
 
     def _stop_screen(self) -> bool:
         if self._streamer is not None:

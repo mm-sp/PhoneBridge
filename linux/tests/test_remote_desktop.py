@@ -159,6 +159,8 @@ def session_tests(tmp: Path) -> None:
 
 
 def pc_control_tests(tmp: Path) -> None:
+    real_apply = pcmod.PcControl._apply_input  # noqa: SLF001
+    real_streamer = pc_remote.ScreenStreamer
     pc_remote.TOKEN_PATH = tmp / "cfg2" / "remote_desktop_token"
     pairing.DEVICES_DIR = tmp / "devices"
 
@@ -334,6 +336,73 @@ def pc_control_tests(tmp: Path) -> None:
     bus.respond(code=1)
     start_screen(pc, conn)
     check("an explicit Start after a refusal asks again at once", bus.methods().count("CreateSession") == 2 and not streams)
+
+    print("7. the share ends on the PC")
+
+    def viewing():
+        pc, server, conn, bus, sent, applied = setup()
+        start_screen(pc, conn)
+        bus.walk_to_start()
+        bus.approve()
+        sent.clear()
+        return pc, conn, bus, sent, applied
+
+    def denials(sent):
+        return [p["message"] for t, p in sent if t == "pc.remote_status" and p.get("state") == "denied"]
+
+    pc, conn, bus, sent, applied = viewing()
+    bus.close_session()
+    check("“stop sharing” on the PC ends the capture and tells the phone",
+          streams[0].stopped and pc._stream_conn is None and denials(sent) == ["Screen sharing was stopped on the PC"])  # noqa: SLF001
+    send_input(pc, conn, "after")
+    check("…and touch or typing doesn't reopen the share straight away",
+          applied == [] and bus.methods().count("CreateSession") == 1)
+    start_screen(pc, conn)
+    check("…while an explicit Start asks again", bus.methods().count("CreateSession") == 2)
+
+    pc, conn, bus, sent, applied = viewing()
+    pc._remote.close()  # noqa: SLF001
+    check("closing the session from the app itself reports nothing", denials(sent) == [])
+
+    pc, conn, bus, sent, applied = viewing()
+    streams[0].on_error("stream node gone")
+    check("a capture that fails ends the view and says why",
+          streams[0].stopped and pc._stream_conn is None and denials(sent) == ["Screen capture stopped: stream node gone"])  # noqa: SLF001
+    sent.clear()
+    start_screen(pc, conn)
+    streams[0].on_error("late")
+    check("a late error of an earlier capture leaves the new one alone",
+          len(streams) == 2 and not streams[1].stopped and denials(sent) == [])
+
+    # The real capture pipeline's messages (the tests above use a stand-in for the whole class).
+    reported = []
+    capture = real_streamer.__new__(real_streamer)
+    capture._pipeline, capture.on_error = object(), reported.append  # noqa: SLF001
+    error = types.SimpleNamespace(message="stream node gone")
+    capture._on_bus_message(None, types.SimpleNamespace(  # noqa: SLF001
+        type=pc_remote.Gst.MessageType.ERROR, parse_error=lambda: (error, "details")))
+    capture._on_bus_message(None, types.SimpleNamespace(type=pc_remote.Gst.MessageType.EOS))  # noqa: SLF001
+    check("a pipeline error and the end of the stream are both reported",
+          reported == ["stream node gone", "the shared screen is gone"])
+    capture._pipeline = None  # noqa: SLF001
+    capture._on_bus_message(None, types.SimpleNamespace(type=pc_remote.Gst.MessageType.EOS))  # noqa: SLF001
+    check("…but nothing after the capture was stopped", len(reported) == 2)
+
+    print("8. input that outlives its session")
+    bus = FakeBus()
+    remote = new_remote(bus)
+    remote.ensure(lambda _e: None)
+    bus.walk_to_start()
+    bus.approve()
+    bus.close_session()
+    before = len(bus.calls)
+    try:
+        for kind in ("move", "click", "scroll", "abs", "text", "key"):
+            real_apply(remote, kind, {"dx": 1, "dy": 1, "x": 0.5, "y": 0.5, "text": "a", "key": "Return"})
+        raised = False
+    except Exception:  # noqa: BLE001
+        raised = True
+    check("is dropped without an error", not raised and len(bus.calls) == before)
 
 
 def main() -> int:
