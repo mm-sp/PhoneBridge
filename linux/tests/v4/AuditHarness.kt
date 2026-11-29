@@ -35,6 +35,9 @@ fun main(args: Array<String>) {
         "com.google.android.apps.authenticator2" to "Account", "com.bitwarden.mobile" to "Vault unlocked",
         "com.example.chat" to "Lunch at 1?", "com.example.maps" to "Meeting at 12345 Main St",
         "com.example.shop" to "Order 123456 has shipped", "com.example.chat" to "see you in 5",
+        "com.example.sms" to "Your code is 482913", "com.example.sms" to "482913 is your Example code",
+        "com.example.bank" to "Your PIN is 4821", "com.example.work" to "Code review moved to 1400",
+        "com.example.post" to "Parcel for zip code 56001 arrives today",
     ).withIndex()) {
         println("SENSITIVE $i ${Privacy.isSensitive(c.first, c.second)}")
     }

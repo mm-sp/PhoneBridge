@@ -91,6 +91,10 @@ def main():
             check(f"sensitive: {label}", sens.get(i) == "true")
         for i, label in zip(range(6, 10), ["'Lunch at 1?'", "an address containing digits", "an order number", "plain chat text"]):
             check(f"not sensitive: {label}", sens.get(i) == "false")
+        for i, label in zip(range(10, 13), ["'Your code is …'", "'… is your Example code'", "'Your PIN is …'"]):
+            check(f"sensitive: {label}", sens.get(i) == "true")
+        for i, label in zip(range(13, 15), ["a code review time", "a postal code"]):
+            check(f"not sensitive: {label}", sens.get(i) == "false")
         print("2. permission mapping")
         expect = {"file.offer": "files", "files.get": "files", "photos.list": "photos", "sms.send": "sms", "sms.list_threads": "sms",
                   "call.dial": "calls", "contacts.list_request": "calls", "mirror.start": "screen", "webcam.start": "screen",

@@ -18,7 +18,8 @@ object Privacy {
         "com.google.android.gms.auth.api.credentials",
     )
 
-    private val CODE_WORDS = Regex("(?i)\\b(otp|one[- ]time|verification|security code|passcode|login code|2fa|two[- ]factor|auth(entication)? code)\\b")
+    private val CODE_WORDS = Regex("(?i)\\b(otp|one[- ]time|verification|security code|passcode|login code|2fa|two[- ]factor|auth(entication)? code|" +
+        "code is|your( \\w+)? (code|pin)|pin is)\\b")
     private val SECRET_WORDS = Regex("(?i)\\b(password|passcode|passphrase|cvv|cvc)\\b")
     private val DIGIT_RUN = Regex("\\b\\d{4,8}\\b")
 
