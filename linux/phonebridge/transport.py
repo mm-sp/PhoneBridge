@@ -146,6 +146,10 @@ class DeviceConnection:
         if device.identity_pub_prev and self.session.peer_identity == device.identity_pub:
             # the phone signed in with its new key: the old one is retired
             device = PairedDevice.update(self.fingerprint, identity_pub_prev=None) or device
+        elif device.identity_pub_prev and self.session.peer_identity == device.identity_pub_prev:
+            # The phone still signs with the key it replaced: our acknowledgement never reached it. Without it the phone
+            # would keep the old key until the grace period ends and then be refused.
+            await self.send("control", "identity.rotated", {"new_pub": device.identity_pub})
         cur = pc_identity()
         if device.pc_pub_acked is None:   # pairing made before rotation existed: the phone got the current key at pairing
             device = PairedDevice.update(self.fingerprint, pc_pub_acked=cur.public_b64) or device
