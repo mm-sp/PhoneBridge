@@ -7,6 +7,7 @@ module is written and reviewed carefully but has not been exercised against real
 """
 from __future__ import annotations
 
+import errno
 import json
 import select
 import socket
@@ -19,6 +20,7 @@ from .pairing import PairedDevice, PairingError, PendingPairing
 
 RFCOMM_CHANNEL = 4  # arbitrary fixed channel; advertised via SDP record using SERVICE_UUID
 _ACCEPT_POLL_SECONDS = 0.5  # how often a blocked accept() re-checks its cancel event
+LISTEN_WAIT_SECONDS = 3.0   # how long a new listener waits for the one before it to let go of the port / channel
 
 
 def _send_line(sock: socket.socket, obj: dict) -> None:
@@ -181,6 +183,25 @@ def _pairing_exchange(
     return device
 
 
+def listen_when_free(make: Callable[[], socket.socket], address, cancel: threading.Event | None) -> socket.socket:
+    """A socket from `make()` listening on `address`. When the dialog swaps in a new code, the old code's listener holds
+    the address until it notices (_ACCEPT_POLL_SECONDS), so "in use" is retried for a while before it counts."""
+    deadline = time.monotonic() + LISTEN_WAIT_SECONDS
+    while True:
+        if cancel is not None and cancel.is_set():
+            raise PairingCancelled()
+        server = make()
+        try:
+            server.bind(address)
+            server.listen(1)
+            return server
+        except OSError as exc:
+            server.close()
+            if exc.errno != errno.EADDRINUSE or time.monotonic() >= deadline:
+                raise
+        time.sleep(0.1)
+
+
 def accept_until_cancelled(server: socket.socket, cancel: threading.Event | None) -> socket.socket:
     """accept() that re-checks `cancel` every _ACCEPT_POLL_SECONDS (raises PairingCancelled)."""
     server.settimeout(_ACCEPT_POLL_SECONDS)
@@ -211,14 +232,14 @@ def accept_one_pairing(
     PairingCancelled — otherwise the socket would stay bound and the next attempt would
     fail with "Address already in use".
     """
-    server = socket.socket(socket.AF_BLUETOOTH, socket.SOCK_STREAM, socket.BTPROTO_RFCOMM)
+    server = listen_when_free(
+        lambda: socket.socket(socket.AF_BLUETOOTH, socket.SOCK_STREAM, socket.BTPROTO_RFCOMM),
+        (pending.bt_addr, RFCOMM_CHANNEL), cancel)
     try:
-        server.bind((pending.bt_addr, RFCOMM_CHANNEL))
-        server.listen(1)
         conn = accept_until_cancelled(server, cancel)
-        try:
-            return run_pairing_handshake(conn, pending, lan_ip, lan_port, cert_fingerprint, confirm, cancel)
-        finally:
-            conn.close()
     finally:
-        server.close()
+        server.close()   # one phone per call: the channel is free again while this one is being paired
+    try:
+        return run_pairing_handshake(conn, pending, lan_ip, lan_port, cert_fingerprint, confirm, cancel)
+    finally:
+        conn.close()

@@ -107,6 +107,43 @@ def run_handshake(pending, pin_guess, confirm=lambda name, code: True, identity=
     return out, view
 
 
+def listening_tests() -> None:
+    def make() -> socket.socket:
+        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        return sock
+
+    holder = make()
+    holder.bind(("127.0.0.1", 0))
+    holder.listen(1)
+    address = holder.getsockname()
+
+    def outcome(cancel=None) -> str:
+        try:
+            bt.listen_when_free(make, address, cancel).close()
+            return "listening"
+        except bt.PairingCancelled:
+            return "cancelled"
+        except OSError:
+            return "in use"
+
+    real = bt.LISTEN_WAIT_SECONDS
+    try:
+        bt.LISTEN_WAIT_SECONDS = 0.4
+        started = time.monotonic()
+        check("a port that stays taken is reported, after waiting for it",
+              outcome() == "in use" and time.monotonic() - started >= 0.4)
+        bt.LISTEN_WAIT_SECONDS = 10.0
+        cancel = threading.Event()
+        threading.Timer(0.3, cancel.set).start()
+        check("closing the dialog ends that wait", outcome(cancel) == "cancelled")
+        threading.Timer(0.3, holder.close).start()
+        check("a port that becomes free is taken", outcome() == "listening")
+    finally:
+        bt.LISTEN_WAIT_SECONDS = real
+        holder.close()
+
+
 def main() -> int:
     tmp = Path(tempfile.mkdtemp()) / "devices"
     pairing.DEVICES_DIR = tmp
@@ -308,6 +345,9 @@ def main() -> int:
     check("closing the Pair dialog ends the wait at once",
           "closed on the PC" in str(res.get("error")) and not res["running"] and not res["new"])
     bt.PHONE_CONFIRM_DEADLINE = real_deadline
+
+    print("4e. a new listener waits for the previous one's port")
+    listening_tests()
 
     print("5. frames")
     c = crypto.SessionCipher(phone_key)

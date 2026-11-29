@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """The Pair dialog swaps in a fresh QR code/PIN when the current one is spent (one-minute life, single use) and keeps the
 countdown honest. Needs a display or xvfb-run: `xvfb-run -a python3 tests/test_pairing_window_ui.py`"""
+import json
 import os
 import shutil
+import socket
 import sys
 import tempfile
 import threading
@@ -41,6 +43,24 @@ def check(label, cond):
 class FakeServer:
     port = 28100
     cert_fingerprint = "ab" * 32
+
+
+def pump(seconds: float) -> None:
+    context = GLib.MainContext.default()
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        context.iteration(False)
+        time.sleep(0.01)
+
+
+def wifi_offer_key() -> str | None:
+    """What a phone connecting over Wi-Fi right now is offered: the code's public key, or None if nobody listens."""
+    pump(0.8)   # the old code's listeners take up to half a second to let go of the port
+    try:
+        with socket.create_connection(("127.0.0.1", wifi_pairing.PAIR_PORT), timeout=2) as sock:
+            return json.loads(sock.makefile("rb").readline())["pub"]
+    except (OSError, ValueError, KeyError):
+        return None
 
 
 def during_handshake(win):
@@ -116,6 +136,13 @@ def main():
             check("the displayed PIN changed with it", pin1 != pin2 and p.token in pin2.replace(" ", ""))
             check("the expired code can no longer pair anyone", p1.is_spent())
             check("the new code is fresh", not p.is_spent())
+            check("a phone can reach the new code over Wi-Fi", wifi_offer_key() == win._pending.keypair.public_b64())
+            for _ in range(2):
+                pump(0.2)   # the current code's listener is back in accept() after the probe above
+                win._start_pairing()
+                check("…and the one after it, with no gap in the listening",
+                      wifi_offer_key() == win._pending.keypair.public_b64()
+                      and "unavailable" not in win._status_label.get_label())
             check("only the current code's picture is on disk", qr_dirs() == [win._qr_tmp_path.parent]
                   and win._qr_tmp_path.is_file())
             during_handshake(win)
