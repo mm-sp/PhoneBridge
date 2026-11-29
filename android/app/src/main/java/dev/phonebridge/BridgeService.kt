@@ -58,6 +58,10 @@ class BridgeService : Service() {
 
     /** Last clipboard text exchanged, to avoid echoing a PC->phone update straight back. */
     @Volatile var lastClipText: String? = null
+        set(value) {
+            field = value
+            if (value != null) Clipboard.forgetImage()
+        }
 
     override fun onBind(intent: Intent?): IBinder? = null
 

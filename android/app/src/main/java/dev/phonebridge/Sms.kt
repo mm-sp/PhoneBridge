@@ -1,10 +1,16 @@
 package dev.phonebridge
 
+import android.app.Activity
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.net.Uri
 import android.provider.ContactsContract
 import android.provider.Telephony
 import android.telephony.SmsManager
+import androidx.core.content.ContextCompat
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -201,13 +207,48 @@ object Sms {
         } ?: ""
     }.getOrDefault("")
 
+    /** How long the radio's answer is awaited. Without one the PC keeps showing "sending…": nothing is known. */
+    private const val RESULT_WAIT_MS = 10 * 60_000L
+
+    /** Sends a text the PC asked for. The PC hears "sent" only once the radio has confirmed every part, and is told why
+     *  otherwise. */
     fun send(svc: BridgeService, number: String, text: String) {
         if (number.isBlank() || text.isBlank()) return
-        @Suppress("DEPRECATION")
-        val sms = SmsManager.getDefault()
-        val parts = sms.divideMessage(text)
-        if (parts.size > 1) sms.sendMultipartTextMessage(number, null, parts, null, null)
-        else sms.sendTextMessage(number, null, text, null, null)
+        var receiver: BroadcastReceiver? = null
+        try {
+            @Suppress("DEPRECATION")
+            val sms = SmsManager.getDefault()
+            val parts = sms.divideMessage(text)
+            val outcome = SmsOutcome(parts.size)
+            val action = "dev.phonebridge.SMS_SENT.${java.util.UUID.randomUUID()}"
+            val results = object : BroadcastReceiver() {
+                override fun onReceive(ctx: Context, intent: Intent) {
+                    val code = resultCode
+                    val sent = outcome.part(code == Activity.RESULT_OK) ?: return
+                    runCatching { svc.unregisterReceiver(this) }
+                    if (sent) svc.later { runCatching { confirm(svc, number) } }
+                    else failed(svc, number, SmsOutcome.reason(code))
+                }
+            }
+            ContextCompat.registerReceiver(svc, results, IntentFilter(action), ContextCompat.RECEIVER_NOT_EXPORTED)
+            receiver = results
+            val intents = ArrayList(parts.indices.map { i ->
+                PendingIntent.getBroadcast(svc, i, Intent(action).setPackage(svc.packageName), PendingIntent.FLAG_IMMUTABLE)
+            })
+            if (parts.size > 1) sms.sendMultipartTextMessage(number, null, parts, intents, null)
+            else sms.sendTextMessage(number, null, text, intents[0], null)
+            svc.main.postDelayed({ if (outcome.giveUp()) runCatching { svc.unregisterReceiver(results) } }, RESULT_WAIT_MS)
+        } catch (e: Exception) {
+            receiver?.let { runCatching { svc.unregisterReceiver(it) } }
+            failed(svc, number, if (e is SecurityException) "allow the SMS permission for PhoneBridge on the phone"
+                                else e.message ?: e.javaClass.simpleName)
+        }
+    }
+
+    private fun failed(svc: BridgeService, number: String, reason: String) = svc.send("error",
+        JSONObject().put("message", "Text to $number not sent: $reason").put("sms_address", number).put("reason", reason))
+
+    private fun confirm(svc: BridgeService, number: String) {
         // Give the system a moment to write it to the provider, then refresh the PC's view.
         Thread.sleep(1500)
         val tid = Telephony.Threads.getOrCreateThreadId(svc, number).toString()

@@ -173,6 +173,18 @@ win.on_phone_message(FP, "sms.sent", {"thread_id": "9", "address": "555-0188"}) 
 check("the phone's 'sent' marks the oldest waiting text (no conversation follows if it may not show them)",
       one["status"] is None and two["status"] == "sending")
 
+
+def text_error(address):
+    win.on_phone_message(FP, "error", {"message": f"Text to {address} not sent: no mobile service",
+                                       "sms_address": address, "reason": "no mobile service"})
+
+
+text_error("5550999")
+check("a failed text to another number marks nothing here", two["status"] == "sending")
+text_error("555-0188")
+check("a text the phone couldn't send is marked failed, with the reason",
+      two["status"] == "failed" and two["error"] == "no mobile service" and one["status"] is None)
+
 print("4. nothing connected")
 server.linked = False
 count = len(messages._thread_msgs)

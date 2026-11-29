@@ -240,7 +240,8 @@ class MainWindow(Adw.ApplicationWindow):
         split_view.set_content(Adw.NavigationPage(title="Content", child=content_toolbar))
 
         self.set_content(split_view)
-        self._clip_bridge = ClipboardBridge(self, self._on_local_clipboard_changed, self._on_local_image_changed)
+        self._clip_bridge = ClipboardBridge(self, self._on_local_clipboard_changed, self._on_local_image_changed,
+                                            self._on_local_clipboard_replaced)
         self.connect("close-request", self._on_close)
         self._update_link_label()
 
@@ -654,9 +655,11 @@ class MainWindow(Adw.ApplicationWindow):
         image = payload.get("image")
         if image:
             if len(image) <= 6 * 1024 * 1024:  # base64 of the 4 MiB cap
-                self._last_clip_image = image
-                self._clip_bridge.set_image(image)
-                self.toast("Copied image from phone")
+                if self._clip_bridge.set_image(image):
+                    self._last_clip_image, self._last_clip_text = image, None
+                    self.toast("Copied image from phone")
+                else:
+                    self.toast("Couldn't read the image the phone sent")
             return
         text = payload.get("text", "")
         if not text:
@@ -664,7 +667,7 @@ class MainWindow(Adw.ApplicationWindow):
         self._clipboard_page.set_remote_text(text)
         self._mirror_page.set_clipboard(text, "phone")
         if self._clipboard_page.sync_switch.get_active() or payload.get("copied_on_phone"):
-            self._last_clip_text = text  # suppress the echo our own clipboard write triggers
+            self._last_clip_text, self._last_clip_image = text, None  # suppress the echo our own write triggers
             self._clip_bridge.set_text(text, expire=True)   # synced text doesn't linger on the clipboard
             preview = " ".join(text.split())
             self.toast(f"Copied from phone: {preview[:60]}{'…' if len(preview) > 60 else ''}")
@@ -759,6 +762,8 @@ class MainWindow(Adw.ApplicationWindow):
             self._files_page.request_failed(str(payload["source_path"]), message)
         if payload.get("photo_id"):
             self._photos_page.request_failed(str(payload["photo_id"]), message)
+        if payload.get("sms_address"):
+            self._messages_page.text_failed(str(payload["sms_address"]), str(payload.get("reason") or message))
         self.toast(message)
 
     def _msg_permission_denied(self, payload: dict) -> None:
@@ -935,7 +940,7 @@ class MainWindow(Adw.ApplicationWindow):
         return self._last_clip_text
 
     def copy_to_pc(self, text: str) -> None:
-        self._last_clip_text = text
+        self._last_clip_text, self._last_clip_image = text, None
         self._clip_bridge.set_text(text)
         self.toast("Copied")
 
@@ -959,17 +964,22 @@ class MainWindow(Adw.ApplicationWindow):
         """An image was copied on the PC: send it to the phone when clipboard sync is on."""
         if b64 == self._last_clip_image:
             return  # our own write coming back
-        self._last_clip_image = b64
+        self._last_clip_image, self._last_clip_text = b64, None
         fp = self._fingerprint()
         if fp and self._clipboard_page.sync_switch.get_active() and not self._clipboard_off(fp):
             self._net_thread.run_coro(
                 self._server.send(fp, "control", "clipboard.update", {"image": b64, "mime": "image/png"})
             )
 
+    def _on_local_clipboard_replaced(self) -> None:
+        """Something that isn't reported as text took the clipboard (a password, a picture, files), or the phone's text
+        expired: don't hand out the old text any more, and treat a new copy of it as new."""
+        self._last_clip_text = self._last_clip_image = None
+
     def _on_local_clipboard_changed(self, text: str) -> None:
         if not text or text == self._last_clip_text:
             return
-        self._last_clip_text = text
+        self._last_clip_text, self._last_clip_image = text, None
         self._clipboard_page.add(text, "pc")
         self._mirror_page.set_clipboard(text, "pc")
         fp = self._fingerprint()

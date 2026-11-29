@@ -48,14 +48,15 @@ class Watcher:
         formats = clipboard.get_formats()
         if any(formats.contain_mime_type(m) for m in SENSITIVE_MIMES):
             self._report_replaced(clipboard)   # only the fact, never the content
+            self._last_image = None
             return
         clipboard.read_text_async(None, self._on_read)
 
-    @staticmethod
-    def _report_replaced(clipboard: Gdk.Clipboard) -> None:
+    def _report_replaced(self, clipboard: Gdk.Clipboard) -> None:
         """Another program put something there that isn't reported as text: the app must know, so that expiring the
         phone's text later doesn't wipe it."""
         if not clipboard.is_local():
+            self._last = None   # copying the same text again afterwards is news
             print(json.dumps({"replaced": True}), flush=True)
 
     def _on_read(self, clipboard: Gdk.Clipboard, result) -> None:
@@ -65,13 +66,19 @@ class Watcher:
             self._report_replaced(clipboard)
             self._maybe_read_image(clipboard)  # non-text content: an image, files…
             return
+        if text:
+            self._last_image = None   # copying the same picture again afterwards is news
         if text and text != self._last:
             self._last = text
             print(json.dumps({"changed": text}), flush=True)
 
     def _maybe_read_image(self, clipboard: Gdk.Clipboard) -> None:
+        if clipboard.is_local():
+            return   # our own write: re-encoded, the phone's picture would look new and be sent straight back
         if clipboard.get_formats().contain_mime_type("image/png") or clipboard.get_formats().contain_gtype(Gdk.Texture):
             clipboard.read_texture_async(None, self._on_texture)
+        else:
+            self._last_image = None
 
     def _on_texture(self, clipboard: Gdk.Clipboard, result) -> None:
         try:
@@ -100,6 +107,7 @@ class Watcher:
             msg = {}
         if "set" in msg:
             self._last = msg["set"]  # don't report our own write back as a change
+            self._last_image = None
             self._clipboard.set(msg["set"])
         elif "set_image" in msg:
             try:
@@ -107,6 +115,7 @@ class Watcher:
                 if len(data) <= MAX_IMAGE_BYTES:
                     self._last_image = msg["set_image"]
                     self._clipboard.set(Gdk.Texture.new_from_bytes(GLib.Bytes.new(data)))
+                    self._last = None
             except (ValueError, GLib.Error):
                 pass
         self._read_next(stream)

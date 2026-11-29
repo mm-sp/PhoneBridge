@@ -145,12 +145,9 @@ class MessagesPage(Gtk.Box, LoadingMixin):
         self._loaded = False
         self._clear_thread_rows()
         self._local_mms.clear()
-        self._thread_msgs = []
-        self._thread_has_more = False
+        self._clear_conversation()
         self._active_thread_id = None
         self._active_address = ""
-        for child in list(self._messages_box):
-            self._messages_box.remove(child)
         self._title.set_label("Select a conversation")
         self._subtitle.set_label("")
         self._to_entry.set_text("")
@@ -191,11 +188,18 @@ class MessagesPage(Gtk.Box, LoadingMixin):
     def text_sent(self, address: str) -> None:
         """sms.sent: the phone handed a text to this number to the network. Normally the conversation follows and replaces
         the bubble; it doesn't when the phone may not show its messages to this PC."""
+        self._answer_text(address, status=None)
+
+    def text_failed(self, address: str, reason: str) -> None:
+        """The phone could not send a text to this number."""
+        self._answer_text(address, status="failed", error=reason)
+
+    def _answer_text(self, address: str, **outcome) -> None:
         if not _same_number(address, self._active_address):
             return
         for message in self._thread_msgs:   # the oldest unanswered text typed here (those have no id)
             if message.get("status") == "sending" and not message.get("mms") and not message.get("id"):
-                message["status"] = None
+                message.update(outcome)
                 self._render_thread()
                 self._scroll_to_end()
                 return
@@ -246,15 +250,31 @@ class MessagesPage(Gtk.Box, LoadingMixin):
         self._set_header(payload.get("name") or "", payload.get("address") or self._active_address)
         page = payload.get("messages", [])
         older = bool(payload.get("offset"))
-        self._thread_msgs = page + self._thread_msgs if older else page
-        if not older:
+        if older:
+            self._thread_msgs = page + self._thread_msgs
+            self._thread_has_more = bool(payload.get("has_more"))
+        else:
+            earlier = self._loaded_before(page)
+            self._thread_msgs = earlier + page
             self._thread_msgs += [m for addr, m in self._local_mms if _same_number(addr, self._active_address)]
-        self._thread_has_more = bool(payload.get("has_more"))
+            if not earlier:   # otherwise what we already know about still older messages holds
+                self._thread_has_more = bool(payload.get("has_more"))
         self._render_thread()
         if older:
             GLib.timeout_add(50, lambda: (self._messages_scroll.get_vadjustment().set_value(0), False)[1])
         else:
             self._scroll_to_end()
+
+    def _loaded_before(self, page: list[dict]) -> list[dict]:
+        """Earlier messages already on screen ("Load older messages") that a fresh newest page doesn't carry: the phone
+        sends one after every text or picture message. Kept only if the page overlaps what is shown, so that nothing can
+        be missing in between."""
+        ids = {m.get("id") for m in page if m.get("id")}
+        if not any(m.get("id") in ids for m in self._thread_msgs):
+            return []
+        oldest = page[0].get("ts") or 0
+        return [m for m in self._thread_msgs
+                if m.get("id") and m["id"] not in ids and (m.get("ts") or 0) <= oldest]
 
     def _render_thread(self) -> None:
         for child in list(self._messages_box):
@@ -309,8 +329,7 @@ class MessagesPage(Gtk.Box, LoadingMixin):
         self._active_thread_id = None
         self._active_address = number
         self._thread_list.unselect_all()
-        for child in list(self._messages_box):
-            self._messages_box.remove(child)
+        self._clear_conversation()
         self._title.set_label(name or "New message")
         self._subtitle.set_label("")
         self._to_entry.set_visible(True)
@@ -377,11 +396,15 @@ class MessagesPage(Gtk.Box, LoadingMixin):
         self._active_thread_id = thread_id
         self._active_address = thread.get("address", "")
         self._set_header(thread.get("name", ""), self._active_address)
+        self._clear_conversation()
+        self._on_request_thread(thread_id, 0)
+
+    def _clear_conversation(self) -> None:
+        """Nothing of the conversation shown before may reappear (or be answered) under another one."""
         for child in list(self._messages_box):
             self._messages_box.remove(child)
         self._thread_msgs = []
         self._thread_has_more = False
-        self._on_request_thread(thread_id, 0)
 
     # --- MMS ---
 
@@ -444,6 +467,8 @@ class MessagesPage(Gtk.Box, LoadingMixin):
         address = self._to_entry.get_text().strip() if self._to_entry.get_visible() else self._active_address
         if not (text or self._attachments) or not address:
             return
+        if self._active_thread_id is None and address != self._active_address:
+            self._clear_conversation()   # a new message to someone else than the one written to a moment ago
         self._active_address = address
         if self._attachments:
             request_id = uuid.uuid4().hex

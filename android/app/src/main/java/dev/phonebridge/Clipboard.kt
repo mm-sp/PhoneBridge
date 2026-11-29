@@ -26,8 +26,15 @@ object Clipboard {
         if (!allowed(ctx)) return false
         val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         // Password managers mark what they copy as sensitive: never forward those.
-        if (cm.primaryClipDescription?.extras?.getBoolean(Privacy.EXTRA_IS_SENSITIVE, false) == true) return false
-        if (sendImageIfNew(ctx, svc, cm)) return true
+        val desc = cm.primaryClipDescription
+        if (desc?.extras?.getBoolean(Privacy.EXTRA_IS_SENSITIVE, false) == true) return false
+        val mimes = desc?.let { d -> (0 until d.mimeTypeCount).map { d.getMimeType(it) } }.orEmpty()
+        val uri = runCatching { cm.primaryClip?.getItemAt(0)?.uri }.getOrNull()
+        when (ClipRoute.of(desc?.label, SYNCED_LABEL, mimes, uri != null)) {
+            ClipRoute.Kind.SKIP -> return false
+            ClipRoute.Kind.IMAGE -> return uri != null && sendImageIfNew(ctx, svc, uri)
+            ClipRoute.Kind.TEXT -> Unit
+        }
         val text = runCatching { cm.primaryClip?.getItemAt(0)?.coerceToText(ctx)?.toString() }.getOrNull()
         if (text.isNullOrEmpty() || text == svc.lastClipText) return false
         svc.lastClipText = text
@@ -62,12 +69,11 @@ object Clipboard {
     private const val MAX_IMAGE_BYTES = 4 * 1024 * 1024
     @Volatile private var lastImageHash: Int = 0
 
+    /** Text took the picture's place: the same picture copied again is new. */
+    fun forgetImage() { lastImageHash = 0 }
+
     /** An image on the clipboard (a content:// URI) goes to the PC as base64 PNG, max 4 MiB. */
-    private fun sendImageIfNew(ctx: Context, svc: BridgeService, cm: ClipboardManager): Boolean {
-        val clip = cm.primaryClip ?: return false
-        val desc = clip.description
-        if (desc.mimeTypeCount == 0 || (0 until desc.mimeTypeCount).none { desc.getMimeType(it).startsWith("image/") }) return false
-        val uri = clip.getItemAt(0)?.uri ?: return false
+    private fun sendImageIfNew(ctx: Context, svc: BridgeService, uri: android.net.Uri): Boolean {
         val bytes = runCatching {
             val bmp = ctx.contentResolver.openInputStream(uri)?.use { android.graphics.BitmapFactory.decodeStream(it) }
                 ?: return@runCatching null
@@ -89,7 +95,7 @@ object Clipboard {
         if (!allowed(ctx)) return
         val bytes = runCatching { android.util.Base64.decode(b64, android.util.Base64.DEFAULT) }.getOrNull() ?: return
         if (bytes.size > MAX_IMAGE_BYTES) return
-        lastImageHash = bytes.contentHashCode()  // don't echo it straight back
+        BridgeService.instance?.lastClipText = null   // the picture replaces the text: copying that again is new
         val dir = java.io.File(ctx.cacheDir, "clip").apply { mkdirs() }
         dir.listFiles()?.forEach { it.delete() }
         val f = java.io.File(dir, "pc_${System.currentTimeMillis()}.png").apply { writeBytes(bytes) }

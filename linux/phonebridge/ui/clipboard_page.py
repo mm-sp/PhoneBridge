@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import json
 import os
 import sys
@@ -10,7 +11,8 @@ import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, Gio, GLib, Gtk  # noqa: E402
+gi.require_version("Gdk", "4.0")
+from gi.repository import Adw, Gdk, Gio, GLib, Gtk  # noqa: E402
 
 HISTORY_PATH = Path(GLib.get_user_data_dir()) / "phonebridge" / "clipboard_history.json"
 MAX_HISTORY = 300
@@ -21,9 +23,13 @@ class ClipboardBridge:
     the XWayland helper in clipboard_watcher.py. Falls back to GTK's own clipboard
     (which only reports changes while focused on Wayland) if the helper can't start."""
 
-    def __init__(self, widget: Gtk.Widget, on_changed, on_image_changed=None) -> None:
+    _on_replaced = None
+
+    def __init__(self, widget: Gtk.Widget, on_changed, on_image_changed=None, on_replaced=None) -> None:
+        """`on_replaced()`: what was last reported as the clipboard's text is not there any more."""
         self._on_changed = on_changed
         self._on_image_changed = on_image_changed
+        self._on_replaced = on_replaced
         self._widget = widget
         self._proc: Gio.Subprocess | None = None
         self._stdin: Gio.OutputStream | None = None
@@ -73,18 +79,24 @@ class ClipboardBridge:
             self._current = text
             self._on_changed(text)
         elif msg.get("replaced"):
-            self._current = None   # no longer our synced text: expiry must leave it alone
+            self._replaced()
         elif msg.get("changed_image"):
             self._current = None
             if self._on_image_changed:
                 self._on_image_changed(msg["changed_image"])
+
+    def _replaced(self) -> None:
+        self._current = None   # no longer our synced text: expiry must leave it alone
+        self._fallback_last = None
+        if self._on_replaced:
+            self._on_replaced()
 
     def _on_gtk_changed(self, clipboard) -> None:
         from .. import privacy
 
         formats = clipboard.get_formats()
         if any(formats.contain_mime_type(m) for m in privacy.SENSITIVE_CLIPBOARD_MIMES):
-            self._current = None
+            self._replaced()
             return   # a password manager's copy: not forwarded, not stored
         clipboard.read_text_async(None, self._on_gtk_read)
 
@@ -93,7 +105,7 @@ class ClipboardBridge:
             text = clipboard.read_text_finish(result)
         except GLib.Error:
             if not clipboard.is_local():
-                self._current = None   # another program copied something that isn't text
+                self._replaced()   # another program copied something that isn't text
             return
         if text and text != self._fallback_last:
             self._current = text
@@ -114,6 +126,7 @@ class ClipboardBridge:
 
     def _expire(self, text: str) -> bool:
         if self._current == text:   # still our synced text: nobody copied anything else
+            self._replaced()
             self._current = ""
             self._set_text_now("")
         return False
@@ -127,13 +140,21 @@ class ClipboardBridge:
             self._fallback_last = text
             self._widget.get_clipboard().set(text)
 
-    def set_image(self, b64: str) -> None:
-        """Put an image (base64 PNG/JPEG) on the PC clipboard."""
+    def set_image(self, b64: str) -> bool:
+        """Puts an image (base64 PNG/JPEG) on the PC clipboard. False if it isn't a picture that can be shown."""
+        try:
+            texture = Gdk.Texture.new_from_bytes(GLib.Bytes.new(base64.b64decode(b64)))
+        except (GLib.Error, ValueError, TypeError):
+            return False
         self._current = None   # the image replaces any synced text: its expiry must not wipe the image
         if self._proc is not None and self._stdin is not None:
             data = (json.dumps({"set_image": b64}) + "\n").encode()
             self._stdin.write_bytes(GLib.Bytes.new(data), None)
             self._stdin.flush(None)
+        else:
+            self._fallback_last = None
+            self._widget.get_clipboard().set(texture)
+        return True
 
     def stop(self) -> None:
         if self._proc is not None:

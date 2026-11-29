@@ -282,10 +282,20 @@ class FilesPanel(act: Activity) : PcPanel(act) {
         for (uri in uris) {
             var name = "file"
             var size = -1L
-            act.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use {
-                if (it.moveToFirst()) { name = it.getString(0) ?: name; size = it.getLong(1) }
+            runCatching {   // another app's provider: it may refuse or fail
+                act.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use {
+                    if (it.moveToFirst()) {
+                        name = it.getString(0) ?: name
+                        if (!it.isNull(1)) size = it.getLong(1)   // a missing size reads as 0, which is not the same
+                    }
+                }
+                if (size < 0) size = act.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: -1L
             }
-            if (size < 0) continue
+            if (size < 0) {
+                status.text = "Couldn't send $name: the app that holds it doesn't give its size. Save it on the phone first."
+                toast(status.text.toString())
+                continue
+            }
             status.text = "Sending $name to the PC (Downloads/PhoneBridge)…"
             val mime = act.contentResolver.getType(uri) ?: "application/octet-stream"
             Transfer.uploads.execute {   // not svc.worker: a few big files would stall everything else the phone answers

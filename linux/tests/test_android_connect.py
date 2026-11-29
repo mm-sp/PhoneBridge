@@ -99,6 +99,57 @@ def main():
             check("an earlier prompt's timer leaves the new one alone", d.get("OLD_TIMER") == "false null")
             check("a replaced prompt's answer no longer counts", d.get("REPLACED") == "true 3 false")
 
+        # What the phone's clipboard sends (ClipRoute.kt).
+        built = K.compile(tc, [ANDROID / "ClipRoute.kt", HERE / "connect/ClipHarness.kt"], Path(tmp) / "clip")
+        check("Android ClipRoute.kt compiles on the JVM", built.ok)
+        if not built.ok:
+            print((built.stdout + built.stderr)[-1500:])
+        else:
+            ran = K.run(tc, Path(tmp) / "clip", "ClipHarnessKt")
+            d = dict(line.split(" ", 1) for line in ran.stdout.splitlines() if " " in line)
+            check("the clipboard harness ran", ran.ok)
+            check("text goes as text", d.get("TEXT") == "TEXT" and d.get("NOTHING") == "TEXT")
+            check("a picture goes only as a picture, never as its address",
+                  d.get("IMAGE") == "IMAGE" and d.get("MIXED") == "IMAGE")
+            check("other clips keep the text route", d.get("NO_URI") == "TEXT" and d.get("FILE") == "TEXT")
+            check("what the PC put on the clipboard is never sent back",
+                  d.get("OWN_TEXT") == "SKIP" and d.get("OWN_IMAGE") == "SKIP")
+
+        # When a text the PC sent counts as sent (SmsOutcome.kt).
+        built = K.compile(tc, [ANDROID / "SmsOutcome.kt", HERE / "connect/SmsHarness.kt"], Path(tmp) / "sms")
+        check("Android SmsOutcome.kt compiles on the JVM", built.ok)
+        if not built.ok:
+            print((built.stdout + built.stderr)[-1500:])
+        else:
+            ran = K.run(tc, Path(tmp) / "sms", "SmsHarnessKt")
+            d = dict(line.split(" ", 1) for line in ran.stdout.splitlines() if " " in line)
+            check("the texting harness ran", ran.ok)
+            check("a text counts as sent once the radio confirms it, only once", d.get("ONE") == "true null false")
+            check("a long text needs every part confirmed", d.get("ALL") == "null null true")
+            check("one failed part fails the message, once", d.get("FAILED") == "null false null null")
+            check("without an answer nothing is claimed either way", d.get("SILENT") == "null true null false")
+            check("the usual causes are named", d.get("REASONS") ==
+                  "no mobile service|the phone's mobile radio is off (airplane mode?)|the phone couldn't send it (code 1)")
+
+    sms = (ANDROID / "Sms.kt").read_text(encoding="utf-8")
+    sending = sms[sms.find("fun send(svc"):sms.find("private fun failed(")]
+    check("the app asks the radio for each part's result and says 'sent' only after it",
+          "sendTextMessage(number, null, text, intents[0], null)" in sending
+          and "sendMultipartTextMessage(number, null, parts, intents, null)" in sending
+          and '"sms.sent"' not in sending and "if (sent) svc.later { runCatching { confirm(svc, number) } }" in sending)
+
+    panels = (ANDROID / "PcPanels.kt").read_text(encoding="utf-8")
+    picked = panels[panels.find("fun sendPicked("):panels.find("const val REQUEST_PICK")]
+    check("a picked file whose size is unknown is explained, not skipped in silence",
+          "if (!it.isNull(1)) size" in picked and "if (size < 0) {" in picked and "doesn't give its size" in picked
+          and "if (size < 0) continue" not in picked)
+
+    clipboard = (ANDROID / "Clipboard.kt").read_text(encoding="utf-8")
+    sending = clipboard[clipboard.find("fun sendIfNew("):clipboard.find("fun allowed(")]
+    check("the app decides the route before reading any clip as text",
+          0 <= sending.find("ClipRoute.of(") < sending.find("coerceToText")
+          and "ClipRoute.Kind.IMAGE -> return" in sending)
+
     video = (ANDROID / "Video.kt").read_text(encoding="utf-8")
 
     def member(text: str, head: str) -> str:
