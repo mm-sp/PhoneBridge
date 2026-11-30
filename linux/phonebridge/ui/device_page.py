@@ -23,6 +23,11 @@ def human_bytes(n: float | int | None) -> str:
     return f"{n:.1f} TB"
 
 
+def _say(row: Adw.ActionRow, text: str) -> None:
+    """Row subtitles are read as markup: a carrier or network name with "&" or "<" in it must be shown as written."""
+    row.set_subtitle(GLib.markup_escape_text(text))
+
+
 def _battery_icon(pct: int | None, charging: bool) -> str:
     if pct is None:
         return "battery-missing-symbolic"
@@ -208,7 +213,7 @@ class _DeviceCard:
         label = self.link_label()
         self._status.set_label(f"● Connected · {label}")
         where = f", {self._address}" if self._address and self._link != "relay" else ""
-        self._rows["link"].set_subtitle(f"{label}{where} · encrypted")
+        _say(self._rows["link"], f"{label}{where} · encrypted")
 
     def set_connected(self, connected: bool, address: str | None = None, link: str = "lan") -> None:
         self.connected = connected
@@ -221,7 +226,7 @@ class _DeviceCard:
             self._refresh_link()
         else:
             seen = self.device.last_lan_ip or "never connected"
-            self._rows["link"].set_subtitle(f"Not connected (last address {seen}) — open PhoneBridge on the phone")
+            _say(self._rows["link"], f"Not connected (last address {seen}) — open PhoneBridge on the phone")
 
     def update(self, info: dict) -> None:
         self._info = info
@@ -252,7 +257,7 @@ class _DeviceCard:
             bits.append(f"{info['battery_temp_c']:.0f} °C")
         if info.get("battery_health") and info["battery_health"] != "Good":
             bits.append(info["battery_health"])
-        self._rows["battery"].set_subtitle(" · ".join(bits))
+        _say(self._rows["battery"], " · ".join(bits))
         self._icons["battery"].set_from_icon_name(_battery_icon(pct, charging))
         self._bars["battery"].set_fraction((pct or 0) / 100)
 
@@ -268,13 +273,13 @@ class _DeviceCard:
             sig_bits.append(f"{info['signal_dbm']} dBm")
         if info.get("sim_state") == "No SIM":
             sig_bits = ["No SIM"]
-        self._rows["signal"].set_subtitle(" · ".join(sig_bits))
+        _say(self._rows["signal"], " · ".join(sig_bits))
         self._icons["signal"].set_from_icon_name(_signal_icon(level))
         self._bars["signal"].set_fraction((info.get("signal_pct") or 0) / 100)
 
         if info.get("hotspot_on"):
-            self._rows["wifi"].set_subtitle("Sharing this phone's hotspot" +
-                                            (" · PC connected through it" if not info.get("on_wifi") else ""))
+            _say(self._rows["wifi"], "Sharing this phone's hotspot" +
+                 (" · PC connected through it" if not info.get("on_wifi") else ""))
             self._icons["wifi"].set_from_icon_name("network-wireless-hotspot-symbolic")
         elif info.get("on_wifi") or info.get("wifi_ssid"):
             ssid = info.get("wifi_ssid") or "Connected (allow Location on the phone to show the network name)"
@@ -283,10 +288,10 @@ class _DeviceCard:
                 w_bits.append(f"{info['wifi_signal_pct']}% signal")
             if info.get("wifi_link_mbps"):
                 w_bits.append(f"{info['wifi_link_mbps']} Mbps")
-            self._rows["wifi"].set_subtitle(" · ".join(w_bits))
+            _say(self._rows["wifi"], " · ".join(w_bits))
             self._icons["wifi"].set_from_icon_name(_wifi_icon(info.get("wifi_signal_pct")))
         else:
-            self._rows["wifi"].set_subtitle("Not on Wi-Fi")
+            _say(self._rows["wifi"], "Not on Wi-Fi")
             self._icons["wifi"].set_from_icon_name("network-wireless-offline-symbolic")
 
         total, free = info.get("storage_total"), info.get("storage_free")
@@ -301,7 +306,7 @@ class _DeviceCard:
 
         model = info.get("model") or self.device.name
         os_name = info.get("os") or ""
-        self._rows["system"].set_subtitle(f"{model} · {os_name} · updated {time.strftime('%H:%M:%S')}")
+        _say(self._rows["system"], f"{model} · {os_name} · updated {time.strftime('%H:%M:%S')}")
 
 
 class DevicePage(Gtk.ScrolledWindow):
@@ -371,7 +376,7 @@ class DevicePage(Gtk.ScrolledWindow):
     def set_hotspot_text(self, fingerprint: str, text: str) -> None:
         card = self._cards.get(fingerprint)
         if card is not None:
-            card._hotspot_row.set_subtitle(text)
+            _say(card._hotspot_row, text)
 
     def sync_with_disk(self) -> None:
         """Drop cards whose pairing record is gone (e.g. replaced by a re-pair)."""

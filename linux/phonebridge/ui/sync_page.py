@@ -115,7 +115,7 @@ class SyncPage(Gtk.ScrolledWindow):
             self._ctl.start_mirroring(Origin.USER)
 
     def _method_found(self, text: str, ok: bool) -> None:
-        self._method_row.set_subtitle(text)
+        self._method_row.set_subtitle(GLib.markup_escape_text(text))   # read as markup
         self._can_off = ok
         self.refresh()
 
@@ -130,7 +130,7 @@ class SyncPage(Gtk.ScrolledWindow):
     def refresh(self) -> None:
         snap = self._ctl.snapshot()
         r = self._rows
-        r["device"].set_subtitle(snap["device"] or "No phone connected")
+        r["device"].set_subtitle(GLib.markup_escape_text(snap["device"] or "No phone connected"))   # read as markup
         link = "Connected (authenticated, encrypted)" if snap["link_up"] else "Not connected"
         r["conn"].set_subtitle(f"{link} · session {snap['session']}" if snap["session"] else link)
         r["mirror"].set_subtitle(_STATE_TEXT.get(snap["state"], snap["state"]))

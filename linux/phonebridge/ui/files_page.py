@@ -227,9 +227,9 @@ class FilesPage(Gtk.Box, LoadingMixin):
 
     def _transfer_row(self, key: str, title: str, subtitle: str, incoming: bool) -> None:
         if key in self._transfer_rows:
-            self._transfer_rows[key][0].set_subtitle(subtitle)
+            self._transfer_rows[key][0].set_subtitle(GLib.markup_escape_text(subtitle))
             return
-        row = Adw.ActionRow(title=GLib.markup_escape_text(title), subtitle=subtitle)
+        row = Adw.ActionRow(title=GLib.markup_escape_text(title), subtitle=GLib.markup_escape_text(subtitle))
         row.add_prefix(Gtk.Image.new_from_icon_name("go-down-symbolic" if incoming else "go-up-symbolic"))
         bar = Gtk.ProgressBar(valign=Gtk.Align.CENTER, width_request=140)
         row.add_suffix(bar)
@@ -266,7 +266,7 @@ class FilesPage(Gtk.Box, LoadingMixin):
         entry = self._transfer_rows.get(key)
         if entry is not None:
             if subtitle is not None:
-                entry[0].set_subtitle(subtitle)
+                entry[0].set_subtitle(GLib.markup_escape_text(subtitle))
                 if subtitle.startswith(("Saved", "Failed", "Sent", "Cancelled")) and key in self._cancel_buttons:
                     self._cancel_buttons[key].set_visible(False)   # finished: nothing left to cancel
             if fraction is not None:
