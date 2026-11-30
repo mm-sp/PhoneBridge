@@ -70,13 +70,14 @@ class PairingWindow(Adw.Window):
         # to come): don't swap the code or the listeners under it.
         self._busy: threading.Thread | None = None
         self._finished = False
+        self._closed = False   # a closed dialog must never make another code or listen again
         self.connect("close-request", self._on_close)
         GLib.idle_add(self._start_pairing)
         GLib.timeout_add_seconds(1, self._tick)
 
     def _tick(self) -> bool:
         """Counts down the code's one-minute life and swaps in a fresh one when it is spent."""
-        if self._cancel.is_set() and self._finished:
+        if self._closed or (self._cancel.is_set() and self._finished):
             return False
         pending = self._pending
         if pending is None:
@@ -88,6 +89,8 @@ class PairingWindow(Adw.Window):
         return True
 
     def _start_pairing(self) -> bool:
+        if self._closed:
+            return False
         self._cancel.set()                 # stop any listeners of the previous code …
         self._cancel = threading.Event()   # … and give the new ones their own switch
         try:
@@ -237,6 +240,7 @@ class PairingWindow(Adw.Window):
         return False
 
     def _on_close(self, *_args) -> bool:
+        self._closed = True
         self._cancel.set()  # stop the listeners so the ports are free for the next attempt
         from .. import usb_link
         if usb_link.adb_path():

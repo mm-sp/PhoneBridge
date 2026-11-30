@@ -158,8 +158,20 @@ def main():
             finally:
                 qr.render_qr = real_render
             win._start_pairing()
+            last = win._pending
             win.close()
             check("closing the dialog leaves no picture or folder behind", qr_dirs() == [])
+            pump(pairing.PAIRING_TTL_SECONDS + 2.5)   # past the code's life and the dialog's next ticks
+            check("a closed dialog makes no new code once the last one expires",
+                  win._pending is last and qr_dirs() == [])
+            check("…nothing listens for a phone, and none is told a pairing is open",
+                  wifi_offer_key() is None and wifi_pairing.active_pairing is None)
+            early = PairingWindow(host, on_paired=lambda d: None, server=FakeServer())
+            early.present()
+            early.close()   # closed before it had started its first code
+            pump(0.3)
+            check("a dialog closed at once never starts listening",
+                  early._pending is None and wifi_pairing.active_pairing is None and wifi_offer_key() is None)
             app.quit()
             return False
 
