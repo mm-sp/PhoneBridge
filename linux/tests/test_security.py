@@ -11,6 +11,7 @@ import shutil
 import ssl
 import sys
 import tempfile
+import threading
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -142,6 +143,27 @@ def keystore_tests(tmp):
     check("right passphrase can", keystore.FileStore(tmp / "e", passphrase="correct horse").get("k") == b"\x01\x02\x03-top-secret")
     enc.delete("k")
     check("delete removes it", enc.get("k") is None)
+    # The pairing dialog, the network thread and the window all write to one store.
+    shared, errors = keystore.FileStore(tmp / "t"), []
+
+    def writes(worker: int) -> None:
+        try:
+            for i in range(25):
+                shared.set(f"key-{worker}-{i}", b"v")
+                if i % 5 == 4:
+                    shared.delete(f"key-{worker}-{i}")
+        except Exception as exc:  # noqa: BLE001 - reported by the check
+            errors.append(repr(exc))
+
+    threads = [threading.Thread(target=writes, args=(w,)) for w in range(6)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    missing = [f"key-{w}-{i}" for w in range(6) for i in range(25) if i % 5 != 4 and shared.get(f"key-{w}-{i}") is None]
+    kept_deleted = [f"key-{w}-{i}" for w in range(6) for i in range(4, 25, 5) if shared.get(f"key-{w}-{i}") is not None]
+    check(f"writes from several threads neither fail nor undo each other ({len(errors)} errors, {len(missing)} lost)",
+          not errors and not missing and not kept_deleted)
 
 
 def isolation_test():

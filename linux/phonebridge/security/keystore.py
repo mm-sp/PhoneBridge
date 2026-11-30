@@ -12,6 +12,7 @@ import base64
 import json
 import logging
 import os
+import threading
 from pathlib import Path
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -85,6 +86,8 @@ class FileStore(KeyStore):
         self._path = directory / "secrets.json"
         self._passphrase = passphrase if passphrase is not None else os.environ.get("PHONEBRIDGE_PASSPHRASE") or None
         self.protected = self._passphrase is not None
+        # A change reads the whole file and writes it back: two at once (pairing thread, network thread) would lose one.
+        self._lock = threading.Lock()
         directory.mkdir(parents=True, exist_ok=True)
 
     def _kdf(self, salt: bytes) -> bytes:
@@ -121,14 +124,16 @@ class FileStore(KeyStore):
         return base64.b64decode(v) if v is not None else None
 
     def set(self, name: str, value: bytes) -> None:
-        data = self._load()
-        data[name] = base64.b64encode(value).decode()
-        self._save(data)
+        with self._lock:
+            data = self._load()
+            data[name] = base64.b64encode(value).decode()
+            self._save(data)
 
     def delete(self, name: str) -> None:
-        data = self._load()
-        if data.pop(name, None) is not None:
-            self._save(data)
+        with self._lock:
+            data = self._load()
+            if data.pop(name, None) is not None:
+                self._save(data)
 
 
 _cache: dict[str, KeyStore] = {}
