@@ -36,6 +36,7 @@ DEFAULT_CONFIG_DIR = _account_home() / ".config" / "phonebridge"
 class KeyStore:
     backend = "none"
     protected = False
+    fallback = False   # True when the desktop keyring should have been used but could not be reached
 
     def get(self, name: str) -> bytes | None:
         raise NotImplementedError
@@ -139,10 +140,15 @@ def for_config_dir(config_dir: Path) -> KeyStore:
     key = str(config_dir)
     if key not in _cache:
         store: KeyStore | None = None
+        fallback = False
         if config_dir == DEFAULT_CONFIG_DIR and Path.home() == _account_home() and os.environ.get("PHONEBRIDGE_KEYSTORE") != "file":
             try:
                 store = SecretServiceStore()
             except Exception as exc:  # noqa: BLE001 - no daemon, locked keyring, missing gi bindings
                 log.warning("Secret Service unavailable (%s); using the file fallback", exc)
-        _cache[key] = store or FileStore(config_dir)
+                fallback = True
+        if store is None:
+            store = FileStore(config_dir)
+            store.fallback = fallback
+        _cache[key] = store
     return _cache[key]

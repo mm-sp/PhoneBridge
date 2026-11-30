@@ -15,6 +15,7 @@
 | Webcam not listed | Load `v4l2loopback` (see `packaging/setup-webcam.sh`). |
 | Android notifications/permission prompts missing | Notifications for PhoneBridge are disabled: "ask" prompts then count as deny. |
 | GUI tests fail with missing `qrcode` | Use `tools/run_tests.sh`, which builds a venv from `requirements.txt`. |
-| Keys lost / keyring wiped | Re-pair the phone; see `docs/SECURITY.md` (incident note). |
+| "PhoneBridge cannot start: could not reach your desktop keyring" | The keyring is locked or its service is not running. Unlock it, close PhoneBridge and open it again; nothing was changed. |
+| Keys lost / keyring wiped | Re-pair the phone; see `docs/SECURITY.md` (incident note). If PhoneBridge will not start because the keyring is gone for good, delete the certificate file named in its message first. |
 
 Bug reports: see `CONTRIBUTING.md`. Never attach keys, logs with personal data, or `~/.config/phonebridge` contents.

@@ -33,6 +33,53 @@ def check(label: str, cond: bool) -> None:
         print(f" FAIL {label}")
 
 
+def keyring_unreachable() -> None:
+    """An identity whose key sits in a keyring that cannot be reached: the app says so and creates nothing."""
+    cfg = tmp / "locked"
+    cfg.mkdir()
+    cert = (tmp / "c.pem").read_bytes()
+    (cfg / "c.pem").write_bytes(cert)
+    tls_identity.CONFIG_DIR, tls_identity.CERT_PATH, tls_identity.KEY_PATH = cfg, cfg / "c.pem", cfg / "k.pem"
+    keystore.DEFAULT_CONFIG_DIR = cfg
+    store = keystore.FileStore(cfg)
+    store.fallback = True                   # what for_config_dir returns when the keyring cannot be reached
+    keystore._cache[str(cfg)] = store       # noqa: SLF001
+
+    app = appmod.PhoneBridgeApp()
+    app.set_application_id("dev.phonebridge.lockedtest")
+    app.server = server = transport.ControlChannelServer(port=0)
+    seen: dict = {}
+
+    def look() -> bool:
+        window = app.get_active_window()
+        app.activate()                      # launched again while the message is up
+        seen.update(heading=window is not None and window.get_visible() and window.get_heading(),
+                    windows=len(app.get_windows()), listening=server._server is not None)   # noqa: SLF001
+        appmod.GLib.timeout_add(100, close)
+        return False
+
+    def close() -> bool:
+        app.get_active_window().close()     # Escape, or the "Close" button
+        appmod.GLib.timeout_add(3000, give_up)
+        return False
+
+    def give_up() -> bool:
+        seen["stuck"] = True
+        app.quit()
+        return False
+
+    looked: list = []
+    app.connect_after("activate", lambda _a: looked or (looked.append(True), appmod.GLib.timeout_add(300, look)))
+    app.run([])
+
+    check("an unreachable keyring is explained in a window", seen.get("heading") == "PhoneBridge cannot start")
+    check("launching again shows that same window", seen.get("windows") == 1)
+    check("nothing listens", seen.get("listening") is False)
+    check("closing the message ends the app", "windows" in seen and not seen.get("stuck"))
+    check("no key, certificate or ledger was created",
+          (cfg / "c.pem").read_bytes() == cert and sorted(p.name for p in cfg.iterdir()) == ["c.pem"])
+
+
 def main() -> int:
     pairing.DEVICES_DIR = tmp / "devices"
     tls_identity.CONFIG_DIR, tls_identity.CERT_PATH, tls_identity.KEY_PATH = tmp, tmp / "c.pem", tmp / "k.pem"
@@ -75,6 +122,7 @@ def main() -> int:
     check("every handler for a phone's messages is registered", wanted <= at_start.get("handlers", set()))
     check("permission prompts can be raised", at_start.get("ask") and at_start.get("approval"))
     check("the window is shown", seen.get("window"))
+    keyring_unreachable()
 
     print(f"\n{PASS} passed, {FAIL} failed")
     shutil.rmtree(tmp, ignore_errors=True)

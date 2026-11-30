@@ -11,7 +11,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk  # noqa: E402
 
-from . import ble_wake, file_transfer
+from . import ble_wake, file_transfer, tls_identity
 from .net_thread import NetThread
 from .pc_control import PcControl
 from .transport import ControlChannelServer, DeviceConnection
@@ -28,9 +28,13 @@ class PhoneBridgeApp(Adw.Application):
         super().__init__(application_id=APP_ID, flags=Gio.ApplicationFlags.FLAGS_NONE)
         self.net_thread = NetThread()
         self.server = ControlChannelServer()
+        self._startup_problem = None
         self.connect("activate", self._on_activate)
 
     def _on_activate(self, app: Adw.Application) -> None:
+        if self._startup_problem is not None:
+            self._startup_problem.present()
+            return
         # Launching again while already running re-activates this instance: just raise the
         # existing window instead of re-starting the net thread / re-binding the port.
         if self.get_active_window() is not None:
@@ -39,6 +43,12 @@ class PhoneBridgeApp(Adw.Application):
             return
         self._load_css()
         self._register_icons()
+        # Before anything creates a key: with the keyring unreachable, the audit ledger and the server would each make a
+        # new one in its place.
+        problem = tls_identity.unreachable_identity()
+        if problem:
+            self._show_startup_problem(problem)
+            return
         self._start_security_engine()
         self.net_thread.start()
 
@@ -68,6 +78,16 @@ class PhoneBridgeApp(Adw.Application):
         GLib.idle_add(lambda: (win._sync.user_opened_viewer(self._user_launch_origin), False)[1])  # noqa: SLF001
         ble_wake.start()  # BLE beacon: lets a scanning phone reconnect the moment this PC is up
         self.connect("shutdown", lambda *_: ble_wake.stop())
+
+    def _show_startup_problem(self, message: str) -> None:
+        """The app cannot run: say why in a window of its own (closing it ends the app)."""
+        logging.getLogger("phonebridge").error("%s", message)
+        dialog = Adw.MessageDialog(heading="PhoneBridge cannot start", body=message)
+        dialog.add_response("close", "Close")
+        dialog.set_close_response("close")
+        self.add_window(dialog)
+        self._startup_problem = dialog
+        dialog.present()
 
     def _start_security_engine(self) -> None:
         """Signed audit ledger + permission-change auditing. A ledger failure never stops the app."""

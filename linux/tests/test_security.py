@@ -162,6 +162,48 @@ def isolation_test():
         keystore.DEFAULT_CONFIG_DIR = saved_default
 
 
+def locked_keyring_test():
+    print("2c. an unreachable keyring never replaces the PC's identity")
+    cfg = Path(tempfile.mkdtemp())
+    saved = (keystore.DEFAULT_CONFIG_DIR, keystore.SecretServiceStore, keystore._account_home, os.environ.pop("PHONEBRIDGE_KEYSTORE", None),
+             tls_identity.CONFIG_DIR, tls_identity.CERT_PATH, tls_identity.KEY_PATH)
+
+    class Locked:   # stands in for the desktop keyring: the real one is never touched
+        def __init__(self):
+            raise OSError("the keyring is locked")
+
+    home = Path.home()
+    keystore.DEFAULT_CONFIG_DIR, keystore.SecretServiceStore, keystore._account_home = cfg, Locked, lambda: home
+    tls_identity.CONFIG_DIR, tls_identity.CERT_PATH, tls_identity.KEY_PATH = cfg, cfg / "c.pem", cfg / "k.pem"
+    try:
+        check("a keyring that cannot be reached falls back to the file store, marked as a stand-in",
+              isinstance(keystore.for_config_dir(cfg), keystore.FileStore) and keystore.for_config_dir(cfg).fallback)
+        check("a PC without an identity yet can still create one", tls_identity.unreachable_identity() is None)
+        first = tls_identity.ensure_server_identity()[1]
+        check("an identity kept in that file store stays usable",
+              tls_identity.unreachable_identity() is None and tls_identity.ensure_server_identity()[1] == first)
+        # the same certificate, but its key is in the keyring that cannot be reached
+        keystore.for_config_dir(cfg).delete(tls_identity.KEY_NAME)
+        cert_before = tls_identity.CERT_PATH.read_bytes()
+        problem = tls_identity.unreachable_identity()
+        check("an existing certificate without a reachable key is explained", bool(problem) and "keyring" in problem)
+        check("no new identity is made", _fails(tls_identity.ensure_server_identity))
+        check("the certificate the phones pin is untouched and no key was stored",
+              tls_identity.CERT_PATH.read_bytes() == cert_before
+              and keystore.for_config_dir(cfg).get(tls_identity.KEY_NAME) is None)
+        keystore._cache.pop(str(cfg), None)
+        os.environ["PHONEBRIDGE_KEYSTORE"] = "file"
+        check("a file store chosen on purpose is not a stand-in", not keystore.for_config_dir(cfg).fallback)
+    finally:
+        os.environ.pop("PHONEBRIDGE_KEYSTORE", None)
+        keystore._cache.pop(str(cfg), None)
+        (keystore.DEFAULT_CONFIG_DIR, keystore.SecretServiceStore, keystore._account_home, env,
+         tls_identity.CONFIG_DIR, tls_identity.CERT_PATH, tls_identity.KEY_PATH) = saved
+        if env is not None:
+            os.environ["PHONEBRIDGE_KEYSTORE"] = env
+        shutil.rmtree(cfg, ignore_errors=True)
+
+
 def _fails(fn):
     try:
         fn()
@@ -433,6 +475,7 @@ def main():
         ledger_tests(tmp)
         keystore_tests(tmp)
         isolation_test()
+        locked_keyring_test()
         throttle_tests()
         asyncio.run(server_tests(tmp))
     finally:

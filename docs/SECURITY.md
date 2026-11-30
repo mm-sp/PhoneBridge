@@ -102,6 +102,10 @@ Regression tests for all of these: `tests/test_audit_fixes.py` (31), `test_udp_v
 * **PC control** (shell, remote input, files, screen view) is as powerful as ever while enabled. Safeguards: off by default; it can only be switched on **on the PC** (Device page checkbox, or by approving the prompt a phone's request raises: *Deny / Allow 15 minutes / Allow 1 hour*, default Deny); hard maximum one hour (`PC_CONTROL_MAX_SECONDS`, not configurable beyond that); a red banner in the main window names the phone and the minutes left, with **Revoke now**; revoking or expiry closes a running shell/screen view immediately (revoke) or within ~5 s (expiry sweep); a refused or revoked phone cannot raise another prompt for 2 minutes; requests, approvals, refusals, revocations and expiries are written to the signed audit ledger (`permission.changed` records with `action=pc_control.*`). A stored "on" without a deadline counts as off. Not covered: malware already running as your user can edit the device file; the approval dialog itself (`app.py`) is not covered by an automated test.
 * **Memory/malware:** anything running as you can read the unlocked keyring and process memory; the keystore protects
   against file theft and backups, not malware running as you. Python cannot zero key bytes.
+* **Keyring unreachable at start-up:** a PC that already has an identity whose key is not in the file fallback does not
+  start (it says why) rather than replacing its certificate and ledger key. The opposite change is not handled: keys
+  created in the file fallback are not looked for once a keyring becomes reachable, so phones then have to be paired
+  again.
 * **Screen mirroring needs an unlocked phone** (Android shows its consent dialog behind the lock screen).
 
 ## Author-reported hardware results (Xiaomi Mi A3, Android 17) - not re-run in the 2026-11-19 audit
