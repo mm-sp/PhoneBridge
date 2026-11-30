@@ -702,7 +702,7 @@ class MainWindow(Adw.ApplicationWindow):
 
     def _msg_call_state(self, payload: dict) -> None:
         self._calls_page.on_state(payload)
-        if payload.get("state") == "ended":
+        if payload.get("state") in ("active", "ended"):   # answered or over: it is no longer ringing
             self._app.withdraw_notification("call")
 
     def _msg_photos_list_result(self, payload: dict) -> None:
@@ -993,7 +993,8 @@ class MainWindow(Adw.ApplicationWindow):
             return  # already looking at it
         n = Gio.Notification.new(title or "PhoneBridge")
         n.set_body(body[:300])
-        n.set_default_action_and_target_value("app.show-page", GLib.Variant.new_string(page))
+        # PyGObject's name for g_notification_set_default_action_and_target_value (the C name doesn't exist in Python).
+        n.set_default_action_and_target("app.show-page", GLib.Variant.new_string(page))
         if urgent:
             n.set_priority(Gio.NotificationPriority.URGENT)
         self._app.send_notification(notif_id, n)

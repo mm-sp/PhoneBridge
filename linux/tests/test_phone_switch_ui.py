@@ -285,6 +285,65 @@ check("…a phone connecting while it is open is shown", any(t.startswith("Conne
 disconnect(SECOND)
 check("…and one leaving no longer reads as connected", not any(t.startswith("Connected — ") for t in titles(security)))
 
+print("7. desktop notifications")
+connect(SECOND)
+win._select_sidebar("device")   # looking at another tab: calls, texts and notifications are announced
+shown: dict[str, object] = {}
+
+
+def raised(type_, payload) -> bool:
+    try:
+        win.on_phone_message(SECOND, type_, payload)
+    except Exception as exc:  # noqa: BLE001 - reported by the check
+        print(f"     {type_}: {exc!r}")
+        return False
+    return True
+
+
+app.send_notification = shown.__setitem__
+app.withdraw_notification = lambda notif_id: shown.pop(notif_id, None)
+check("a new text is announced", raised("sms.new", {"thread_id": "7", "address": "+15550001", "name": "Alex",
+                                                   "message": {"id": "2", "text": "hello", "ts": 2000}}) and "sms-7" in shown)
+check("a phone notification is announced",
+      raised("notification.posted", {"id": "n1", "app": "Chat", "title": "Anna", "text": "hi"}) and "phone-n1" in shown)
+check("…and withdrawn when it leaves the phone", raised("notification.removed", {"id": "n1"}) and "phone-n1" not in shown)
+for state in ("active", "ended"):
+    check(f"a ringing call is announced (then {state})",
+          raised("call.ringing", {"number": "+15550001", "caller_name": "Alex"}) and "call" in shown)
+    check(f"…and “{state}” takes the announcement away",
+          raised("call.state", {"number": "+15550001", "state": state}) and "call" not in shown)
+
+print("8. every message a phone can send is handled without an error")
+from phonebridge.app import PHONE_MESSAGE_TYPES  # noqa: E402
+
+app.send_notification = shown.__setitem__
+payloads = {
+    "device.info": [{"name": "Pixel", "model": "Pixel", "os": "Android 15", "battery_pct": 50, "charging": True,
+                     "signal_level": 3, "storage_total": 100, "storage_free": 40, "ram_total": 8, "ram_free": 2}],
+    "notifications.all": [{"notifications": [{"id": "n2", "app": "Chat", "title": "t", "text": "x"}]}],
+    "notifications.unavailable": [{}], "notification.posted": [{"id": "n3", "app": "Chat", "ongoing": True}],
+    "notification.removed": [{"id": "n3"}], "clipboard.update": [{"text": "words"}, {"image": "bm90IGEgcG5n"}],
+    "sms.thread_list": [{"offset": 0, "threads": []}], "sms.thread_messages": [{"thread_id": "7", "messages": []}],
+    "sms.new": [{"thread_id": "9", "address": "+15550009", "message": {"id": "3", "text": "x", "ts": 1}}],
+    "sms.sent": [{"address": "+15550001"}], "sms.mms_status": [{"request_id": "r", "state": "failed"}],
+    "calls.history": [{"offset": 0, "calls": []}], "contacts.list": [{"offset": 0, "contacts": []}],
+    "call.ringing": [{}], "call.state": [{"state": "ended"}], "photos.list_result": [{"offset": 0, "photos": []}],
+    "files.list_result": [{"path": "/", "entries": []}], "file.saved": [{"filename": "a.txt"}],
+    "apps.list": [{"apps": []}],
+    "hotspot.state": [{"on": True, "ssid": "net", "password": "pass"}, {"on": False}, {"error": "no"}],
+    "video.started": [{"kind": "mirror", "width": 1, "height": 2}, {"kind": "webcam", "width": 1, "height": 2}],
+    "video.stopped": [{"kind": "mirror"}], "mirror.status": [{"state": "error", "message": "no"}],
+    "webcam.status": [{"state": "stopped", "message": "off"}], "screen.state": [{"on": False}],
+    "volume.state": [{"pct": 10}], "load.progress": [{"what": "apps", "done": 1, "total": 2}],
+    "error": [{"message": "oops"}], "permission.denied": [{"type": "sms.send", "feature": "sms_send"}],
+    "device.unpair": [{}],   # last: it forgets the pairing
+}
+check("there is an example of every message type", set(payloads) == set(PHONE_MESSAGE_TYPES))
+failed = [t for t, examples in payloads.items() for p in examples if not raised(t, p)]
+pump(0.2)
+check("none of them raises" + (f" (raised: {', '.join(failed)})" if failed else ""), not failed)
+del app.send_notification
+
 print(f"\n{PASS} passed, {FAIL} failed")
 shutil.rmtree(tmp, ignore_errors=True)
 raise SystemExit(1 if FAIL else 0)
