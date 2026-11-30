@@ -520,6 +520,32 @@ async def main_async() -> int:
     await asyncio.wait({waiting}, timeout=5)
     check("the wait ends at once with the phone's reason",
           waiting.done() and str(waiting.exception()) == "locked.bin is not a file")
+    print("7i. the link drops before the phone has offered a file the mounted folder is waiting for")
+    for how in ("dropped", "replaced"):
+        waiting = file_transfer.expect_fetch(f"/DCIM/{how}.bin", cache)
+        offered = file_transfer.expect_fetch("/DCIM/running.bin", cache)
+        tid_r = ("r" if how == "dropped" else "s") * 32
+        await phone.send("file.offer", {"transfer_id": tid_r, "filename": "running.bin", "size": len(twice), "mime": "x/y",
+                                        "resume_key": "run" + how, "data_conn": True, "source_path": "/DCIM/running.bin"})
+        await asyncio.wait_for(phone.recv(), 5)
+        r1, w1 = await phone.data_connection(tid_r, 0)
+        await upload(r1, w1, 0, CHUNK)
+        old = phone.w
+        if how == "dropped":
+            old.close()
+            await asyncio.wait({waiting}, timeout=3)
+        await phone.connect()
+        await asyncio.wait({waiting}, timeout=3)
+        check(f"a link {how}: the wait for the unoffered file ends",
+              waiting.done() and "lost" in str(waiting.exception()))
+        check("…while a file already arriving keeps its waiting reader", not offered.done())
+        await upload(r1, w1, CHUNK)
+        await asyncio.wait_for(phone.read_frame(r1), 5)
+        await asyncio.wait({offered}, timeout=5)
+        check("…who gets it", offered.done() and offered.exception() is None)
+        w1.close()
+        old.close()
+        await asyncio.sleep(0.3)
     conn = server.get_connection(device.fingerprint)
 
     print("8. data connection without the key is dropped")

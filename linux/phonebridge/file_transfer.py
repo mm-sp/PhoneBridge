@@ -445,6 +445,15 @@ def _fail_fetch(payload: dict, reason: str) -> None:
         pending[1].set_exception(TransferError(reason))
 
 
+def _fail_unoffered_fetches(fingerprint: str) -> None:
+    """A link to the phone was lost or replaced: a file only asked for over it will never be offered. One that is already
+    arriving has its own data connection and reports itself."""
+    arriving = {str(i.payload.get("source_path", "")) for i in _IN.values()
+                if i.device_fp == fingerprint and not i.done.done()}
+    for source_path in [p for p in _FETCHES if p not in arriving]:
+        _fail_fetch({"source_path": source_path}, "the connection to the phone was lost")
+
+
 def register(server, dest_dir_for, on_progress_for=None, on_done=None, on_failed=None) -> None:
     """Wires file.offer / file.reject / file.cancel / permission.denied / error into a ControlChannelServer.
     dest_dir_for(payload) -> Path; on_progress_for(payload) -> callable|None; on_done(path, size, payload);
@@ -482,6 +491,8 @@ def register(server, dest_dir_for, on_progress_for=None, on_done=None, on_failed
         if p.get("source_path"):
             _fail_fetch(p, str(p.get("message") or "the phone couldn't send the file"))
 
+    # Both ends of a link matter: a phone that reconnects before the PC noticed is only announced as "connected".
+    server.on_connection_change(lambda conn, _connected: _fail_unoffered_fetches(conn.fingerprint))
     server.on("error", error)
     server.on("file.cancel", cancel)
     server.on("file.offer", offer)
