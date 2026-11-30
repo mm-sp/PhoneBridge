@@ -243,6 +243,10 @@ async def main_async() -> int:
     check("after a refusal the phone cannot spam prompts (cooldown)", prompts == ["Test Phone"])
 
     print("9. revoking records the event, starts the cooldown and ends a live screen view")
+    # The periodic expiry sweep also stops views and caches what it reads: landing in the waits below it would add a
+    # second stop. Hold it back (section 7 tests it): the calls already scheduled run out and reschedule this stand-in.
+    pc._sweep_expired = lambda: None
+    await asyncio.sleep(5.2)
     pc._approval_cooldown.clear()
     P.set_mode(pairing.PairedDevice.load("cafe"), "remote_control", P.ALLOW)
     pc._gate_cache.clear()
