@@ -685,7 +685,8 @@ class MainWindow(Adw.ApplicationWindow):
                              "messages")
 
     def _msg_sms_sent(self, payload: dict) -> None:
-        self._messages_page.text_sent(str(payload.get("address") or ""))
+        if not payload.get("mms"):   # a picture message announced by the phone says nothing about a text still waiting
+            self._messages_page.text_sent(str(payload.get("address") or ""))
         self._send("sms.list_threads", {"offset": 0, "limit": SMS_PAGE})
 
     def _msg_calls_history(self, payload: dict) -> None:

@@ -169,6 +169,11 @@ for text in ("one", "two"):
 one, two = messages._thread_msgs[-2:]
 win.on_phone_message(FP, "sms.sent", {"thread_id": "9", "address": "5550999"})
 check("a text sent to another number marks nothing here", one["status"] == "sending")
+listed_again = len(sent("sms.list_threads"))
+win.on_phone_message(FP, "sms.sent", {"thread_id": "9", "address": "555-0188", "mms": True})
+check("a picture message announced from the same number doesn't mark a waiting text as sent",
+      one["status"] == "sending" and two["status"] == "sending")
+check("…but the conversation list is still reloaded", len(sent("sms.list_threads")) == listed_again + 1)
 win.on_phone_message(FP, "sms.sent", {"thread_id": "9", "address": "555-0188"})   # as the phone writes it
 check("the phone's 'sent' marks the oldest waiting text (no conversation follows if it may not show them)",
       one["status"] is None and two["status"] == "sending")

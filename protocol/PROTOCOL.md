@@ -356,14 +356,14 @@ with `ch` set to `file`/`video` and `payload` holding raw bytes directly
 | `notification.action` (extended) | pc→phone | `action_id`: `dismiss`, `dismiss_all`, `open`, `reply` (+`reply_text`), or `action:<index>` |
 | `sms.thread_list` (extended) | phone→pc | threads add `name` (contact), `count` |
 | `sms.thread_messages` (extended) | phone→pc | adds `address, name`; messages add `status: ok\|sending\|failed` |
-| `sms.sent` | phone→pc | `{thread_id, address}` after an `sms.send`, once the phone's radio has confirmed every part. If sending fails the phone sends `error {message, sms_address, reason}` instead; with no answer from the radio it sends neither |
+| `sms.sent` | phone→pc | `{thread_id, address}` after an `sms.send`, once the phone's radio has confirmed every part. If sending fails the phone sends `error {message, sms_address, reason}` instead; with no answer from the radio it sends neither. The phone also sends it with `mms: true` to announce a picture message that arrived or was stored (the PC then reloads its conversation list but marks no waiting text as sent) |
 | `calls.history_request` | pc→phone | `{limit}` |
 | `calls.history` | phone→pc | `{calls:[{number, name, type: incoming\|outgoing\|missed\|rejected\|blocked\|voicemail, ts, duration}]}` — also pushed after every call ends |
 | `contacts.list_request` | pc→phone | `{}` |
 | `contacts.list` | phone→pc | `{contacts:[{id, name, starred, numbers:[{number, label}]}]}` |
 | `call.dial` | pc→phone | `{number}` — placed via TelecomManager; audio stays on the phone |
 | `call.action` (extended) | pc→phone | adds `end`, `speaker_on`, `speaker_off` |
-| `call.state` (extended) | phone→pc | adds `number, caller_name, direction` |
+| `call.state` (extended) | phone→pc | adds `number, caller_name, direction`. When a connection starts while a call is ringing or in progress, the phone sends `call.ringing` or `call.state` `active` for it |
 | `photos.list` (extended) | pc→phone | `{offset, limit}` — paged, newest first |
 | `photos.list_result` (extended) | phone→pc | adds `offset, total`; photos add `name, size` |
 | `files.list` | pc→phone | `{path}` — relative to the phone's shared storage root |

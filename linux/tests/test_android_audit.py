@@ -130,6 +130,8 @@ def main():
         mms = mms[:mms.find("\n    }\n")]
         check("a new picture message is not announced either (it names the sender)",
               '!mayShare("sms")) return' in mms and mms.index('!mayShare("sms")') < mms.index("send("))
+        check("the announcement is marked, so the PC doesn't take it as 'your text was sent'",
+              'send("sms.sent",' in mms and '.put("mms", true))' in mms)
         for name, feature in (("NotificationRelay.kt", "notifications"), ("Clipboard.kt", "clipboard")):
             check(f"{name}: a refused prompt stops what is pushed too",
                   f'mayShare("{feature}") != false' in (ANDROID / name).read_text(encoding="utf-8"))

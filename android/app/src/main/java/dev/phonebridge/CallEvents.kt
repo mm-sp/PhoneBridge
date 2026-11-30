@@ -15,6 +15,13 @@ class CallEvents {
     private var number = ""
     private var direction = ""
 
+    /** The call in progress as last reported, for a PC that has only just connected; null while there is none. */
+    fun current(): Event? = when (last) {
+        State.IDLE -> null
+        State.RINGING -> Event(last, number)
+        State.OFFHOOK -> Event(last, number, direction)
+    }
+
     /** What to tell the PC about this change, or null if there is nothing to tell. */
     fun onState(state: State, reported: String?): Event? {
         if (!reported.isNullOrBlank()) number = reported

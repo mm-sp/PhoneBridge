@@ -41,13 +41,23 @@ class Calls(private val svc: BridgeService) {
                 else -> return
             }
             val event = events.onState(change, number) ?: return
-            runCatching { notices.execute { runCatching { tell(event) }.onFailure { Log.w(BridgeService.TAG, "call notice: $it") } } }
+            queue(event)
             if (event.state == CallEvents.State.IDLE) {
                 runCatching { audio.isMicrophoneMute = false }
                 // The call log row is written a moment after the call ends.
                 svc.main.postDelayed({ svc.later { runCatching { svc.send("calls.history", history(0, 20)) } } }, 2000)
             }
         }
+    }
+
+    private fun queue(event: CallEvents.Event) {
+        runCatching { notices.execute { runCatching { tell(event) }.onFailure { Log.w(BridgeService.TAG, "call notice: $it") } } }
+    }
+
+    /** A PC that has just connected hears about a call already ringing or in progress. Main thread only, like the
+     *  state listener, so this can't overtake or follow behind a change. */
+    fun reportCurrent() {
+        events.current()?.let { queue(it) }
     }
 
     private fun tell(event: CallEvents.Event) {

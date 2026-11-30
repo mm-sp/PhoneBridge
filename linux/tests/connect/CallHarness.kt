@@ -19,4 +19,13 @@ fun main() {
 
     val missed = listOf(calls.onState(RINGING, "222"), calls.onState(IDLE, ""), calls.onState(RINGING, ""))
     println("MISSED ${missed.joinToString(" ") { show(it) }}")
+
+    // What a PC that connects in the middle of a call is told.
+    val later = CallEvents()
+    val now = mutableListOf(show(later.current()))
+    for ((state, number) in listOf(RINGING to "333", OFFHOOK to "", IDLE to "")) {
+        later.onState(state, number)
+        now.add(show(later.current()))
+    }
+    println("CURRENT ${now.joinToString(" ")}")
 }

@@ -307,6 +307,7 @@ class BridgeService : Service() {
         screenSync.onLinkUp()
         later { NotificationRelay.instance?.sendAll() }
         later { Clipboard.sendCurrentIfReadable(this) }
+        main.post { calls.reportCurrent() }
         later {
             send("screen.state", ScreenControl.state(this))
             send("volume.state", ScreenControl.volumeState(this))
@@ -659,7 +660,8 @@ class BridgeService : Service() {
             val tid = c.getString(1) ?: return
             val incoming = c.getInt(2) == android.provider.Telephony.Mms.MESSAGE_BOX_INBOX
             val address = Sms.mmsAddress(this, c.getString(0), incoming)
-            send("sms.sent", JSONObject().put("thread_id", tid).put("address", address))
+            // "mms": this only announces a picture message; it confirms nothing the PC may still be waiting for.
+            send("sms.sent", JSONObject().put("thread_id", tid).put("address", address).put("mms", true))
             send("sms.thread_messages", Sms.thread(this, tid, 0, 20))
         }
     }

@@ -147,6 +147,8 @@ def main():
                   d.get("OUTGOING") == "OFFHOOK//outgoing IDLE//")
             check("a missed call ends, and the next caller starts clean",
                   d.get("MISSED") == "RINGING/222/ IDLE/222/ RINGING//")
+            check("a PC that connects during a call hears the current state, and nothing once it is over",
+                  d.get("CURRENT") == "- RINGING/333/ OFFHOOK/333/incoming -")
 
         # An address that accepts and then says nothing (Connection.kt itself; android.jar only to compile it).
         try:
@@ -174,6 +176,11 @@ def main():
           "newSingleThreadExecutor()" in watching and "val event = events.onState(change, number)" in watching
           and "notices.execute" in watching and '"call.ringing"' in watching
           and 'svc.send("call.state", about.put("state", "ended"))' in watching)
+
+    service = (ANDROID / "BridgeService.kt").read_text(encoding="utf-8")
+    connected = service[service.find("private fun onConnected()"):service.find("fun isConnected()")]
+    check("a new connection reports a call that is already there, from the thread the call listener uses",
+          "main.post { calls.reportCurrent() }" in connected and "events.current()?.let { queue(it) }" in watching)
 
     sms = (ANDROID / "Sms.kt").read_text(encoding="utf-8")
     sending = sms[sms.find("fun send(svc"):sms.find("private fun failed(")]
