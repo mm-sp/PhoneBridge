@@ -1,6 +1,13 @@
 # Changelog
 
 ## 1.5.0 - unreleased
+- Messages: attaching a file over the 4 MB limit refuses it at once. The whole file was read into memory first, so picking a large video by mistake could freeze the PC app.
+- Android: Enter and Backspace on the on-screen keyboard of the full-screen PC view work. The phone sent key names the PC doesn't know, so both keys did nothing.
+- PC desktop notifications now appear. Announcing an incoming call, a new text or a phone notification failed with an internal error (a function name that doesn't exist in the Python GTK bindings), so nothing was shown unless you were already on that tab. The "Incoming call" notification also goes away once the call is answered, not only when it ends.
+- Installer: the app-menu entry names the installed launcher by its full path, so PhoneBridge starts from the menu even when `~/.local/bin` is not on the desktop session's PATH (for example right after a first installation).
+- Notifications tab: a reply you are typing stays (with the cursor) when that notification updates, for example when another chat message arrives, or the list is refreshed. Before, the text was wiped.
+- Android connection: an address that accepts the connection but never answers (an old address now used by another device, a network lost at that moment) is given up after 15 s, so the phone goes on to the next route instead of staying on "connecting" indefinitely.
+- PC keys: if the desktop keyring is locked or unreachable at start-up, PhoneBridge now says so and stops, instead of making a new identity that overwrote the PC's certificate (every phone then had to be paired again, even after the keyring came back) and signed the audit ledger with a new key.
 - Android calls: the PC now hears about a call's changes in the order they happen, with the number and direction of that moment. An "ended" could overtake the message before it (leaving the call banner up), an answered incoming call could be reported as outgoing, and call notices waited behind large requests such as the app list.
 - Identity rotation on the phone: if the PC's acknowledgement is lost (the link drops at that moment), the PC now repeats it at the next connection, so the phone switches to its new key instead of being refused once the old key's 7-day grace period ends.
 - Pairing: the "Pair a device" dialog keeps accepting phones over Wi-Fi (and Bluetooth) after it swaps in a new code. Every other code could not be reached ("Wi-Fi pairing unavailable: address already in use"), because the previous code's listener still held the port.
