@@ -125,6 +125,33 @@ async def main_async() -> int:
     apps = await ask("pc.apps_request")
     check("pc.apps returns a list", apps.type == "pc.apps" and isinstance(apps.payload.get("apps"), list))
 
+    print("3b. launching an app that can't be launched is answered")
+    from phonebridge import pc_control as launcher
+
+    app_dir = tmp / "applications"
+    app_dir.mkdir()
+    (app_dir / "gone.desktop").write_text("[Desktop Entry]\nType=Application\nName=Gone\nExec=/nonexistent/gone\n"
+                                          "TryExec=/nonexistent/gone\n")
+    real_dirs, real_idle_add = pc_info._APP_DIRS, launcher.GLib.idle_add
+
+    def now(fn, *args):
+        try:
+            fn(*args)
+        except Exception as exc:  # noqa: BLE001 - what GLib would only print
+            print(f"     the launch raised {exc!r}")
+
+    pc_info._APP_DIRS, launcher.GLib.idle_add = [app_dir], now
+    try:
+        for app_id in ("gone.desktop", "never-installed.desktop", ""):
+            try:
+                answer = await ask("pc.app_launch", {"id": app_id})
+            except asyncio.TimeoutError:
+                answer = None
+            check(f"launching {app_id!r} says it couldn't", answer is not None and answer.type == "pc.status"
+                  and answer.payload.get("message", "").startswith("Couldn't open"))
+    finally:
+        pc_info._APP_DIRS, launcher.GLib.idle_add = real_dirs, real_idle_add
+
     print("4. home-folder files")
     root = await ask("pcfiles.list", {"path": "/"})
     check("root lists Documents", [e["name"] for e in root.payload["entries"]] == ["Documents"])

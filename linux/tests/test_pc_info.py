@@ -3,6 +3,7 @@
 folder the PC-files tab can list and fetch.
 Run directly: `python3 tests/test_pc_info.py`
 """
+import os
 import sys
 import tempfile
 import types
@@ -78,6 +79,39 @@ def home_through_a_link() -> None:
             pc_info.HOME = real_home
 
 
+def app_list() -> None:
+    """Only what the desktop's own app grid would show is offered to the phone."""
+    real_dirs, real_env = pc_info._APP_DIRS, os.environ.get("XDG_CURRENT_DESKTOP")
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = Path(tmp)
+
+        def app(name: str, *lines: str) -> None:
+            (folder / f"{name}.desktop").write_text(
+                "\n".join(["[Desktop Entry]", "Type=Application", f"Name={name}", "Exec=true", *lines]) + "\n")
+
+        app("plain")
+        app("found", f"TryExec={sys.executable}")
+        app("on-path", "TryExec=sh")
+        app("missing", "TryExec=/nonexistent/program")
+        app("not-here", "NotShowIn=KDE;GNOME;")
+        app("elsewhere-only", "NotShowIn=KDE;")
+        app("hidden", "NoDisplay=true")
+        pc_info._APP_DIRS = [folder]
+        os.environ["XDG_CURRENT_DESKTOP"] = "ubuntu:GNOME"
+        try:
+            names = [a["name"] for a in pc_info.list_apps()]
+        finally:
+            pc_info._APP_DIRS = real_dirs
+            if real_env is None:
+                os.environ.pop("XDG_CURRENT_DESKTOP", None)
+            else:
+                os.environ["XDG_CURRENT_DESKTOP"] = real_env
+    check("an app whose program is gone (TryExec) is not offered", "missing" not in names
+          and {"plain", "found", "on-path"} <= set(names))
+    check("an app that excludes this desktop (NotShowIn) is not offered", "not-here" not in names
+          and "elsewhere-only" in names and "hidden" not in names)
+
+
 def main() -> int:
     real_run = pc_info.subprocess.run
     seen = {}
@@ -108,6 +142,7 @@ def main() -> int:
           seen.get("env", {}).get("LC_ALL") == "C.UTF-8" and seen.get("errors") == "replace")
 
     home_through_a_link()
+    app_list()
 
     print(f"\n{PASS} passed, {FAIL} failed")
     return 1 if FAIL else 0

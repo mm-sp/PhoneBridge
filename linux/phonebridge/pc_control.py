@@ -236,10 +236,12 @@ class PcControl:
         path = pc_info.desktop_file_path(str(env.payload.get("id", "")))
 
         def launch() -> bool:
-            info = Gio.DesktopAppInfo.new_from_filename(str(path)) if path else None
+            info = None
             try:
+                # TypeError: an entry GLib won't load (its program is gone, it isn't a valid application entry)
+                info = Gio.DesktopAppInfo.new_from_filename(str(path)) if path else None
                 ok = bool(info and info.launch([], None))
-            except GLib.Error as exc:
+            except (GLib.Error, TypeError) as exc:
                 log.warning("launch failed: %s", exc)
                 ok = False
             name = info.get_display_name() if info else env.payload.get("id")

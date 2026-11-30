@@ -346,6 +346,11 @@ def list_apps(on_progress=None) -> list[dict]:
         desktop = os.environ.get("XDG_CURRENT_DESKTOP", "")
         if show_in and not any(d in show_in.split(";") for d in desktop.split(":")):
             continue
+        if any(d and d in e.get("NotShowIn", "").split(";") for d in desktop.split(":")):
+            continue
+        needed = e.get("TryExec", "")
+        if needed and not shutil.which(needed):   # an entry left behind by a removed program can't be launched
+            continue
         apps.append({"id": path.name, "name": e.get("Name", path.stem), "comment": e.get("Comment", ""),
                      "icon": _icon_png_b64(_find_icon(e.get("Icon", "")))})
     return sorted(apps, key=lambda a: a["name"].lower())
@@ -354,7 +359,7 @@ def list_apps(on_progress=None) -> list[dict]:
 def desktop_file_path(app_id: str) -> Path | None:
     for d in reversed(_APP_DIRS):
         p = d / Path(app_id).name
-        if p.exists():
+        if p.is_file():   # an id with no file name in it would otherwise match the folder itself
             return p
     return None
 
