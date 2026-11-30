@@ -16,7 +16,7 @@ import gi  # noqa: E402
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw  # noqa: E402
+from gi.repository import Adw, Gio  # noqa: E402
 
 from phonebridge.ui.messages_page import MessagesPage  # noqa: E402
 
@@ -123,12 +123,49 @@ def composing() -> None:
     check("the new conversation then replaces the pending bubble", shown(page) == span(90, 91))
 
 
+def attaching() -> None:
+    page = MessagesPage(lambda _o: None, lambda _t, _o: None, lambda _n, _t: True, lambda *_a: True)
+    loaded = []
+
+    class Picked:
+        """A chosen file, noting whether its contents were read."""
+
+        def __init__(self, name: str, size: int) -> None:
+            path = tmp / name
+            with path.open("wb") as fh:
+                fh.truncate(size)
+            self.file = Gio.File.new_for_path(str(path))
+
+        def load_contents(self, cancellable):
+            loaded.append(self.file.get_basename())
+            return self.file.load_contents(cancellable)
+
+        def __getattr__(self, name):
+            return getattr(self.file, name)
+
+    gone = Picked("gone.png", 10)
+    (tmp / "gone.png").unlink()
+    chosen = [Picked("huge.mkv", page.MAX_ATTACH_BYTES + 1), Picked("a.png", 1000), gone,
+              Picked("b.png", page.MAX_ATTACH_BYTES - 500), Picked("c.png", 2000)]
+
+    class Dialog:
+        def open_multiple_finish(self, _result):
+            return chosen
+
+    page._on_attach_chosen(Dialog(), None)
+    check("the files that fit are attached", [a["name"] for a in page._attachments] == ["a.png", "c.png"])
+    check("a file over the limit is never read into memory", loaded == ["a.png", "c.png"])
+    note = page._attach_label.get_label()
+    check("the others are named", all(n in note for n in ("huge.mkv", "gone.png", "b.png")))
+
+
 def main() -> int:
-    app = Adw.Application(application_id="dev.phonebridge.messagestest")
+    app =Adw.Application(application_id="dev.phonebridge.messagestest")
 
     def run(_a):
         history()
         composing()
+        attaching()
         app.quit()
 
     app.connect("activate", run)

@@ -430,11 +430,16 @@ class MessagesPage(Gtk.Box, LoadingMixin):
         picked, total, skipped = list(self._attachments), sum(len(a["data"]) * 3 // 4 for a in self._attachments), []
         for gfile in files:
             try:
+                # The size first: a film picked by mistake must not be read into memory only to be refused.
+                size = gfile.query_info("standard::size", Gio.FileQueryInfoFlags.NONE, None).get_size()
+                if total + size > self.MAX_ATTACH_BYTES:
+                    skipped.append(gfile.get_basename())
+                    continue
                 ok, data, _etag = gfile.load_contents(None)
             except GLib.Error:
                 skipped.append(gfile.get_basename())
                 continue
-            if total + len(data) > self.MAX_ATTACH_BYTES:
+            if total + len(data) > self.MAX_ATTACH_BYTES:   # it grew meanwhile
                 skipped.append(gfile.get_basename())
                 continue
             total += len(data)
