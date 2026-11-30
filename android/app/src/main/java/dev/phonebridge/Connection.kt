@@ -137,6 +137,7 @@ class Connection private constructor(private val socket: SSLSocket, pc: PairedPc
 
     companion object {
         const val DISCOVERY_PORT = 28101
+        private const val TLS_HANDSHAKE_TIMEOUT_MS = 15_000
         /** `adb reverse` makes the PC reachable at this address through the USB cable only. */
         const val USB_HOST = "127.0.0.1"
 
@@ -197,7 +198,16 @@ class Connection private constructor(private val socket: SSLSocket, pc: PairedPc
                 socket.connect(InetSocketAddress(useHost, usePort), 3000)
                 socket.tcpNoDelay = true
                 socket.keepAlive = true
-                socket.startHandshake()
+                // An address that accepts the connection and then says nothing (a stale one now used by another device, a
+                // network lost mid-handshake) must not hold the connection loop for ever: the next route has to be tried.
+                try {
+                    socket.soTimeout = TLS_HANDSHAKE_TIMEOUT_MS
+                    socket.startHandshake()
+                    socket.soTimeout = 0
+                } catch (e: Exception) {
+                    runCatching { socket.close() }
+                    throw e
+                }
             }
             // The control link gets a pong every 30 s; silence for this long means it's dead
             // (network changed under us) and recv() throws so the service reconnects.

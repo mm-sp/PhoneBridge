@@ -452,8 +452,9 @@ class FullScreenView(
         onKey = { k -> input(JSONObject().put("kind", "key").put("key", k).put("mods", JSONArray())) })
     private val keyboard = InAppKeyboard(act,
         onText = { t -> input(JSONObject().put("kind", "text").put("text", t)) },
-        onKey = { k -> input(JSONObject().put("kind", "key").put("key", if (k == "Return") "enter" else "backspace")
-            .put("mods", JSONArray())) },
+        // pc.input takes X keysym names, which is what the keyboard emits ("enter"/"backspace" are the phone's own
+        // mirror.input names and mean nothing to the PC).
+        onKey = { k -> input(JSONObject().put("kind", "key").put("key", k).put("mods", JSONArray())) },
         onHide = { hideKeyboard() }).apply { visibility = View.GONE }
 
     init {

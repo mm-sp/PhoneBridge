@@ -148,6 +148,26 @@ def main():
             check("a missed call ends, and the next caller starts clean",
                   d.get("MISSED") == "RINGING/222/ IDLE/222/ RINGING//")
 
+        # An address that accepts and then says nothing (Connection.kt itself; android.jar only to compile it).
+        try:
+            full = K.find(need_bc=True, need_android=True)
+        except K.ToolchainError as exc:
+            print(f"  (not run: a silent address, needs {exc})")
+        else:
+            sources = [ANDROID / n for n in ("Connection.kt", "ConnectAttempt.kt", "SecureSession.kt", "Crypto.kt")]
+            built = K.compile(full, sources + [HERE / "connect/SilentPeerHarness.kt", HERE / "v4/android/util/Base64.kt"],
+                              Path(tmp) / "silent", bc=True, android=True)
+            check("Android Connection.kt compiles on the JVM", built.ok)
+            if not built.ok:
+                print((built.stdout + built.stderr)[-1500:])
+            else:
+                ran = K.run(full, Path(tmp) / "silent", "dev.phonebridge.SilentPeerHarnessKt", bc=True)
+                d = dict(line.split(" ", 1) for line in ran.stdout.splitlines() if " " in line)
+                check("a silent address ends the attempt, so the next route can be tried",
+                      ran.ok and d.get("OUTCOME") == "SocketTimeoutException")
+                if d.get("OUTCOME") != "SocketTimeoutException":
+                    print(ran.stdout, ran.stderr[-800:])
+
     calls = (ANDROID / "Calls.kt").read_text(encoding="utf-8")
     watching = calls[calls.find("private val events"):calls.find("fun startListening(")]
     check("the app sends call changes one at a time, in order, from the snapshot taken when they happened",
@@ -225,6 +245,19 @@ def main():
     route = member((ANDROID / "MainActivity.kt").read_text(encoding="utf-8"), "private fun routePcMessage(")
     check("a refusal and an approval from the PC reach the open tab",
           "current?.onDenied(" in route and 'p.optBoolean("approved")' in route and "current?.onShow()" in route)
+
+    # Keys typed on the phone for the PC (pc.input) carry the names the PC knows (pc_remote.KEYSYMS).
+    remote = (HERE.parent / "phonebridge/pc_remote.py").read_text(encoding="utf-8")
+    table = remote[remote.find("KEYSYMS = {"):remote.find('"AudioMute"')]
+    known = set(re.findall(r'"(\w+)": Gdk\.', table))
+    emitted = set(re.findall(r'onKey\("(\w+)"\)', (ANDROID / "InAppKeyboard.kt").read_text(encoding="utf-8")))
+    capture = panels[panels.find("class KeyCaptureView("):panels.find("class PortsPanel(")]
+    emitted |= set(re.findall(r'onKey\("(\w+)"\)', capture))
+    check("the PC knows every key name the phone's keyboards emit",
+          {"BackSpace", "Return"} <= emitted and emitted <= known)
+    full = panels[panels.find("class FullScreenView("):panels.find("class TouchControl(")]
+    check("the full-screen PC view sends those names unchanged",
+          full.count('.put("kind", "key").put("key", k)') == 2 and full.count('.put("kind", "key")') == 2)
 
     receive = (ANDROID / "Media.kt").read_text(encoding="utf-8")
     receive = receive[receive.find("    fun receive(svc: BridgeService"):receive.find("\nobject Apps")]
