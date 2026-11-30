@@ -1,6 +1,22 @@
 # Changelog
 
 ## 1.5.0 - unreleased
+- Security page: an audit log containing lines that are not records (tampering, damage) now shows the failed verification. It broke the page, after which permission changes made there were silently ignored; such a line at the start also left the app without an audit log.
+- Relay server: a phone that disconnects at the moment the PC answers, or a PC answer without a line end, no longer leaves that connection open on the server for good.
+- Clipboard: copying a very long text on the PC no longer risks closing the phone app; if the phone's clipboard does not take it, the PC says so (needs the updated phone app).
+- Android: a failure while carrying out a request from the PC (opening an app, calling, mirroring, the camera) is reported on the PC instead of being able to close the phone app.
+- Large lists no longer disconnect the phone: a conversation page with many picture messages (or a huge app list or folder) could exceed the 8 MiB the PC accepts in one message, and the PC then dropped the link, again each time it was opened. The newest pictures get previews until the room is used up (the rest show their name), and anything still too large is explained instead of sent (needs the updated phone app).
+- Phone's Device tab: after the PC refuses control it stops asking. It kept requesting every few seconds, so the PC's owner was prompted again every two minutes while the tab was open; a "Try again" button asks once more.
+- Phone folder mount: opening a file just as the connection drops, before the phone has started sending it, now fails at once instead of leaving the program that opened it waiting for 15 minutes.
+- PC keys without a desktop keyring (the private file store): two changes at the same moment could fail or undo each other, losing a key such as a new pairing's. Writes now take turns.
+- Files and Photos tabs: a download, folder or photo page asked for just as the connection drops, or while no phone is connected, is marked as failed instead of staying on "Requesting from phone…", "Loading…" or a spinner.
+- Apps tab on the phone: PC apps whose program has been removed, or that are not meant for this desktop, are no longer listed; tapping an app that cannot be opened now says so instead of giving no answer.
+- Security: closing the "Pair a device" dialog now ends pairing for good. Within a minute of being closed it made a new code and listened for phones again (and answered PIN-pairing searches), repeating every minute until the app quit, with nothing on screen. Pairing still needed the right PIN and your "Allow".
+- When the phone cannot read a list the PC asked for (for example a missing Android permission for contacts or messages), the tab shows that reason at once and asks again next time. It kept loading for a minute, then said the phone didn't answer (needs the updated phone app).
+- Messages: "Load older messages" no longer leaves gaps. A picture message sent between the oldest text of one page and the newest of the next was shown on neither (needs the updated phone app), and a text typed on the PC that was refused or still unanswered made the next page skip one message.
+- Android discovery: with more than one PC running PhoneBridge on the network, the phone now looks at each one in turn. All answers shared one listener, which Android refuses while it is in use, so a PC found while another was still being looked up was skipped (possibly the paired one, after its address changed).
+- Relay on Python 3.10 (Ubuntu 22.04): a relay that did not answer a connection in time is tried again with the usual back-off. That waiting connection was given up and only replaced at the next 20-second refresh, with an error in the log.
+- Android: when the connection drops, the Screen tab's view of the PC now ends. It kept the last picture with a "Stop" button, and touches on that frozen picture still moved and clicked on the PC after the phone reconnected. The open tab also loads again over a new connection instead of staying on "Loading…".
 - PC app: names containing `&` or `<` are shown. A carrier such as "AT&T", a Wi-Fi network, phone or file name with those characters left the line blank (Device card, hotspot details, file transfers, Screen mirroring tab).
 - Messages: a picture message arriving from the same number no longer marks a text that is still waiting as sent (needs the updated phone app).
 - Calls: a PC that connects, or reconnects, while the phone is ringing or in a call now shows it (needs the updated phone app).
