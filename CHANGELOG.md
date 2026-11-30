@@ -1,6 +1,9 @@
 # Changelog
 
 ## 1.5.0 - unreleased
+- PC app: names containing `&` or `<` are shown. A carrier such as "AT&T", a Wi-Fi network, phone or file name with those characters left the line blank (Device card, hotspot details, file transfers, Screen mirroring tab).
+- Messages: a picture message arriving from the same number no longer marks a text that is still waiting as sent (needs the updated phone app).
+- Calls: a PC that connects, or reconnects, while the phone is ringing or in a call now shows it (needs the updated phone app).
 - Messages: attaching a file over the 4 MB limit refuses it at once. The whole file was read into memory first, so picking a large video by mistake could freeze the PC app.
 - Android: Enter and Backspace on the on-screen keyboard of the full-screen PC view work. The phone sent key names the PC doesn't know, so both keys did nothing.
 - PC desktop notifications now appear. Announcing an incoming call, a new text or a phone notification failed with an internal error (a function name that doesn't exist in the Python GTK bindings), so nothing was shown unless you were already on that tab. The "Incoming call" notification also goes away once the call is answered, not only when it ends.
