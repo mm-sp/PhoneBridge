@@ -116,17 +116,17 @@ class RelayServer:
                 slot.writer.write(b"GO\n")
                 await slot.writer.drain()
                 ready = await asyncio.wait_for(slot.reader.readline(), READY_TIMEOUT)
-            except (asyncio.TimeoutError, ConnectionError):
+            except (asyncio.TimeoutError, ConnectionError, ValueError):   # ValueError: a line without end
                 ready = b""
             if ready.strip() == b"READY":
                 break
             slot.writer.close()
             if not slot.finished.done():
                 slot.finished.set_result(None)
-        p_writer.write(b"OK\n")
-        await p_writer.drain()
-        log.info("relayed a connection in room %s…", room[:6])
-        try:
+        try:   # from here the slot is ours: whatever happens to the phone, it must be let go
+            p_writer.write(b"OK\n")
+            await p_writer.drain()
+            log.info("relayed a connection in room %s…", room[:6])
             await asyncio.gather(_pipe(p_reader, slot.writer), _pipe(slot.reader, p_writer))
         finally:
             slot.writer.close()

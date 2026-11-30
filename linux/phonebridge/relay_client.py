@@ -122,7 +122,8 @@ class RelayClient:
                     return
                 except asyncio.CancelledError:
                     raise
-                except (OSError, asyncio.IncompleteReadError, ConnectionError) as exc:
+                # asyncio.TimeoutError (a connect that took too long) is not an OSError before Python 3.11
+                except (OSError, asyncio.IncompleteReadError, ConnectionError, asyncio.TimeoutError) as exc:
                     log.warning("relay slot failed: %r", exc)
                 if not state["idle"]:
                     return   # a phone had taken this slot and its replacement is already parked: retrying would add one

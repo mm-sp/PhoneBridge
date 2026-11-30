@@ -5,7 +5,9 @@ junk. Run: `python3 tests/test_relay.py`"""
 import asyncio
 import os
 import shutil
+import socket
 import ssl
+import struct
 import sys
 import tempfile
 from pathlib import Path
@@ -194,6 +196,37 @@ async def main_async() -> int:
     parked[1][1].close()
     other.server.close()
 
+    print("8b. a phone that vanishes while the PC is answering doesn't leave the PC's connection behind")
+    gone_early = relay_server.RelayServer()
+    early_port = await gone_early.start("127.0.0.1", 0)
+    for label, answer in (("answers", b"READY\n"), ("sends junk without end", b"x" * 200_000)):
+        pc_r, pc_w = await asyncio.open_connection("127.0.0.1", early_port)
+        pc_w.write(f"PBRELAY pc {'d' * 32}\n".encode())
+        await pc_w.drain()
+        await asyncio.sleep(0.2)
+        _pr, p_w = await asyncio.open_connection("127.0.0.1", early_port)
+        p_w.write(f"PBRELAY phone {'d' * 32}\n".encode())
+        await asyncio.wait_for(pc_r.readline(), 5)          # GO
+        if answer == b"READY\n":                            # the phone's connection is reset before the PC is ready
+            p_w.get_extra_info("socket").setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+            p_w.transport.abort()
+            await asyncio.sleep(0.2)
+        pc_w.write(answer)
+        try:
+            closed = await asyncio.wait_for(pc_r.read(), 3) == b""
+        except asyncio.TimeoutError:
+            closed = False
+        except ConnectionError:
+            closed = True
+        check(f"the PC {label}: its connection is closed", closed)
+        pc_w.close()
+        p_w.close()
+    await asyncio.sleep(0.5)
+    parked_tasks = [t for t in asyncio.all_tasks() if "RelayServer._handle" in repr(t.get_coro())
+                    and not t.done()]
+    check("…and no relay task is left waiting for either", not parked_tasks)
+    gone_early.server.close()
+
     print("9. relay addresses that are not usable")
 
     def parsed(text):
@@ -217,6 +250,31 @@ async def main_async() -> int:
         check(f"stored setting {stored} leaves the relay off", relay_client.load_config() is None)
     relay_client.save_config("relay.example.com", 4000)
     check("a saved setting is read back", relay_client.load_config() == ("relay.example.com", 4000))
+
+    print("10. a relay that doesn't answer in time is tried again")
+    attempts = []
+
+    class SeparateTimeout(Exception):
+        """asyncio.TimeoutError as Python 3.10 has it: not an OSError (from 3.11 it is the built-in TimeoutError)."""
+
+    async def times_out(room_, state):
+        attempts.append(room_)
+        if len(attempts) < 3:
+            raise asyncio.TimeoutError()   # what a connect that exceeds its limit raises
+        await asyncio.Event().wait()       # the third attempt stays parked
+
+    relay_client.RETRY_SECONDS = 0.05
+    real_timeout, asyncio.TimeoutError = asyncio.TimeoutError, SeparateTimeout
+    try:
+        slow = relay_client.RelayClient(server, "127.0.0.1", 1, slots=1)
+        slow._park_and_serve = times_out  # noqa: SLF001
+        slow._topup("c" * 32)  # noqa: SLF001
+        await asyncio.sleep(0.6)
+        check("the same slot keeps retrying", len(attempts) == 3)
+        slow.stop()
+        await asyncio.sleep(0.05)
+    finally:
+        asyncio.TimeoutError = real_timeout
 
     shutil.rmtree(tmp, ignore_errors=True)
     print(f"\n{PASS} passed, {FAIL} failed")
