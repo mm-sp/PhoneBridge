@@ -131,6 +131,30 @@ def main():
             check("the usual causes are named", d.get("REASONS") ==
                   "no mobile service|the phone's mobile radio is off (airplane mode?)|the phone couldn't send it (code 1)")
 
+        # What the PC is told about a call (CallEvents.kt).
+        built = K.compile(tc, [ANDROID / "CallEvents.kt", HERE / "connect/CallHarness.kt"], Path(tmp) / "call")
+        check("Android CallEvents.kt compiles on the JVM", built.ok)
+        if not built.ok:
+            print((built.stdout + built.stderr)[-1500:])
+        else:
+            ran = K.run(tc, Path(tmp) / "call", "CallHarnessKt")
+            d = dict(line.split(" ", 1) for line in ran.stdout.splitlines() if " " in line)
+            check("the call harness ran", ran.ok)
+            check("nothing is reported while no call was ever there", d.get("START") == "-")
+            check("an answered call stays incoming, and each report keeps its own number",
+                  d.get("INCOMING") == "RINGING/111/ OFFHOOK/111/incoming OFFHOOK/111/incoming IDLE/111/ -")
+            check("a dialled call is outgoing and doesn't inherit the previous number",
+                  d.get("OUTGOING") == "OFFHOOK//outgoing IDLE//")
+            check("a missed call ends, and the next caller starts clean",
+                  d.get("MISSED") == "RINGING/222/ IDLE/222/ RINGING//")
+
+    calls = (ANDROID / "Calls.kt").read_text(encoding="utf-8")
+    watching = calls[calls.find("private val events"):calls.find("fun startListening(")]
+    check("the app sends call changes one at a time, in order, from the snapshot taken when they happened",
+          "newSingleThreadExecutor()" in watching and "val event = events.onState(change, number)" in watching
+          and "notices.execute" in watching and '"call.ringing"' in watching
+          and 'svc.send("call.state", about.put("state", "ended"))' in watching)
+
     sms = (ANDROID / "Sms.kt").read_text(encoding="utf-8")
     sending = sms[sms.find("fun send(svc"):sms.find("private fun failed(")]
     check("the app asks the radio for each part's result and says 'sent' only after it",

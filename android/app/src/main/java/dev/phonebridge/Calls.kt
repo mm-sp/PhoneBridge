@@ -24,35 +24,41 @@ class Calls(private val svc: BridgeService) {
     private val tm = svc.getSystemService(Context.TELEPHONY_SERVICE) as TelephonyManager
     private val telecom = svc.getSystemService(Context.TELECOM_SERVICE) as TelecomManager
     private val audio = svc.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-    private var lastState = TelephonyManager.CALL_STATE_IDLE
-    private var currentNumber = ""
+    private val events = CallEvents()
     private var listening = false
+
+    /** One thread, so the PC hears about a call in the order it happened (an "ended" never overtakes the "ringing"
+     *  that is still looking up the caller's name), without waiting behind the service's bulk requests. */
+    private val notices = java.util.concurrent.Executors.newSingleThreadExecutor()
 
     @Suppress("DEPRECATION")
     private val listener = object : PhoneStateListener() {
         override fun onCallStateChanged(state: Int, number: String?) {
-            if (!number.isNullOrBlank()) currentNumber = number
-            val names = ContactNames(svc)
-            when (state) {
-                TelephonyManager.CALL_STATE_RINGING -> svc.later {
-                    svc.send("call.ringing", JSONObject().put("number", currentNumber)
-                        .put("caller_name", names.lookup(currentNumber) ?: ""))
-                }
-                TelephonyManager.CALL_STATE_OFFHOOK -> svc.later {
-                    svc.send("call.state", JSONObject().put("state", "active").put("number", currentNumber)
-                        .put("caller_name", names.lookup(currentNumber) ?: "")
-                        .put("direction", if (lastState == TelephonyManager.CALL_STATE_RINGING) "incoming" else "outgoing"))
-                }
-                TelephonyManager.CALL_STATE_IDLE -> if (lastState != TelephonyManager.CALL_STATE_IDLE) {
-                    svc.send("call.state", JSONObject().put("state", "ended").put("number", currentNumber))
-                    currentNumber = ""
-                    runCatching { audio.isMicrophoneMute = false }
-                    // The call log row is written a moment after the call ends.
-                    svc.main.postDelayed({ svc.later { runCatching { svc.send("calls.history", history(0, 20)) } } }, 2000)
-                }
+            val change = when (state) {
+                TelephonyManager.CALL_STATE_RINGING -> CallEvents.State.RINGING
+                TelephonyManager.CALL_STATE_OFFHOOK -> CallEvents.State.OFFHOOK
+                TelephonyManager.CALL_STATE_IDLE -> CallEvents.State.IDLE
+                else -> return
             }
-            lastState = state
+            val event = events.onState(change, number) ?: return
+            runCatching { notices.execute { runCatching { tell(event) }.onFailure { Log.w(BridgeService.TAG, "call notice: $it") } } }
+            if (event.state == CallEvents.State.IDLE) {
+                runCatching { audio.isMicrophoneMute = false }
+                // The call log row is written a moment after the call ends.
+                svc.main.postDelayed({ svc.later { runCatching { svc.send("calls.history", history(0, 20)) } } }, 2000)
+            }
         }
+    }
+
+    private fun tell(event: CallEvents.Event) {
+        val about = JSONObject().put("number", event.number)
+        if (event.state == CallEvents.State.IDLE) {
+            svc.send("call.state", about.put("state", "ended"))
+            return
+        }
+        about.put("caller_name", ContactNames(svc).lookup(event.number) ?: "")
+        if (event.state == CallEvents.State.RINGING) svc.send("call.ringing", about)
+        else svc.send("call.state", about.put("state", "active").put("direction", event.direction))
     }
 
     @Suppress("DEPRECATION")
@@ -66,6 +72,7 @@ class Calls(private val svc: BridgeService) {
     @Suppress("DEPRECATION")
     fun stopListening() {
         if (listening) tm.listen(listener, PhoneStateListener.LISTEN_NONE)
+        notices.shutdown()
     }
 
     /** One page of the call log, newest first. */

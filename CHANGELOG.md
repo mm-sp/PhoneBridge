@@ -1,6 +1,7 @@
 # Changelog
 
 ## 1.5.0 - unreleased
+- Android calls: the PC now hears about a call's changes in the order they happen, with the number and direction of that moment. An "ended" could overtake the message before it (leaving the call banner up), an answered incoming call could be reported as outgoing, and call notices waited behind large requests such as the app list.
 - Identity rotation on the phone: if the PC's acknowledgement is lost (the link drops at that moment), the PC now repeats it at the next connection, so the phone switches to its new key instead of being refused once the old key's 7-day grace period ends.
 - Pairing: the "Pair a device" dialog keeps accepting phones over Wi-Fi (and Bluetooth) after it swaps in a new code. Every other code could not be reached ("Wi-Fi pairing unavailable: address already in use"), because the previous code's listener still held the port.
 - Android: a file picked on the phone to send to the PC whose size the holding app does not give is now explained instead of silently skipped.
