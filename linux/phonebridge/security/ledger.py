@@ -96,7 +96,7 @@ class LocalLedger(SecurityLedger):
                 if line.strip():
                     try:
                         last = json.loads(line)["hash"]
-                    except (ValueError, KeyError):
+                    except (ValueError, KeyError, TypeError):   # TypeError: a line that parses but isn't a record
                         break
         return last
 

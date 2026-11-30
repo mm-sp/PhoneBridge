@@ -200,7 +200,9 @@ class SecurityPage(Gtk.ScrolledWindow):
     def _events_group(self) -> Adw.PreferencesGroup:
         g = Adw.PreferencesGroup(title="Recent security events")
         led = self._server.ledger
-        records = led.records() if led else []
+        # A tampered file may hold lines that parse but aren't records (the status row above reports it).
+        records = [r for r in (led.records() if led else []) if isinstance(r, dict)
+                   and isinstance(r.get("type"), str) and isinstance(r.get("ts"), (int, float))]
         hour_ago = time.time() - 3600
         failed = sum(1 for r in records if r["type"] == L.AUTH_FAIL and r["ts"] > hour_ago)
         g.add(self._row("Failed authentication attempts (last hour)", str(failed),
@@ -208,7 +210,8 @@ class SecurityPage(Gtk.ScrolledWindow):
         for r in reversed(records[-15:]):
             when = time.strftime("%H:%M:%S", time.localtime(r["ts"]))
             who = r.get("device") or "—"
-            detail = ", ".join(f"{k}={v}" for k, v in (r.get("meta") or {}).items())
+            meta = r.get("meta")
+            detail = ", ".join(f"{k}={v}" for k, v in (meta if isinstance(meta, dict) else {}).items())
             g.add(self._row(_EVENT_LABELS.get(r["type"], r["type"]), f"{when}  ·  {who}  ·  {detail}".strip(" ·")))
         return g
 

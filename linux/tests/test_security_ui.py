@@ -113,6 +113,28 @@ def main():
             except Exception:  # noqa: BLE001
                 shown = False
             check(f"an anchor service answering with {what} fails verification instead of breaking the page", shown)
+        # A tampered log is what this page is there to report: lines that parse but aren't records must not break it.
+        broken = L.LocalLedger(tmp / "broken.jsonl", keystore.for_config_dir(tmp))
+        broken.append(L.AUTH_FAIL, "zzzz", reason="unknown_device")
+        with (tmp / "broken.jsonl").open("a") as fh:
+            fh.write('7\n{"hash": "x"}\n[1]\n{"type": "auth.failed", "ts": "soon", "meta": 3}\n')
+        server.ledger = broken
+        try:
+            page.refresh()
+            shown = texts(page)
+        except Exception as exc:  # noqa: BLE001
+            shown = [repr(exc)]
+        check("a log with lines that aren't records fails verification on the page instead of breaking it",
+              any("FAILED VERIFICATION" in x for x in shown) and any("Authentication FAILED" in x for x in shown))
+        check("…and the page's switches still work afterwards", page._building is False)  # noqa: SLF001
+        for text in ('7\n', '[1]\n'):
+            (tmp / "odd.jsonl").write_text(text)
+            try:
+                L.LocalLedger(tmp / "odd.jsonl", keystore.for_config_dir(tmp)).append(L.AUTH_FAIL, "zzzz")
+                started = True
+            except Exception:  # noqa: BLE001 - this left the app without any audit ledger
+                started = False
+            check(f"a log starting with {text.strip()!r} still gets new events recorded", started)
         server.ledger = local
 
         config = tmp / "anchorcfg"
