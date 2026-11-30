@@ -150,13 +150,67 @@ def main():
             check("a PC that connects during a call hears the current state, and nothing once it is over",
                   d.get("CURRENT") == "- RINGING/333/ OFFHOOK/333/incoming -")
 
+        # No message the phone sends may exceed what the PC takes (FrameLimit.kt).
+        built = K.compile(tc, [ANDROID / "FrameLimit.kt", HERE / "connect/LimitHarness.kt"], Path(tmp) / "limit")
+        check("Android FrameLimit.kt compiles on the JVM", built.ok)
+        if not built.ok:
+            print((built.stdout + built.stderr)[-1500:])
+        else:
+            ran = K.run(tc, Path(tmp) / "limit", "LimitHarnessKt")
+            d = dict(line.split(" ", 1) for line in ran.stdout.splitlines() if " " in line)
+            crypto = (HERE.parent / "phonebridge/crypto.py").read_text(encoding="utf-8")
+            pc_limit = re.search(r"^MAX_FRAME_BYTES = 8 \* 1024 \* 1024$", crypto, re.M)
+            check("the limit harness ran", ran.ok)
+            check("the phone's largest message, sealed, is one the PC takes",
+                  pc_limit is not None and 0 < int(d.get("LIMIT", "0")) + 12 + 16 <= 8 * 1024 * 1024)
+            check("…and pictures leave room for the rest of it",
+                  int(d.get("LIMIT", "0")) - int(d.get("PREVIEWS", "0")) >= 2 * 1024 * 1024)
+            check("an oversized answer names the request the PC is waiting for", d.get("REQUESTS") ==
+                  "sms.list_threads,sms.get_thread,calls.history_request,contacts.list_request,photos.list,files.list,"
+                  "apps.list_request" and d.get("NO_REQUEST") == "[]")
+            check("pictures are given until their room is used up", d.get("TAKEN") == "4,6,0 made=2")
+            check("…and none are made once one didn't fit", d.get("OVER") == "8,0,0 made=2")
+            check("a page full of large previews stays within its room",
+                  0 < int(d.get("PAGE", "0")) <= int(d.get("PREVIEWS", "0")))
+
+        # Which picture messages go with each page of a conversation's texts (MmsWindow.kt).
+        built = K.compile(tc, [ANDROID / "MmsWindow.kt", HERE / "connect/PagingHarness.kt"], Path(tmp) / "paging")
+        check("Android MmsWindow.kt compiles on the JVM", built.ok)
+        if not built.ok:
+            print((built.stdout + built.stderr)[-1500:])
+        else:
+            ran = K.run(tc, Path(tmp) / "paging", "PagingHarnessKt")
+            d = dict(line.split(" ", 1) for line in ran.stdout.splitlines() if " " in line)
+            check("the paging harness ran", ran.ok)
+            check("every picture message is on exactly one page, also those between two pages",
+                  d.get("TWO") == "500,550,700|300,350,450|50,150,250")
+            check("a conversation on one page has them all", d.get("ALL") == d.get("EXACT")
+                  == "50,150,250,300,350,450,500,550,700" and d.get("ONLY_PICTURES") == d.get("ALL"))
+            check("a page beyond the last text takes none", d.get("BEYOND") == "true")
+
+        # The PCs found by mDNS are resolved one after another (OneAtATime.kt).
+        built = K.compile(tc, [ANDROID / "OneAtATime.kt", HERE / "connect/ResolveHarness.kt"], Path(tmp) / "resolve")
+        check("Android OneAtATime.kt compiles on the JVM", built.ok)
+        if not built.ok:
+            print((built.stdout + built.stderr)[-1500:])
+        else:
+            ran = K.run(tc, Path(tmp) / "resolve", "ResolveHarnessKt")
+            d = dict(line.split(" ", 1) for line in ran.stdout.splitlines() if " " in line)
+            check("the resolve harness ran", ran.ok)
+            check("only one runs at a time", d.get("FIRST") == "a" and d.get("NEXT") == "a,b")
+            check("every one gets its turn, in order", d.get("DRAINED") == "a,b,c" and d.get("IDLE_AGAIN") == "a,b,c,d")
+            check("one that can't be started doesn't hold up the rest",
+                  d.get("PASSED_OVER") == "a,b,c,d,e" and d.get("AFTER_FAILURE") == "a,b,c,d,e,f")
+            check("an immediate answer is handled", d.get("IMMEDIATE") == "0,1,2,3,4")
+
         # An address that accepts and then says nothing (Connection.kt itself; android.jar only to compile it).
         try:
             full = K.find(need_bc=True, need_android=True)
         except K.ToolchainError as exc:
             print(f"  (not run: a silent address, needs {exc})")
         else:
-            sources = [ANDROID / n for n in ("Connection.kt", "ConnectAttempt.kt", "SecureSession.kt", "Crypto.kt")]
+            sources = [ANDROID / n for n in ("Connection.kt", "ConnectAttempt.kt", "SecureSession.kt", "Crypto.kt",
+                                             "FrameLimit.kt")]
             built = K.compile(full, sources + [HERE / "connect/SilentPeerHarness.kt", HERE / "v4/android/util/Base64.kt"],
                               Path(tmp) / "silent", bc=True, android=True)
             check("Android Connection.kt compiles on the JVM", built.ok)
@@ -169,6 +223,35 @@ def main():
                       ran.ok and d.get("OUTCOME") == "SocketTimeoutException")
                 if d.get("OUTCOME") != "SocketTimeoutException":
                     print(ran.stdout, ran.stderr[-800:])
+
+    link = (ANDROID / "Connection.kt").read_text(encoding="utf-8")
+    service = (ANDROID / "BridgeService.kt").read_text(encoding="utf-8")
+    sending = service[service.find("    fun send(type: String"):service.find("    fun connection()")]
+    check("an oversized message is refused before anything is written, and the link stays up",
+          0 <= link.find("throw MessageTooLarge(type, bytes.size)") < link.find("writeLock.withLock { writeBlob(bytes) }")
+          and 0 <= sending.find("catch (e: MessageTooLarge)") < sending.find("catch (e: Exception)")
+          and 'put("request", FrameLimit.requestFor(type))' in sending and sending.count("c.close()") == 1)
+    check("picture previews and app icons are kept within that limit",
+          "previews.take { mmsThumb(ctx, p.getString(0)) }" in (ANDROID / "Sms.kt").read_text(encoding="utf-8")
+          and "icons.take { runCatching { iconPng(" in (ANDROID / "Media.kt").read_text(encoding="utf-8"))
+
+    paste = service[service.find("    private fun setClipboardFromPc("):service.find("private val batteryReceiver")]
+    check("text the phone's clipboard won't take is reported instead of ending the app",
+          0 <= paste.find("runCatching {") < paste.find(".setPrimaryClip(") < paste.find("if (set.isFailure)")
+          < paste.find('send("error"') < paste.find("Clipboard.scheduleClear(this)"))
+
+    handlers = service[service.find("    private fun dispatchAllowed("):service.find("    private fun bg(")]
+    check("work a PC request does on the main thread can't end the app: its failure is reported",
+          "fun onMain(block: () -> Unit) = main.post {" in handlers and "reportFailures(block)" in handlers
+          and all(f'"{t}" -> onMain' in handlers for t in ("call.dial", "call.action", "apps.launch", "mirror.start",
+                                                           "mirror.stop", "webcam.start", "webcam.switch", "webcam.stop"))
+          and not re.search(r'-> main\.post \{ (?!pcListener)(calls|video|Apps|ScreenControl|Clipboard)', handlers))
+
+    mdns = (ANDROID / "Mdns.kt").read_text(encoding="utf-8")
+    check("each mDNS resolve has a listener of its own and waits its turn",
+          mdns.count("nsd.resolveService(") == 1 and "OneAtATime<NsdServiceInfo>" in mdns
+          and "nsd.resolveService(found, object : NsdManager.ResolveListener" in mdns
+          and "resolving.add(info)" in mdns and mdns.count("finished()") == 2)
 
     calls = (ANDROID / "Calls.kt").read_text(encoding="utf-8")
     watching = calls[calls.find("private val events"):calls.find("fun startListening(")]
@@ -189,8 +272,14 @@ def main():
           and "sendMultipartTextMessage(number, null, parts, intents, null)" in sending
           and '"sms.sent"' not in sending and "if (sent) svc.later { runCatching { confirm(svc, number) } }" in sending)
 
+    thread = sms[sms.find("    fun thread(ctx"):sms.find("    private fun mms(")]
+    check("a page of a conversation reads where the newer page ended and takes its picture messages from that window",
+          "c.moveToPosition(offset - 1)) oldestOfNewer = c.getLong(3)" in thread
+          and "MmsWindow.of(offset, smsCount, total, msgs.lastOrNull()?.getLong(\"ts\"), oldestOfNewer)" in thread
+          and "mms(ctx, threadId, window.first, window.second)" in thread)
+
     panels = (ANDROID / "PcPanels.kt").read_text(encoding="utf-8")
-    picked = panels[panels.find("fun sendPicked("):panels.find("const val REQUEST_PICK")]
+    picked =panels[panels.find("fun sendPicked("):panels.find("const val REQUEST_PICK")]
     check("a picked file whose size is unknown is explained, not skipped in silence",
           "if (!it.isNull(1)) size" in picked and "if (size < 0) {" in picked and "doesn't give its size" in picked
           and "if (size < 0) continue" not in picked)
@@ -239,8 +328,11 @@ def main():
     check("a file or photo that can't be sent is reported with the request it belongs to, on its own link only",
           'fetch(c, JSONObject().put("source_path"' in service and 'fetch(c, JSONObject().put("photo_id"' in service
           and 'if (c === conn) send("error", about.put("message", it))' in fetch)
+    check("a request that fails on the phone is reported with its type, for the PC's loading bar",
+          'put("message", it).put("request", request)' in member(service, "private fun bg(")
+          and "fun bg(block: () -> Unit) = bg(type, block)" in member(service, "private fun dispatchAllowed("))
     media = (ANDROID / "Media.kt").read_text(encoding="utf-8")
-    sends = media[media.find("    fun sendPhoto("):media.find("\nobject Files")] + member(media, "fun sendFile(")
+    sends =media[media.find("    fun sendPhoto("):media.find("\nobject Files")] + member(media, "fun sendFile(")
     check("…and neither send gives up silently", "?: return" not in sends and "return\n" not in sends)
 
     # The phone's PC-control tabs (Android views, checked in the source): a refusal is shown, never left "Loading…".
@@ -249,9 +341,32 @@ def main():
                 re.finditer(r"^class (\w+Panel)\(.*?(?=^class |\Z)", panels, re.S | re.M)}
     for name in ("DevicePanel", "FilesPanel", "ScreenPanel", "AppsPanel", "PortsPanel", "ServersPanel", "TerminalPanel"):
         check(f"{name} shows why the PC refused", "override fun onDenied(" in sections.get(name, ""))
+    refused = member(sections.get("DevicePanel", ""), "override fun onDenied(")
+    check("the Device tab stops asking after a refusal, so the PC's owner isn't asked over and over",
+          "handler.removeCallbacks(poll)" in refused and 'button("Try again") { onShow() }' in refused
+          and "handler.post" not in refused)
     route = member((ANDROID / "MainActivity.kt").read_text(encoding="utf-8"), "private fun routePcMessage(")
     check("a refusal and an approval from the PC reach the open tab",
           "current?.onDenied(" in route and 'p.optBoolean("approved")' in route and "current?.onShow()" in route)
+
+    # A link that goes away takes the live PC view with it: no touches through a frozen picture, no tab left loading.
+    activity = (ANDROID / "MainActivity.kt").read_text(encoding="utf-8")
+    follow = member(activity, "private fun followLink(")
+    resume = member(activity, "override fun onResume()")
+    check("the tabs hear when their connection is gone, and the open one loads again over a new one",
+          "if (link === shownLink) return" in follow
+          and "if (shownLink != null) panels.forEach { it.onLinkLost() }" in follow
+          and "if (reload && link != null) current?.onShow()" in follow
+          and "runOnUiThread { refresh(); followLink() }" in resume
+          and 0 <= resume.find("followLink(reload = false)") < resume.find("current?.onShow()"))
+    screen = sections.get("ScreenPanel", "")
+    lost = member(screen, "override fun onLinkLost()")
+    halt = member(screen, "private fun stop(")
+    check("a lost link ends the PC view without a goodbye over the new one", "stop(tellPc = false)" in lost)
+    check("a stopped PC view clears its last frame and takes no more touches",
+          "image.setImageDrawable(null)" in halt and "TouchControl(act, image) { if (streaming) input(it) }" in screen)
+    check("the list of PC apps is dropped with the connection it came from",
+          "apps = JSONArray()" in member(sections.get("AppsPanel", ""), "override fun onLinkLost()"))
 
     # Keys typed on the phone for the PC (pc.input) carry the names the PC knows (pc_remote.KEYSYMS).
     remote = (HERE.parent / "phonebridge/pc_remote.py").read_text(encoding="utf-8")

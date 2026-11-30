@@ -394,6 +394,10 @@ message; each page is returned oldest-first. While building any of these the pho
 `load.progress {what, done, total}` (`what`: sms.threads, sms.thread, calls.history,
 contacts, files, photos, apps) for the PC's progress bars.
 
+A request the phone fails to carry out (a missing Android permission, an unreadable database) is answered with
+`error {message, request}`, `request` being the message type that failed, so the PC can end that tab's loading state
+with the reason.
+
 **LAN discovery (UDP 28101).** If the stored `lan_ip` stops answering (new DHCP lease), the
 phone broadcasts `{"phonebridge":"discover","tag":"<tag>"}`, where `tag` is the first 32 hex characters of
 `HMAC-SHA256(session_key, "phonebridge-discover-v2|<unix time // 300>")`; the pairing fingerprint is never broadcast.

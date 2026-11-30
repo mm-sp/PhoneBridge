@@ -298,8 +298,11 @@ class MessagesPage(Gtk.Box, LoadingMixin):
         if self._active_thread_id is not None:
             button.set_sensitive(False)
             button.set_label("Loading…")
-            # Paging counts SMS rows only (MMS are merged in by time on the phone).
-            self._on_request_thread(self._active_thread_id, sum(1 for m in self._thread_msgs if not m.get("mms")))
+            # Paging counts SMS rows only (MMS are merged in by time on the phone), and only those the phone has: a
+            # text typed here that is unanswered or failed would make the next page skip one.
+            self._on_request_thread(self._active_thread_id, sum(
+                1 for m in self._thread_msgs
+                if not m.get("mms") and (m.get("id") or not m.get("from_me") or m.get("status") is None)))
 
     def add_incoming_message(self, payload: dict) -> None:
         thread_id = str(payload.get("thread_id"))

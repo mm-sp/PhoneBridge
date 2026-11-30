@@ -52,6 +52,9 @@ abstract class PcPanel(protected val act: Activity) {
     /** The PC refused a request (`pc.status` with `denied`): control is off or awaiting approval, or the feature is
      *  unavailable. Show [message] where the answer was going to appear, so nothing stays "Loading…". */
     open fun onDenied(message: String) {}
+    /** The connection that filled this tab is gone (lost, or replaced by another one, possibly to another PC). Drop
+     *  whatever must not outlive it; the open tab gets [onShow] again once there is a new connection. */
+    open fun onLinkLost() {}
 
     /** Replaces a tab's content with the PC's explanation. */
     protected fun explain(list: LinearLayout, message: String) {
@@ -135,7 +138,14 @@ class DevicePanel(act: Activity) : PcPanel(act) {
 
     override fun onShow() { handler.removeCallbacks(poll); handler.post(poll) }
     override fun onHide() { handler.removeCallbacks(poll) }
-    override fun onDenied(message: String) = explain(list, message)
+
+    // Asking on regardless would raise the PC's approval prompt again every time it may be raised: after a "no", only a
+    // person asks again (an approval given on the PC reaches [onShow] by itself).
+    override fun onDenied(message: String) {
+        handler.removeCallbacks(poll)
+        explain(list, message)
+        list.addView(button("Try again") { onShow() })
+    }
 
     override fun onMessage(type: String, p: JSONObject) {
         if (type != "pc.info") return
@@ -346,7 +356,8 @@ class ScreenPanel(act: Activity) : PcPanel(act) {
         root.addView(status)
         root.addView(image, LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = dp(6) })
         view = root.apply { setBackgroundColor(BG) }
-        TouchControl(act, image) { input(it) }.attach()
+        // Only a live view can be touched: nobody should act on the PC through a picture that has stopped.
+        TouchControl(act, image) { if (streaming) input(it) }.attach()
     }
 
     private fun startStream(type: String, payload: JSONObject = JSONObject()): Boolean {
@@ -371,11 +382,18 @@ class ScreenPanel(act: Activity) : PcPanel(act) {
         streaming = false
         startBtn.text = "Start"
         label.text = ""
+        image.setImageDrawable(null)   // the last frame is not the PC's screen any more
         exitFullScreen()
         act.window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     }
 
     override fun onHide() { if (streaming) stop() }
+
+    override fun onLinkLost() {
+        if (!streaming) return
+        stop(tellPc = false)   // the PC ends its side when the link goes; a new link must not be told about this view
+        status.text = "The connection to the PC was lost. Tap Start to view its screen again."
+    }
 
     override fun onDenied(message: String) {
         if (full != null) toast(message)
@@ -644,6 +662,13 @@ class AppsPanel(act: Activity) : PcPanel(act) {
     override fun onDenied(message: String) { status.text = message }
 
     override fun onHide() = hideKeyboard()
+
+    // The next connection may be to another PC: its list is asked for again.
+    override fun onLinkLost() {
+        apps = JSONArray()
+        status.text = "Not connected to the PC"
+        render()
+    }
 
     private fun hideKeyboard() {
         keyboard.visibility = View.GONE

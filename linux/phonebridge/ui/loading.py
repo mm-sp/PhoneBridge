@@ -125,5 +125,9 @@ class LoadingMixin:
             bar.refused(message)
         self.after_refusal(what)
 
+    def loading_failed(self, what: str, message: str) -> None:
+        """The phone tried and couldn't: like a refusal, nothing more is coming."""
+        self.loading_refused(what, message)
+
     def after_refusal(self, what: str) -> None:
         """Pages undo whatever "a request is on its way" state they hold."""

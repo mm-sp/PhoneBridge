@@ -132,6 +132,29 @@ before = len(toasts)
 refuse("screen.state_request", "remote_control")
 check("a refused background request stays quiet", len(toasts) == before)
 
+print("2b. a list the phone tries and fails to read")
+missing = "Permission missing on phone: reading contacts"
+calls._contacts = []
+calls._loaded = True
+win._send("contacts.list_request", {"offset": 0, "limit": 50})
+win.on_phone_message(FP, "error", {"message": missing, "request": "contacts.list_request"})
+shown, text, timer = bar(calls, "contacts")
+check("the tab shows the phone's reason instead of waiting", shown and text == missing and timer == 0)
+check("…and asks again when reopened", not calls._loaded)
+win._send("photos.list", {"offset": 0, "limit": 50})
+photos._loading = True
+win.on_phone_message(FP, "error", {"message": "no", "request": "photos.list"})
+check("photos can be loaded again", not photos._loading and bar(photos, "photos")[2] == 0)
+files.navigate("/Download")
+win._send("files.list", {"path": "/Download"})
+win.on_phone_message(FP, "error", {"message": "unreadable", "request": "files.list"})
+check("a folder that can't be listed isn't called forbidden",
+      "couldn't list" in files._placeholder.get_label() and "allowed" not in files._placeholder.get_label())
+win._send("calls.history_request", {"offset": 0, "limit": 20})
+win.on_phone_message(FP, "error", {"message": "something else", "request": "sms.send"})
+check("another request's failure leaves a list that is still loading alone", bar(calls, "calls.history")[2] != 0)
+calls.loading_done("calls.history")
+
 print("3. refused messages")
 messages.open_compose("5550100", "Sam")
 messages._entry.set_text("hello")
@@ -218,6 +241,60 @@ messages._to_entry.set_text("5550100")
 messages._on_send_clicked(None)
 check("…to one number it goes out and the note is gone",
       len(sent("sms.send")) == before + 1 and not messages._attach_row.get_visible())
+
+print("4b. files and photos asked for without a link")
+
+
+def subtitle(path):
+    return files._transfer_rows[f"get:{path}"][0].get_subtitle()
+
+
+server.linked = False
+files.navigate("/Download")
+check("browsing without a phone doesn't stay 'Loading…'", files._placeholder.get_label() == "Connect your phone to browse its files")
+files._download("/Download/offline.bin", open_after=True)
+check("…a download asked for then is marked failed at once", subtitle("/Download/offline.bin") == "Failed: no phone connected"
+      and "/Download/offline.bin" not in files._open_when_saved)
+photos._on_photo_clicked("p1", "one.jpg")
+check("…and so is a photo", photos._status_row.get_label() == "Download failed: no phone connected"
+      and "p1" not in photos._open_when_saved)
+photos._loaded, photos._total, photos._loading = 2, 9, False
+photos._load_next()
+check("…and no spinner is left behind", not photos._loading and not photos._spinner.get_visible()
+      and photos._more_btn.get_visible())
+server.linked = True
+win.on_connection_changed(FP, True, "192.168.1.5")
+pump()
+files._download("/Download/asked.bin", open_after=True)
+files._download("/Download/running.bin", open_after=False)
+files.on_receive_progress({"source_path": "/Download/running.bin", "filename": "running.bin", "transfer_id": "r1"}, 1, 10)
+photos._on_photo_clicked("p2", "two.jpg")
+photos._loaded, photos._total = 2, 9
+photos._load_next()
+server.linked = False
+win.on_connection_changed(FP, False, "")
+pump()
+check("a download only asked for fails with the link", subtitle("/Download/asked.bin")
+      == "Failed: the connection to the phone was lost" and "/Download/asked.bin" not in files._open_when_saved)
+check("…a running one is left to report itself", subtitle("/Download/running.bin").startswith("Receiving"))
+check("the photo and the page asked for stop waiting", "lost" in photos._status_row.get_label()
+      and not photos._open_when_saved and not photos._loading and not photos._spinner.get_visible())
+server.linked = True
+win.on_connection_changed(FP, True, "192.168.1.5")
+pump()
+files._download("/Download/again.bin", open_after=False)
+photos._on_photo_clicked("p3", "three.jpg")
+win.on_connection_changed(FP, True, "192.168.1.5")   # the phone reconnected before the PC noticed the old link was dead
+pump()
+check("the same holds when a new link replaces one the PC thought alive",
+      subtitle("/Download/again.bin") == "Failed: the connection to the phone was lost"
+      and "lost" in photos._status_row.get_label() and not photos._open_when_saved)
+server.linked = False
+win.on_connection_changed(FP, False, "")
+pump()
+server.linked = True
+win.on_connection_changed(FP, True, "192.168.1.5")
+pump()
 
 print("5. refused calls")
 calls._dial("5550100")

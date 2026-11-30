@@ -376,7 +376,8 @@ class MainWindow(Adw.ApplicationWindow):
             if error:
                 GLib.idle_add(self.toast, error)
             else:
-                GLib.idle_add(lambda: (Gio.AppInfo.launch_default_for_uri(f"file://{mount.path}", None), False)[1])
+                # as_uri() escapes spaces and other characters of the path (it ends in the phone's name)
+                GLib.idle_add(lambda: (Gio.AppInfo.launch_default_for_uri(mount.path.as_uri(), None), False)[1])
 
         threading.Thread(target=work, daemon=True).start()
 
@@ -461,6 +462,8 @@ class MainWindow(Adw.ApplicationWindow):
             self._mirror_page.on_disconnected()
             self._webcam_page.on_disconnected()
             self._calls_page.on_disconnected()
+            self._files_page.on_disconnected()
+            self._photos_page.on_disconnected()
             self._app.withdraw_notification("call")
             self._denial_toasted.clear()
             self._notifications_page.clear()
@@ -765,6 +768,10 @@ class MainWindow(Adw.ApplicationWindow):
             self._photos_page.request_failed(str(payload["photo_id"]), message)
         if payload.get("sms_address"):
             self._messages_page.text_failed(str(payload["sms_address"]), str(payload.get("reason") or message))
+        request = str(payload.get("request", ""))
+        if request in _LOAD_REQUESTS:   # that list won't come: say why where it was going to appear
+            page_key, what = _LOAD_REQUESTS[request]
+            self._pages[page_key].loading_failed(what, message)
         self.toast(message)
 
     def _msg_permission_denied(self, payload: dict) -> None:

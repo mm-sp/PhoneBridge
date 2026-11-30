@@ -328,12 +328,13 @@ object Apps {
             .map { it to it.loadLabel(pm).toString() }
             .sortedBy { it.second.lowercase() }
         onProgress(0, apps.size)
+        val icons = PreviewBudget()   // with very many apps the last ones go without a picture rather than not at all
         apps.forEachIndexed { i, (ri, label) ->
                 onProgress(i + 1, apps.size)
                 val pkg = ri.activityInfo.packageName
                 val system = (ri.activityInfo.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_SYSTEM) != 0
                 arr.put(JSONObject().put("pkg", pkg).put("label", label).put("system", system)
-                    .put("icon", runCatching { iconPng(ri.loadIcon(pm), 64) }.getOrDefault("")))
+                    .put("icon", icons.take { runCatching { iconPng(ri.loadIcon(pm), 64) }.getOrDefault("") }))
             }
         return JSONObject().put("apps", arr)
     }

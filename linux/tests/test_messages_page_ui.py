@@ -96,6 +96,22 @@ def history() -> None:
           texts_shown == span(50, 55) + ["old picture"] + span(56, 66) + ["new picture"] + span(67, 70))
 
 
+def paging_offset() -> None:
+    """The phone counts back through its own texts: a bubble that exists only here must not move the next page."""
+    asked = []
+    page = MessagesPage(lambda _o: None, lambda tid, offset: asked.append((tid, offset)), lambda _n, _t: True,
+                        lambda *_a: True)
+    page.set_threads({"offset": 0, "threads": [{"id": "1", "address": "5550100"}]})
+    page._open_thread("1")
+    page.set_messages(conversation(21, 30, 0, True))
+    page._entry.set_text("not allowed")
+    page._on_send_clicked(None)
+    page.send_refused(False, None, "refused")
+    page.add_incoming_message({"thread_id": "1", "address": "5550100", "message": {"text": "just in", "ts": 31_000}})
+    page._on_load_older(page._messages_box.get_first_child())
+    check("a text that never reached the phone doesn't count, one that just arrived does", asked[-1] == ("1", 11))
+
+
 def composing() -> None:
     sent = []
     page = MessagesPage(lambda _o: None, lambda _t, _o: None, lambda n, t: sent.append((n, t)), lambda *_a: True)
@@ -164,6 +180,7 @@ def main() -> int:
 
     def run(_a):
         history()
+        paging_offset()
         composing()
         attaching()
         app.quit()

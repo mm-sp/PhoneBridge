@@ -24,22 +24,24 @@ object Mdns {
         val done = CountDownLatch(1)
         val wanted = pc.certFingerprint.lowercase().take(16)
 
-        val resolveListener = object : NsdManager.ResolveListener {
-            override fun onResolveFailed(info: NsdServiceInfo, code: Int) {}
-            override fun onServiceResolved(info: NsdServiceInfo) {
-                val cert = info.attributes["cert"]?.toString(Charsets.UTF_8)?.lowercase()
-                val host = info.host?.hostAddress
-                if (host != null && (cert == null || cert == wanted)) {
-                    result.compareAndSet(null, host to info.port)
-                    done.countDown()
+        // Several PCs may be on the network and any of them may be found first: each is resolved in turn.
+        val resolving = OneAtATime<NsdServiceInfo> { found, finished ->
+            nsd.resolveService(found, object : NsdManager.ResolveListener {
+                override fun onResolveFailed(info: NsdServiceInfo, code: Int) = finished()
+                override fun onServiceResolved(info: NsdServiceInfo) {
+                    val cert = info.attributes["cert"]?.toString(Charsets.UTF_8)?.lowercase()
+                    val host = info.host?.hostAddress
+                    if (host != null && (cert == null || cert == wanted)) {
+                        result.compareAndSet(null, host to info.port)
+                        done.countDown()
+                    }
+                    finished()
                 }
-            }
+            })
         }
         val discovery = object : NsdManager.DiscoveryListener {
             override fun onDiscoveryStarted(serviceType: String) {}
-            override fun onServiceFound(info: NsdServiceInfo) {
-                runCatching { nsd.resolveService(info, resolveListener) }
-            }
+            override fun onServiceFound(info: NsdServiceInfo) = resolving.add(info)
             override fun onServiceLost(info: NsdServiceInfo) {}
             override fun onDiscoveryStopped(serviceType: String) {}
             override fun onStartDiscoveryFailed(serviceType: String, code: Int) { done.countDown() }

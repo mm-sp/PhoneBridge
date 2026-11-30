@@ -67,9 +67,15 @@ class PhotosPage(Gtk.Box, LoadingMixin):
         """The phone (re)connected: a page that was still loading on the old link will never arrive."""
         self._loaded = 0
         self._total = 0
+        self.on_disconnected()   # a new link: nothing asked over an earlier one is coming
+
+    def on_disconnected(self) -> None:
+        """A page or a photo that was asked for won't arrive over a lost link."""
         self._loading = False
         self._spinner.set_visible(False)
-        self._open_when_saved.clear()
+        self._more_btn.set_visible(0 < self._loaded < self._total)
+        if self._open_when_saved:
+            self.download_refused("Download failed: the connection to the phone was lost")
 
     def forget_phone(self) -> None:
         """Another phone takes over: nothing of the previous one's stays."""
@@ -96,7 +102,8 @@ class PhotosPage(Gtk.Box, LoadingMixin):
         self._loading = True
         self._spinner.set_visible(True)
         self._more_btn.set_visible(False)
-        self._on_request_list(self._loaded, PAGE_SIZE)
+        if self._on_request_list(self._loaded, PAGE_SIZE) is False:   # not sent: don't wait for it
+            self.after_refusal("photos")
 
     def after_refusal(self, _what: str) -> None:
         self._loading = False
@@ -145,7 +152,8 @@ class PhotosPage(Gtk.Box, LoadingMixin):
     def _on_photo_clicked(self, photo_id: str, name: str) -> None:
         self._status_row.set_label(f"Downloading {name or photo_id}…")
         self._open_when_saved.add(photo_id)
-        self._on_request_photo(photo_id)
+        if self._on_request_photo(photo_id) is False:
+            self.request_failed(photo_id, "no phone connected")   # unless the refusal has said why already
 
     def on_photo_saved(self, path: Path, photo_id: str | None = None) -> None:
         self._status_row.set_label(f"Saved to {path}")

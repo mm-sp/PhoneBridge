@@ -101,6 +101,7 @@ object Sms {
         val msgs = ArrayList<JSONObject>()
         var address = ""
         var total = 0
+        var oldestOfNewer: Long? = null   // the last text of the page before (newer than) this one
         ctx.contentResolver.query(
             Telephony.Sms.CONTENT_URI,
             arrayOf(Telephony.Sms._ID, Telephony.Sms.TYPE, Telephony.Sms.BODY, Telephony.Sms.DATE, Telephony.Sms.ADDRESS),
@@ -109,6 +110,7 @@ object Sms {
             total = c.count
             val page = minOf(limit, (total - offset).coerceAtLeast(0))
             onProgress(0, page)
+            if (offset in 1..total && c.moveToPosition(offset - 1)) oldestOfNewer = c.getLong(3)
             if (offset < total && c.moveToPosition(offset)) {
                 do {
                     val type = c.getInt(1)
@@ -130,10 +132,9 @@ object Sms {
         // MMS (pictures, group texts) live in a separate table: merge the ones that fall into
         // this page's time window. `sms_count` lets the PC page by SMS rows only.
         val smsCount = msgs.size
-        val lo = if (msgs.isNotEmpty() && offset + smsCount < total) msgs.last().getLong("ts") else 0L
-        val hi = if (offset == 0) Long.MAX_VALUE else (msgs.firstOrNull()?.getLong("ts")?.plus(1) ?: 0L)
-        if (offset == 0 || msgs.isNotEmpty()) {
-            runCatching { msgs.addAll(mms(ctx, threadId, lo, hi)) }
+        val window = MmsWindow.of(offset, smsCount, total, msgs.lastOrNull()?.getLong("ts"), oldestOfNewer)
+        if (window != null) {
+            runCatching { msgs.addAll(mms(ctx, threadId, window.first, window.second)) }
             msgs.sortByDescending { it.getLong("ts") }
         }
         msgs.reverse()
@@ -146,6 +147,7 @@ object Sms {
     /** MMS rows of a conversation with ts (ms) in [loMs, hiMs): text parts + image thumbnails. */
     private fun mms(ctx: Context, threadId: String, loMs: Long, hiMs: Long): List<JSONObject> {
         val out = ArrayList<JSONObject>()
+        val previews = PreviewBudget()   // newest first: a page full of pictures must still fit in one message
         val maxSec = if (hiMs == Long.MAX_VALUE) Long.MAX_VALUE / 1000 else hiMs / 1000 + 1
         ctx.contentResolver.query(
             Telephony.Mms.CONTENT_URI, arrayOf(Telephony.Mms._ID, Telephony.Mms.DATE, Telephony.Mms.MESSAGE_BOX),
@@ -165,7 +167,8 @@ object Sms {
                         when {
                             ct == "text/plain" -> p.getString(2)?.let { text.append(it) }
                             ct.startsWith("image/") && atts.length() < 6 -> atts.put(JSONObject().put("mime", ct)
-                                .put("name", p.getString(3) ?: "").put("thumb", mmsThumb(ctx, p.getString(0))))
+                                .put("name", p.getString(3) ?: "")
+                                .put("thumb", previews.take { mmsThumb(ctx, p.getString(0)) }))
                             ct.startsWith("video/") || ct.startsWith("audio/") -> atts.put(JSONObject().put("mime", ct)
                                 .put("name", p.getString(3) ?: ""))
                         }

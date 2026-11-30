@@ -67,8 +67,9 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         resumed = true
-        BridgeService.stateListener = { runOnUiThread { refresh() } }
+        BridgeService.stateListener = { runOnUiThread { refresh(); followLink() } }
         BridgeService.pcListener = ::routePcMessage
+        followLink(reload = false)   // it may have changed while the app was in the background
         current?.onShow()
         // Opening the app (re)starts the link; it stops itself again if it can't connect.
         if (Store.load(this) != null && !Store.isPaused(this)) {
@@ -285,6 +286,19 @@ class MainActivity : Activity() {
         if ((current as? ScreenPanel)?.handleBack() == true) return
         @Suppress("DEPRECATION")
         super.onBackPressed()
+    }
+
+    /** The connection the tabs were last filled over; null: none. */
+    private var shownLink: Connection? = null
+
+    /** Tells the tabs when their connection is gone, and loads the open one again over a new connection (a request made
+     *  while there was none, or whose answer the old one took with it, would otherwise stay "Loading…"). */
+    private fun followLink(reload: Boolean = true) {
+        val link = BridgeService.instance?.connection()
+        if (link === shownLink) return
+        if (shownLink != null) panels.forEach { it.onLinkLost() }
+        shownLink = link
+        if (reload && link != null) current?.onShow()
     }
 
     private fun routePcMessage(type: String, p: org.json.JSONObject) {

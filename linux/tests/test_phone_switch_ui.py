@@ -268,6 +268,25 @@ try:
     opened.clear()
     buttons[0].emit("clicked")
     check("there is one Open button and it opens the newest copy", len(buttons) == 1 and opened == [(tmp / "a (1).txt").as_uri()])
+
+    # The mounted phone folder is named after the phone, which usually has spaces and may have non-ASCII letters.
+    class FakeMount:
+        path = tmp / "PhoneBridge" / "Zoë 2 Pixel"
+
+        def mount(self):
+            return None
+
+        def unmount(self):
+            pass
+
+    win._mounts[SECOND] = FakeMount()
+    server.is_connected = lambda fp: fp == SECOND
+    opened.clear()
+    win._mount_phone(SECOND, "mount")
+    pump(0.5)
+    check("the phone folder opens by a proper file address", opened == [FakeMount.path.as_uri()]
+          and "%20" in opened[0] and " " not in opened[0])
+    del server.is_connected, win._mounts[SECOND]
 finally:
     Gio.AppInfo.launch_default_for_uri = real_launch
     file_transfer.cancel_transfer = real_cancel

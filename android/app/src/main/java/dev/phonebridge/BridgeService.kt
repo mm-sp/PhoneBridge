@@ -342,6 +342,12 @@ class BridgeService : Service() {
         val c = conn ?: return
         try {
             c.send(type, payload)
+        } catch (e: MessageTooLarge) {
+            // Nothing was written and the link is fine: say what happened where the PC is waiting for it.
+            Log.w(TAG, "did not send $type: ${e.message}")
+            if (type != "error") {
+                send("error", JSONObject().put("message", e.message).put("request", FrameLimit.requestFor(type)))
+            }
         } catch (e: Exception) {
             Log.i(TAG, "send $type failed: $e")
             c.close()
@@ -459,6 +465,11 @@ class BridgeService : Service() {
     private fun dispatchAllowed(c: Connection, env: JSONObject) {
         val type = env.optString("type")
         val p = env.optJSONObject("payload") ?: JSONObject()
+        fun bg(block: () -> Unit) = bg(type, block)
+        // Work a PC request does on the main thread: a failure there is reported like any other, not left to end the app.
+        fun onMain(block: () -> Unit) = main.post {
+            reportFailures(block) { send("error", JSONObject().put("message", it)) }
+        }
         when (type) {
             "file.offer" -> Transfer.pool.execute {
                 runCatching { Files.receive(this, p) }.onFailure { Log.w(TAG, "file receive failed", it) }
@@ -510,7 +521,7 @@ class BridgeService : Service() {
             "notifications.sync" -> worker.execute { NotificationRelay.instance?.sendAll() ?: send("notifications.unavailable") }
             "notification.action" -> NotificationRelay.instance?.handleAction(p)
             "clipboard.update" -> {
-                if (p.has("image")) main.post { Clipboard.setImageFromPc(this, p.optString("image")) }
+                if (p.has("image")) onMain { Clipboard.setImageFromPc(this, p.optString("image")) }
                 else setClipboardFromPc(p.optString("text"))
                 main.post { pcListener?.invoke(type, p) }
             }
@@ -546,8 +557,8 @@ class BridgeService : Service() {
             "contacts.list_request" -> bg {
                 send("contacts.list", calls.contacts(p.optInt("offset", 0), p.optInt("limit", 50)) { d, t -> progress("contacts", d, t) })
             }
-            "call.dial" -> main.post { calls.dial(p.optString("number")) }
-            "call.action" -> main.post { calls.action(p.optString("action")) }
+            "call.dial" -> onMain { calls.dial(p.optString("number")) }
+            "call.action" -> onMain { calls.action(p.optString("action")) }
 
             "photos.list" -> bg {
                 send("photos.list_result", Photos.list(this, p.optInt("offset", 0), p.optInt("limit", 60)) { d, t -> progress("photos", d, t) })
@@ -557,18 +568,18 @@ class BridgeService : Service() {
             "files.get" -> fetch(c, JSONObject().put("source_path", p.optString("path"))) { Files.sendFile(this, p.optString("path")) }
 
             "apps.list_request" -> bg { send("apps.list", Apps.list(this) { d, t -> progress("apps", d, t) }) }
-            "apps.launch" -> main.post { Apps.launch(this, p.optString("pkg")) }
+            "apps.launch" -> onMain { Apps.launch(this, p.optString("pkg")) }
 
-            "mirror.start" -> main.post {
+            "mirror.start" -> onMain {
                 val app = p.optString("app")
                 if (app.isNotEmpty()) video.requestAppStream(app) else video.requestMirror()
             }
-            "mirror.stop" -> main.post { video.stopMirror() }
+            "mirror.stop" -> onMain { video.stopMirror() }
             "mirror.input" -> when (if (p.optString("kind") == "key") p.optString("key") else "") {
                 // These work without the accessibility service (except lock).
-                "wake", "unlock" -> main.post { ScreenControl.wakeAndUnlock(this) }
-                "lock" -> main.post { ScreenControl.lock(this) }
-                "volume_up", "volume_down", "volume_mute" -> main.post { ScreenControl.volume(this, p.optString("key")) }
+                "wake", "unlock" -> onMain { ScreenControl.wakeAndUnlock(this) }
+                "lock" -> onMain { ScreenControl.lock(this) }
+                "volume_up", "volume_down", "volume_mute" -> onMain { ScreenControl.volume(this, p.optString("key")) }
                 "copy" -> InputService.instance?.copySelection() ?: send("mirror.status", JSONObject().put("state", "no_input")
                     .put("message", "Turn on PhoneBridge remote control in the phone's Accessibility settings to copy from it"))
                 else -> InputService.handle(p)
@@ -579,15 +590,17 @@ class BridgeService : Service() {
                 send("screen.state", ScreenControl.state(this))
                 send("volume.state", ScreenControl.volumeState(this))
             }
-            "webcam.start" -> main.post { video.startWebcam(p.optString("facing", "back")) }
-            "webcam.switch" -> main.post { video.switchWebcam(p.optString("facing", "")) }
-            "webcam.stop" -> main.post { video.stopWebcam() }
+            "webcam.start" -> onMain { video.startWebcam(p.optString("facing", "back")) }
+            "webcam.switch" -> onMain { video.switchWebcam(p.optString("facing", "")) }
+            "webcam.stop" -> onMain { video.stopWebcam() }
             else -> Log.i(TAG, "unhandled message type $type")
         }
     }
 
-    private fun bg(block: () -> Unit) = worker.execute {
-        reportFailures(block) { send("error", JSONObject().put("message", it)) }
+    /** Runs [block] on a worker; a failure is reported naming the [request], so the PC's tab that is waiting for its
+     *  answer can stop and show the reason. */
+    private fun bg(request: String, block: () -> Unit) = worker.execute {
+        reportFailures(block) { send("error", JSONObject().put("message", it).put("request", request)) }
     }
 
     /** Sends the PC a file it asked for on [c]. A failure names the request ([about]), so the PC stops waiting for that
@@ -610,8 +623,17 @@ class BridgeService : Service() {
     private fun setClipboardFromPc(text: String) = main.post {
         if (!Clipboard.allowed(this)) return@post
         lastClipText = text
-        (getSystemService(CLIPBOARD_SERVICE) as ClipboardManager)
-            .setPrimaryClip(ClipData.newPlainText(Clipboard.SYNCED_LABEL, text))
+        // Android carries only about a megabyte to its clipboard; more throws, which on this thread would end the app.
+        val set = runCatching {
+            (getSystemService(CLIPBOARD_SERVICE) as ClipboardManager)
+                .setPrimaryClip(ClipData.newPlainText(Clipboard.SYNCED_LABEL, text))
+        }
+        if (set.isFailure) {
+            lastClipText = null
+            Log.w(TAG, "text from the PC was not put on the clipboard: ${set.exceptionOrNull()?.javaClass?.simpleName}")
+            send("error", JSONObject().put("message", "The phone's clipboard didn't take that text (it may be too long)"))
+            return@post
+        }
         Clipboard.scheduleClear(this)   // synced text doesn't linger on the clipboard
     }
 

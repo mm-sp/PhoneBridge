@@ -44,10 +44,13 @@ class Connection private constructor(private val socket: SSLSocket, pc: PairedPc
     @Volatile var closed = false
         private set
 
+    /** Throws [MessageTooLarge], with nothing written, for a message the PC would drop the link over. */
     fun send(type: String, payload: JSONObject = JSONObject(), ch: String = "control") {
         val env = JSONObject()
             .put("ch", ch).put("type", type).put("seq", seq.incrementAndGet()).put("payload", payload)
-        writeLock.withLock { writeBlob(env.toString().toByteArray(Charsets.UTF_8)) }
+        val bytes = env.toString().toByteArray(Charsets.UTF_8)
+        if (bytes.size > FrameLimit.MAX_MESSAGE_BYTES) throw MessageTooLarge(type, bytes.size)
+        writeLock.withLock { writeBlob(bytes) }
     }
 
     /** Caller must hold [writeLock] when this is part of a multi-frame sequence. */

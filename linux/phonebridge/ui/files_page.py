@@ -109,6 +109,11 @@ class FilesPage(Gtk.Box, LoadingMixin):
 
     def reset(self) -> None:
         self._loaded = False
+        self.on_disconnected()   # a new link: nothing asked over an earlier one is coming
+
+    def on_disconnected(self) -> None:
+        """A download that was only asked for dies with the link (a running one reports itself)."""
+        self.download_refused(None, "the connection to the phone was lost")
 
     def forget_phone(self) -> None:
         """Another phone takes over: back to the top of its storage. The transfer list stays (it is this PC's history)."""
@@ -129,12 +134,20 @@ class FilesPage(Gtk.Box, LoadingMixin):
         self._path = path or "/"
         self._path_label.set_label(f"Phone{self._path if self._path != '/' else ''}")
         self._placeholder.set_label("Loading…")
-        self._on_list(self._path)
+        # False: nothing was asked. A refusal has put its own words there already; without a link nothing has.
+        if self._on_list(self._path) is False and self._placeholder.get_label() == "Loading…":
+            self._loaded = False
+            self._clear_listing()
+            self._placeholder.set_label("Connect your phone to browse its files")
 
     def after_refusal(self, _what: str) -> None:
         self._loaded = False
         self._clear_listing()   # the entries shown belong to another folder than the path above them
         self._placeholder.set_label("Browsing the phone's files isn't allowed (see the note above)")
+
+    def loading_failed(self, what: str, message: str) -> None:
+        super().loading_failed(what, message)
+        self._placeholder.set_label("The phone couldn't list this folder (see the note above)")
 
     def download_refused(self, phone_path: str | None, message: str) -> None:
         """files.get was refused. Older phone apps don't say which file: then every request still unanswered failed."""
@@ -201,7 +214,8 @@ class FilesPage(Gtk.Box, LoadingMixin):
         if open_after:
             self._open_when_saved.add(phone_path)
         self._transfer_row(f"get:{phone_path}", f"{name}", REQUESTING, incoming=True)
-        self._on_get(phone_path)
+        if self._on_get(phone_path) is False:
+            self.request_failed(phone_path, "no phone connected")   # unless the refusal has said why already
 
     # ---------------------------------------------------------------- transfers
 
