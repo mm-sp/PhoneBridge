@@ -1,5 +1,22 @@
 # PhoneBridge release notes
 
+## 1.5.0 - unreleased
+
+**Update the PC app and the phone app together.** Several fixes below need the updated phone app.
+
+### Changed
+- **You choose how long a phone may control the PC.** This replaces the one-hour limit of 1.4.0. The approval prompt offers Deny / Allow 15 minutes / Allow for the custom time (minutes, hours or days, up to 30 days) / Allow forever. Ticking "Allow PC control" on the Device page, or choosing Allow on the Security page, asks how long too. Only the person at the PC can choose. A red banner still shows who has control and offers "Revoke now". `PHONEBRIDGE_PC_CONTROL_MINUTES` now sets the pre-filled custom time (default 60).
+  - **"Forever" has no time limit and survives restarts:** a lost or compromised paired phone keeps control until you revoke it.
+- **The phone's Terminal tab is unavailable.** The PC refuses every terminal request.
+
+### Fixed
+- **Permissions:** Deny and refused "Ask" prompts now also stop data being sent, in both directions, for messages, calls, notifications, clipboard and screen or camera streaming. The PC says which permission caused a refusal.
+- **Pairing:** closing the "Pair a device" dialog ends pairing. Pairing a phone again keeps the working pairing unless the new one completes.
+- **PC identity:** if the desktop keyring is locked or unreachable at start-up, PhoneBridge says so and stops instead of replacing the PC's identity.
+- **Files:** failed transfers are reported instead of waiting indefinitely, and transferring the same file twice at once no longer risks a damaged copy.
+- **Messages and calls:** PC desktop notifications now appear, a text is marked as sent only once the phone's radio confirms it, and large lists no longer disconnect the phone.
+- Many smaller connection, clipboard, screen, camera and security-log fixes. `CHANGELOG.md` has the full list.
+
 ## 1.4.0
 
 ### New
