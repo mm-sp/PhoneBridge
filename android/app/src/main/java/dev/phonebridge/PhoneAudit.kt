@@ -28,8 +28,9 @@ class AuditChain(private val file: File, private val identity: () -> SecureSessi
         return rec
     }
 
-    /** The records that can be read. A line that is no record (damaged, tampered with) is left to [verify] to report. */
-    fun records(): List<JSONObject> {
+    /** The records that can be read. A line that is no record (damaged, tampered with) is left to [verify] to report.
+     *  Like [verify], it takes turns with [log]: a record being written is not a damaged one. */
+    @Synchronized fun records(): List<JSONObject> {
         if (!file.exists()) return emptyList()
         return file.readLines().mapNotNull { line -> runCatching { JSONObject(line).also { body(it) } }.getOrNull() }
     }
@@ -37,7 +38,7 @@ class AuditChain(private val file: File, private val identity: () -> SecureSessi
     /** Parsed body of a record: ts, type, meta, prev, pub. */
     fun body(rec: JSONObject): JSONObject = JSONObject(rec.getString("body"))
 
-    fun verify(): Verdict {
+    @Synchronized fun verify(): Verdict {
         var prev: String? = null
         var n = 0
         for (line in if (file.exists()) file.readLines() else emptyList()) {
@@ -65,7 +66,11 @@ class AuditChain(private val file: File, private val identity: () -> SecureSessi
     private fun trim() {
         if (file.length() <= MAX_BYTES) return
         val keep = file.readLines().takeLast(KEEP_RECORDS)
-        file.writeText(keep.joinToString("\n") + "\n")
+        // Written beside the log and moved over it: rewriting the log in place would lose it all if the app ended there.
+        // Should the move fail, the log stays as it is, only longer.
+        val next = File(file.path + ".new")
+        next.writeText(keep.joinToString("\n") + "\n")
+        if (!next.renameTo(file)) next.delete()
     }
 
     companion object {

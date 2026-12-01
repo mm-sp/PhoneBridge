@@ -35,6 +35,29 @@ fun main(args: Array<String>) {
     val readable = runCatching { oddChain.records().map { oddChain.body(it) }.size }.getOrDefault(-1)
     println("FOREIGN $readable ${oddChain.verify().ok}")
 
+    // A log past its size limit is rewritten with every record: reading it meanwhile must never find it damaged.
+    val busy = File(dir, "busy.log")
+    val busyChain = AuditChain(busy) { id }
+    val bulk = JSONObject().put("detail", "x".repeat(1200))
+    var filled = 0
+    while (busy.length() <= AuditChain.MAX_BYTES) { busyChain.log("fill", bulk); filled++ }
+    val writer = Thread { for (i in 0 until 150) busyChain.log("busy.$i", bulk) }
+    var looks = 0
+    var damaged = 0
+    writer.start()
+    while (writer.isAlive) {
+        val verdict = busyChain.verify()
+        if (!verdict.ok || verdict.records < filled) damaged++
+        if (busyChain.records().size < filled) damaged++
+        looks++
+        Thread.sleep(2)   // the writer gets its turn
+    }
+    writer.join()
+    println("BUSY ${looks > 0} $damaged")
+    val last = busyChain.verify()
+    println("TRIMMED ${last.ok} ${last.records == minOf(filled + 150, AuditChain.KEEP_RECORDS)} " +
+        dir.list()!!.none { it.startsWith("busy.log.") })
+
     for ((i, c) in listOf(
         "com.example.chat" to "Your verification code is 123456", "com.example.sms" to "G-482913 is your Google verification code",
         "com.example.bank" to "OTP 8842 for your transfer", "com.example.mail" to "Reset your password now",
