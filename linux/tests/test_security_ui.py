@@ -8,6 +8,7 @@ import shutil
 import sys
 import tempfile
 import threading
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -51,6 +52,18 @@ def texts(widget, out=None):
         texts(child, out)
         child = child.get_next_sibling()
     return out
+
+
+def wait_for(condition, seconds: float = 5.0) -> bool:
+    """Runs the GTK loop until condition() holds (what a background thread reports arrives through it)."""
+    end = time.monotonic() + seconds
+    context = GLib.MainContext.default()
+    while not condition():
+        if time.monotonic() > end:
+            return False
+        if not context.iteration(False):
+            time.sleep(0.01)
+    return True
 
 
 def main():
@@ -111,18 +124,75 @@ def main():
         local = server.ledger
         server.ledger = anchor.PrivateBlockchain(local, Offline(), every_records=10 ** 6, every_seconds=10 ** 9)
         page.refresh()
-        check("an anchor check that could not be made is said, not passed over",
-              any("anchor service unreachable" in x and "local ledger verified only" in x for x in texts(page)))
+        check("an anchor check that could not be made is said, not passed over", wait_for(lambda: any(
+            "anchor service unreachable" in x and "local ledger verified only" in x for x in texts(page))))
         for what, answer in (("a block without its fields", [{}]), ("something that is no list", 7),
                              ("a list of numbers", [1])):
             server.ledger = anchor.PrivateBlockchain(local, Garbage(answer), every_records=10 ** 6,
                                                      every_seconds=10 ** 9)
             try:
                 page.refresh()
-                shown = any("FAILED VERIFICATION" in x for x in texts(page))
+                shown = wait_for(lambda: any("FAILED VERIFICATION" in x for x in texts(page)))
             except Exception:  # noqa: BLE001
                 shown = False
             check(f"an anchor service answering with {what} fails verification instead of breaking the page", shown)
+
+        class Silent(anchor.AnchorBackend):
+            """A service that takes its time: it answers (with nothing) only once released."""
+
+            def __init__(self):
+                self.release, self.asked = threading.Event(), 0
+
+            def blocks(self, _pub):
+                self.asked += 1
+                self.release.wait(20)
+                return []
+
+        slow = Silent()
+        server.ledger = anchor.PrivateBlockchain(local, slow, every_records=10 ** 6, every_seconds=10 ** 9)
+        started = time.monotonic()
+        page.refresh()
+        t = texts(page)
+        check("a slow anchor service doesn't hold up the page, which shows what the log itself proves meanwhile",
+              time.monotonic() - started < 5 and "Audit ledger verified" in t
+              and any("checking the anchors" in x for x in t))
+        page.refresh()   # rebuilt while the first check is still out
+        first_row = page._ledger_shown  # noqa: SLF001
+        slow.release.set()
+        check("…and the anchors' answer replaces that note when it arrives", wait_for(
+            lambda: any("no anchors yet" in x for x in texts(page))) and page._ledger_shown is first_row  # noqa: SLF001
+              and not any("checking the anchors" in x for x in texts(page)))
+
+        started = time.monotonic()
+        held = Silent()
+        slow_app = PhoneBridgeApp()
+        slow_app._maybe_anchor = lambda made, _cfg: anchor.PrivateBlockchain(  # noqa: SLF001
+            made, held, every_records=10 ** 6, every_seconds=10 ** 9)
+        hooks = len(P.on_change)
+        slow_app._start_security_engine()  # noqa: SLF001
+        check("starting the app doesn't wait for the anchor service either",
+              time.monotonic() - started < 5 and wait_for(lambda: held.asked == 1))
+        held.release.set()
+        del P.on_change[hooks:]
+
+        tampered = L.LocalLedger(tmp / "tampered.jsonl", keystore.for_config_dir(tmp))
+        tampered.append(L.AUTH_FAIL, "zzzz")
+        with (tmp / "tampered.jsonl").open("ab") as fh:
+            fh.write(b"\xff\xfe not text\n")
+        try:
+            server.ledger = tampered
+            page.refresh()
+            shown = any("FAILED VERIFICATION" in x for x in texts(page))
+            L.LocalLedger(tmp / "tampered.jsonl", keystore.for_config_dir(tmp))   # and the app can still start with it
+        except Exception:  # noqa: BLE001
+            shown = False
+        check("a log with bytes that aren't text fails verification instead of breaking the page or the ledger", shown)
+        reported = L.LocalLedger(tmp / "tampered.jsonl", keystore.for_config_dir(tmp))
+        server.ledger = reported
+        slow_app.server.ledger = reported
+        slow_app._verify_ledger(reported)  # noqa: SLF001
+        check("the start-up check records a failed verification in the ledger",
+              b"ledger_verification_failed" in (tmp / "tampered.jsonl").read_bytes())
         # A tampered log is what this page is there to report: lines that parse but aren't records must not break it.
         broken = L.LocalLedger(tmp / "broken.jsonl", keystore.for_config_dir(tmp))
         broken.append(L.AUTH_FAIL, "zzzz", reason="unknown_device")

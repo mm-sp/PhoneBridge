@@ -113,6 +113,7 @@ class PrivateBlockchain(SecurityLedger):
         self._every_records, self._every_seconds = every_records, every_seconds
         self._since = 0
         self._last = time.monotonic()
+        self._anchoring = False   # a background anchor is on its way: the next one waits for it
         self._lock = threading.Lock()
         self.pending = 0       # anchors that failed and will be retried with the next one
         self.last_error: str | None = None
@@ -122,10 +123,22 @@ class PrivateBlockchain(SecurityLedger):
         record = self.local.append(event_type, device, **metadata)
         with self._lock:
             self._since += 1
-            due = self._since >= self._every_records or time.monotonic() - self._last >= self._every_seconds
+            due = not self._anchoring and (self._since >= self._every_records
+                                           or time.monotonic() - self._last >= self._every_seconds)
+            if due:
+                self._anchoring = True
         if due:
-            threading.Thread(target=self.anchor_now, daemon=True).start()
+            threading.Thread(target=self._anchor_in_background, daemon=True).start()
         return record
+
+    def _anchor_in_background(self) -> None:
+        try:
+            self.anchor_now()
+        finally:
+            # Counted from here, whatever came of it: after a failure the next attempt waits its turn too, so an
+            # unreachable service gets a request now and then, not one for every further record.
+            with self._lock:
+                self._anchoring, self._since, self._last = False, 0, time.monotonic()
 
     def records(self) -> list[dict]:
         return self.local.records()
@@ -136,11 +149,11 @@ class PrivateBlockchain(SecurityLedger):
 
     def anchor_now(self) -> dict | None:
         """Sends the current head to the backend; a failure is remembered, never raised."""
-        recs = self.local.records()
-        if not recs:
-            return None
-        head, count = recs[-1]["hash"], len(recs)
         try:
+            recs = self.local.records()
+            if not recs:
+                return None
+            head, count = recs[-1]["hash"], len(recs)
             sig = base64.b64encode(self.local._key.sign(entry_message(self.local.public_key_b64, head, count))).decode()  # noqa: SLF001
             block = self.backend.submit(self.local.public_key_b64, head, count, sig)
         except Exception as exc:  # noqa: BLE001 - offline, refused, anything: the ledger must keep working

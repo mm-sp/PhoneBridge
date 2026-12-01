@@ -74,6 +74,12 @@ def _record_hash(body: dict) -> str:
     return hashlib.sha256(_canonical(body)).hexdigest()
 
 
+def _read(path: Path) -> str:
+    """The ledger file's text ("" if there is none). Bytes that aren't text (damage, tampering) are replaced, so the
+    line holding them fails verification as a record instead of making the whole file unreadable."""
+    return path.read_text(encoding="utf-8", errors="replace") if path.exists() else ""
+
+
 class LocalLedger(SecurityLedger):
     def __init__(self, path: Path, keystore: KeyStore) -> None:
         self._path = path
@@ -91,13 +97,12 @@ class LocalLedger(SecurityLedger):
 
     def _last_hash(self) -> str:
         last = GENESIS
-        if self._path.exists():
-            for line in self._path.read_text().splitlines():
-                if line.strip():
-                    try:
-                        last = json.loads(line)["hash"]
-                    except (ValueError, KeyError, TypeError):   # TypeError: a line that parses but isn't a record
-                        break
+        for line in _read(self._path).splitlines():
+            if line.strip():
+                try:
+                    last = json.loads(line)["hash"]
+                except (ValueError, KeyError, TypeError):   # TypeError: a line that parses but isn't a record
+                    break
         return last
 
     def append(self, event_type: str, device: str | None = None, **metadata: Any) -> dict:
@@ -113,10 +118,8 @@ class LocalLedger(SecurityLedger):
             return record
 
     def records(self) -> list[dict]:
-        if not self._path.exists():
-            return []
         out = []
-        for line in self._path.read_text().splitlines():
+        for line in _read(self._path).splitlines():
             try:
                 out.append(json.loads(line))
             except ValueError:
@@ -128,7 +131,9 @@ class LocalLedger(SecurityLedger):
         # re-verifying a long log only re-checks hashes and chain links (cheap) and verifies new signatures.
         if getattr(self, "_verifier", None) is None:
             self._verifier = LedgerVerifier(self.public_key_b64)
-        return self._verifier.verify_file(self._path)
+        with self._lock:   # a record another thread is still writing must not read as a damaged one
+            text = _read(self._path)
+        return self._verifier.verify_text(text)
 
 
 class LedgerVerifier:
@@ -140,10 +145,11 @@ class LedgerVerifier:
         self._verified: set[tuple[str, str]] = set()   # (hash, signature) pairs whose Ed25519 signature already checked out
 
     def verify_file(self, path: Path) -> VerifyResult:
-        if not path.exists():
-            return VerifyResult(True, 0)
+        return self.verify_text(_read(path))
+
+    def verify_text(self, text: str) -> VerifyResult:
         prev, n = GENESIS, 0
-        for i, line in enumerate(path.read_text().splitlines()):
+        for i, line in enumerate(text.splitlines()):
             if not line.strip():
                 continue
             try:

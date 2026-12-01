@@ -7,6 +7,7 @@ import shutil
 import sys
 import tempfile
 import threading
+import time
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 
@@ -99,6 +100,30 @@ def main():
         v = offline.verify()
         check("verify reports the service is unreachable but the local ledger verified", v.ok and "unreachable" in (v.error or ""))
 
+        class Hanging(A.AnchorBackend):
+            """A service that takes the request and answers (with a failure) only once released."""
+
+            def __init__(self):
+                self.release, self.submits = threading.Event(), 0
+
+            def submit(self, *_a):
+                self.submits += 1
+                self.release.wait(20)
+                raise OSError("no answer")
+
+        hanging = Hanging()
+        busy = A.PrivateBlockchain(new_ledger(tmp, "busy"), hanging, every_records=2, every_seconds=10 ** 9)
+        for i in range(40):
+            busy.append(L.AUTH_OK, "d", n=i)
+        check("while an anchor is on its way, further records don't each start another",
+              _wait(lambda: hanging.submits == 1) and not _wait(lambda: hanging.submits > 1, 0.5))
+        hanging.release.set()
+        check("the failed attempt is counted once", _wait(lambda: busy.pending == 1 and not busy._anchoring))  # noqa: SLF001
+        busy.append(L.AUTH_OK, "d", n=40)
+        check("after a failure the next attempt waits for its turn again", not _wait(lambda: hanging.submits > 1, 0.5))
+        busy.append(L.AUTH_OK, "d", n=41)
+        check("…and is made then", _wait(lambda: hanging.submits == 2) and _wait(lambda: busy.pending == 2))
+
         print("5. the file backend (second medium)")
         fa = A.FileAnchor(tmp / "usb" / "anchors.jsonl")
         l3 = new_ledger(tmp, "c")
@@ -114,6 +139,15 @@ def main():
         shutil.rmtree(tmp, ignore_errors=True)
     print(f"\n{PASS} passed, {FAIL} failed")
     return 1 if FAIL else 0
+
+
+def _wait(condition, seconds: float = 5.0) -> bool:
+    end = time.monotonic() + seconds
+    while not condition():
+        if time.monotonic() > end:
+            return False
+        time.sleep(0.01)
+    return True
 
 
 def _status(url, body):

@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 import os
 import sys
+import threading
 from pathlib import Path
 
 import gi
@@ -98,17 +99,28 @@ class PhoneBridgeApp(Adw.Application):
             cfg = keystore.DEFAULT_CONFIG_DIR
             local = ledger.LocalLedger(cfg / "audit.jsonl", keystore.for_config_dir(cfg))
             self.server.ledger = self._maybe_anchor(local, cfg)
-            verdict = self.server.ledger.verify()
-            if not verdict.ok:
-                logging.getLogger("phonebridge.security").error("audit ledger FAILED verification: %s (record %s)",
-                                                                verdict.error, verdict.bad_index)
-                self.server.audit(ledger.SECURITY_ERROR, None, error="ledger_verification_failed", at=verdict.bad_index)
+            # On a thread of its own: an anchor service that doesn't answer must not hold up the window.
+            threading.Thread(target=self._verify_ledger, args=(self.server.ledger,), daemon=True).start()
         except Exception:  # noqa: BLE001
             logging.getLogger("phonebridge.security").exception("audit ledger unavailable; continuing without it")
         permissions.on_change.append(lambda dev, feat, mode: self.server.audit(
             ledger.PERMISSION, dev.fingerprint, feature=feat, mode=mode))
         self.server.ask_callback = self._ask_permission
         GLib.timeout_add_seconds(15, self._usb_tick)
+
+    def _verify_ledger(self, led) -> None:
+        """The start-up check of the audit ledger: a failed one is logged and recorded in the ledger itself."""
+        from .security import ledger
+
+        log = logging.getLogger("phonebridge.security")
+        try:
+            verdict = led.verify()
+        except Exception:  # noqa: BLE001
+            log.exception("audit ledger could not be verified")
+            return
+        if not verdict.ok:
+            log.error("audit ledger FAILED verification: %s (record %s)", verdict.error, verdict.bad_index)
+            self.server.audit(ledger.SECURITY_ERROR, None, error="ledger_verification_failed", at=verdict.bad_index)
 
     @staticmethod
     def _maybe_anchor(local, cfg):
@@ -138,8 +150,6 @@ class PhoneBridgeApp(Adw.Application):
 
     def _usb_tick(self) -> bool:
         """Every 15 s: if adb sees an authorised phone, (re)create the USB tunnel to the control port."""
-        import threading
-
         from . import usb_link
 
         def work() -> None:
