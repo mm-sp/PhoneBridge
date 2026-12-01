@@ -425,6 +425,38 @@ def main():
         send = text.find(".send(")
         check(f"{file} {head.split('(')[0].split()[-1]}: the privacy setting is checked before anything is sent",
               guard in text and (send < 0 or text.index(guard) < send))
+
+    expiry = kotlin_function("Clipboard.kt", "fun scheduleClear(")
+    called_off = expiry.find("removeCallbacks(")
+    check("a newer clip from the PC calls off the earlier one's expiry, so it keeps its full time",
+          0 <= called_off < expiry.find("if (seconds <= 0) return") and "postDelayed(" in expiry[called_off:]
+          and expiry.count("Handler(") == 0)
+
+    # Screen-sync commands arrive on the connection thread, which has no Looper: a window added there fails, and one
+    # added on the main thread can only be removed there.
+    dim = kotlin_function("DisplayPower.kt", "fun dim(")
+    undo = kotlin_function("DisplayPower.kt", "fun restore(")
+    check("the dim overlay is added on the main thread, and the caller learns whether that worked",
+          "main.post(added)" in dim and "added.get(" in dim and "added.cancel(" in dim and "addView(" not in dim
+          and "addView(" in kotlin_function("DisplayPower.kt", "private fun addDimOverlay("))
+    check("…and doesn't swallow the touches that go through it (Android 12+ untrusted-touch rule)",
+          "alpha = MAX_PASS_THROUGH_ALPHA" in kotlin_function("DisplayPower.kt", "private fun addDimOverlay(")
+          and "MAX_PASS_THROUGH_ALPHA = 0.8f" in (ANDROID / "DisplayPower.kt").read_text(encoding="utf-8"))
+    check("a restore calls off a dim that is still waiting for the main thread, so the phone can't be left dark",
+          0 <= undo.find("adding?.cancel(false)") < undo.find("removeDimOverlay") and "adding = added" in dim)
+    check("…and removed there",
+          "removeView(" not in undo and "removeDimOverlay" in undo
+          and "removeView(" in kotlin_function("DisplayPower.kt", "private fun removeDimOverlay(")
+          and "Looper.getMainLooper()" in (ANDROID / "DisplayPower.kt").read_text(encoding="utf-8"))
+
+    pairing = (ANDROID / "Pairing.kt").read_text(encoding="utf-8")
+    saved = pairing.find("Store.save(ctx, pc)")
+    check("a new pairing forgets the relay an earlier one named (the new PC sends its own)",
+          0 <= saved < pairing.find('Relay.save(ctx, "", ', saved))
+    receive_guard = receive.find("if (!destDir.isDirectory)")
+    check("a folder the phone can't create is reported as that, not as a lack of space",
+          0 <= receive.find("destDir.mkdirs()") < receive_guard < receive.find("destDir.usableSpace")
+          and "allow Storage permission" in receive[receive_guard:receive.find("destDir.usableSpace")])
     print(f"\n{PASS} passed, {FAIL} failed")
     return 1 if FAIL else 0
 

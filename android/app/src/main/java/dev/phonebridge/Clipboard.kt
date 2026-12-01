@@ -50,12 +50,19 @@ object Clipboard {
     /** Label on clips we set from the PC, so we can recognise (and later clear) our own, and nothing else. */
     const val SYNCED_LABEL = "PhoneBridge synced"
 
-    /** Removes a clip we placed from the phone's clipboard after the configured time, unless something else was copied since. */
+    private val clearer by lazy { Handler(Looper.getMainLooper()) }
+    private var pendingClear: Runnable? = null
+
+    /** Removes a clip we placed from the phone's clipboard after the configured time, unless something else was copied since.
+     *  Main thread only. */
     fun scheduleClear(ctx: Context) {
+        // Every synced clip carries the same label, so an earlier one's timer would clear this one early.
+        pendingClear?.let { clearer.removeCallbacks(it) }
+        pendingClear = null
         val seconds = Privacy.clipboardExpiry(ctx)
         if (seconds <= 0) return
         val app = ctx.applicationContext
-        Handler(Looper.getMainLooper()).postDelayed({
+        val clear = Runnable {
             val cm = app.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
             // Only the clip's description is readable in the background, and it is enough: our own clips carry our label.
             if (cm.primaryClipDescription?.label == SYNCED_LABEL) {
@@ -63,7 +70,9 @@ object Clipboard {
                 runCatching { if (android.os.Build.VERSION.SDK_INT >= 28) cm.clearPrimaryClip() else cm.setPrimaryClip(android.content.ClipData.newPlainText("", "")) }
                 PhoneAudit.log(app, "clipboard.expired")
             }
-        }, seconds * 1000L)
+        }
+        pendingClear = clear
+        clearer.postDelayed(clear, seconds * 1000L)
     }
 
     private const val MAX_IMAGE_BYTES = 4 * 1024 * 1024

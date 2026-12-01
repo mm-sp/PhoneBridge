@@ -247,6 +247,9 @@ object Files {
         val destDir = offer.optString("dest_path", "").takeIf { it.isNotEmpty() }
             ?.let { runCatching { resolve(it) }.getOrNull() }?.takeIf { it.isDirectory } ?: inbox
         destDir.mkdirs()
+        if (!destDir.isDirectory) {   // its free space would read as 0 below
+            reject("couldn't create the folder for $name — allow Storage permission for PhoneBridge on the phone"); return
+        }
         // The partial lives in app-private storage and is then copied into the shared folder, so both need room.
         // Compared by subtraction: a hostile huge `size` must not overflow the addition and slip past the check.
         val reserve = 64L * 1024 * 1024

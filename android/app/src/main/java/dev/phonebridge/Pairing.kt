@@ -260,6 +260,7 @@ object Pairing {
             identity = identity,
         )
         Store.save(ctx, pc)
+        Relay.save(ctx, "", 28200)   // a relay named by an earlier pairing isn't this PC's; this one sends its own
         Store.setPaused(ctx, false)
         return pc
     }

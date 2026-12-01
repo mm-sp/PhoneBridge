@@ -2,11 +2,15 @@ package dev.phonebridge
 
 import android.content.Context
 import android.graphics.PixelFormat
+import android.os.Handler
+import android.os.Looper
 import android.os.PowerManager
 import android.provider.Settings
 import android.util.Log
 import android.view.View
 import android.view.WindowManager
+import java.util.concurrent.FutureTask
+import java.util.concurrent.TimeUnit
 
 /**
  * Phone-side display state for screen sync. What an ordinary app can and cannot do (docs/SCREEN_SYNC.md):
@@ -24,7 +28,9 @@ class DisplayPower(private val ctx: Context) {
 
     @Volatile var mode = Mode.ON
         private set
-    private var overlay: View? = null
+    private var overlay: View? = null   // main thread only
+    @Volatile private var adding: FutureTask<Boolean>? = null
+    private val main by lazy { Handler(Looper.getMainLooper()) }
     private var keepAwake: PowerManager.WakeLock? = null
     private val prefs get() = ctx.getSharedPreferences("screensync", Context.MODE_PRIVATE)
 
@@ -45,6 +51,21 @@ class DisplayPower(private val ctx: Context) {
     /** Fallback: transparent overlay at minimum brightness. Returns false if the phone doesn't allow it. */
     fun dim(): Boolean {
         if (!canDim()) return false
+        // A window can only be added on a thread with a Looper, and this is called from the connection's.
+        if (Looper.myLooper() == Looper.getMainLooper()) return addDimOverlay()
+        val added = FutureTask { addDimOverlay() }
+        adding = added
+        main.post(added)
+        return try {
+            added.get(MAIN_WAIT_S, TimeUnit.SECONDS)
+        } catch (e: Exception) {
+            added.cancel(false)   // reported as failed, so it must not happen later
+            Log.w(BridgeService.TAG, "dim overlay: no answer from the main thread", e)
+            false
+        }
+    }
+
+    private fun addDimOverlay(): Boolean {
         if (overlay != null) { mode = Mode.DIMMED; return true }
         return try {
             val wm = ctx.getSystemService(Context.WINDOW_SERVICE) as WindowManager
@@ -55,7 +76,10 @@ class DisplayPower(private val ctx: Context) {
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
                     WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
                 PixelFormat.TRANSLUCENT,
-            ).apply { screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_OFF }
+            ).apply {
+                screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_OFF
+                alpha = MAX_PASS_THROUGH_ALPHA   // Android 12+ drops touches under a more opaque overlay, the PC's too
+            }
             wm.addView(v, lp)
             overlay = v
             persist(true)
@@ -71,7 +95,8 @@ class DisplayPower(private val ctx: Context) {
     @Suppress("DEPRECATION")
     fun restore(reason: String) {
         val had = mode != Mode.ON || prefs.getBoolean(KEY_OFF, false)
-        overlay?.let { v -> runCatching { (ctx.getSystemService(Context.WINDOW_SERVICE) as WindowManager).removeView(v) }; overlay = null }
+        adding?.cancel(false)   // a dim still waiting for the main thread must not come after this
+        if (Looper.myLooper() == Looper.getMainLooper()) removeDimOverlay() else main.post { removeDimOverlay() }
         runCatching { if (keepAwake?.isHeld == true) keepAwake?.release() }
         mode = Mode.ON
         persist(false)
@@ -83,6 +108,13 @@ class DisplayPower(private val ctx: Context) {
                     .newWakeLock(PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP, "phonebridge:wake").acquire(3000)
             }
         }
+    }
+
+    /** Main thread only: the thread that added the window is the one that may remove it. */
+    private fun removeDimOverlay() {
+        val v = overlay ?: return
+        overlay = null
+        runCatching { (ctx.getSystemService(Context.WINDOW_SERVICE) as WindowManager).removeView(v) }
     }
 
     /** After a process kill the flag survives; a phone must never be left dark by a dead app. */
@@ -98,7 +130,7 @@ class DisplayPower(private val ctx: Context) {
      */
     fun contentProbe(): Boolean {
         if (!canDim()) return false
-        android.os.Handler(android.os.Looper.getMainLooper()).post {
+        main.post {
             try {
                 val wm = ctx.getSystemService(Context.WINDOW_SERVICE) as WindowManager
                 val v = View(ctx).apply { setBackgroundColor(0x40FF0000) }
@@ -120,6 +152,9 @@ class DisplayPower(private val ctx: Context) {
 
     companion object {
         private const val KEY_OFF = "display_off_pending"
+        private const val MAIN_WAIT_S = 2L
+        /** Android's default InputManager.getMaximumObscuringOpacityForTouch(). */
+        private const val MAX_PASS_THROUGH_ALPHA = 0.8f
         private const val MAX_OFF_MS = 4 * 60 * 60 * 1000L   // safety: never hold the screen lock longer than 4 h
     }
 }

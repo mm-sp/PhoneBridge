@@ -9,7 +9,7 @@ control channel (pinned TLS + v4 handshake + AES-GCM); nothing new is listening.
 | Need | Mechanism | Needs | Verified |
 |---|---|---|---|
 | Panel powered off, capture continues | PC runs `adb shell cmd display power-off 0`; restore = `cmd display power-reset 0` (there is **no** `power-on`) | USB debugging / Wireless Debugging authorised for this PC. No root. | Mi A3, LineageOS, Android 17 (see below) |
-| No ADB | **Dim only**: transparent 1-window overlay asking minimum brightness. Reported as *Dimmed*, never *Off* | "Display over other apps" | Not hardware-verified |
+| No ADB | **Dim only**: transparent 1-window overlay asking minimum brightness (added on the main thread, at an opacity Android 12+ still passes touches through). Reported as *Dimmed*, never *Off* | "Display over other apps" | Not hardware-verified |
 | Lock via accessibility (`GLOBAL_ACTION_LOCK_SCREEN`) | Not used: on this device a sleep turned the MediaProjection virtual display off and ended the capture within 5 s | | observed |
 | Open the phone app from the PC | Phone service `startActivity` (allowed in the background by "Display over other apps"), else `adb shell am start`, else a notification asking for a tap | | launch verified |
 | Screen-capture consent | Always Android's own "Start now" prompt. Never bypassed, never reused (a reused grant yields no frames on current Android) | a person | |
