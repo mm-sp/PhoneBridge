@@ -203,6 +203,52 @@ def main():
                   d.get("PASSED_OVER") == "a,b,c,d,e" and d.get("AFTER_FAILURE") == "a,b,c,d,e,f")
             check("an immediate answer is handled", d.get("IMMEDIATE") == "0,1,2,3,4")
 
+        # The phone's new identity key while the PC hasn't acknowledged it (PendingRotation.kt).
+        built = K.compile(tc, [ANDROID / "PendingRotation.kt", HERE / "connect/RotationHarness.kt"], Path(tmp) / "rotation")
+        check("Android PendingRotation.kt compiles on the JVM", built.ok)
+        if not built.ok:
+            print((built.stdout + built.stderr)[-1500:])
+        else:
+            ran = K.run(tc, Path(tmp) / "rotation", "RotationHarnessKt")
+            d = dict(line.split(" ", 1) for line in ran.stdout.splitlines() if " " in line)
+            check("the rotation harness ran", ran.ok)
+            check("a waiting key goes over a link once", d.get("FIRST") == "key1" and d.get("AGAIN") == "null")
+            check("a new link gets the same key, never a replacement the PC wouldn't acknowledge",
+                  d.get("NEW_LINK") == "key1" and d.get("WRONG_ACK") == "0 key1")
+            check("the acknowledged key is installed once, and the next rotation makes a new one",
+                  d.get("ACKED") == "key1" and d.get("NEXT") == "key2")
+            check("another PC gets a key of its own", d.get("OTHER_PC") == "key3")
+            check("a key that couldn't be stored keeps waiting", d.get("AFTER_FAILURE") == "key3")
+
+        # A photo stored sideways is turned the way its EXIF orientation says (ExifTurn.kt).
+        built = K.compile(tc, [ANDROID / "ExifTurn.kt", HERE / "connect/TurnHarness.kt"], Path(tmp) / "turn")
+        check("Android ExifTurn.kt compiles on the JVM", built.ok)
+        if not built.ok:
+            print((built.stdout + built.stderr)[-1500:])
+        else:
+            ran = K.run(tc, Path(tmp) / "turn", "TurnHarnessKt")
+            d = dict(line.split(" ", 1) for line in ran.stdout.splitlines() if " " in line)
+            check("the turn harness ran", ran.ok)
+            check("a picture stored upright, or with no usable note, is left alone",
+                  [d.get(f"O{n}") for n in (0, 1, 9)] == ["-", "-", "-"])
+            wide, high = 3, 2
+            # Where the EXIF standard shows the stored pixel in column c, row r, for each orientation value.
+            shown = {2: lambda c, r: (wide - 1 - c, r), 3: lambda c, r: (wide - 1 - c, high - 1 - r),
+                     4: lambda c, r: (c, high - 1 - r), 5: lambda c, r: (r, c), 6: lambda c, r: (high - 1 - r, c),
+                     7: lambda c, r: (high - 1 - r, wide - 1 - c), 8: lambda c, r: (r, wide - 1 - c)}
+
+            def turned(c: int, r: int, degrees: int, mirror: bool):
+                w, h = wide, high
+                for _ in range(degrees // 90):   # a quarter turn clockwise
+                    c, r, w, h = h - 1 - r, c, h, w
+                return (w - 1 - c, r) if mirror else (c, r)
+
+            for n, where in shown.items():
+                parts = d.get(f"O{n}", "-").split()
+                check(f"EXIF orientation {n} puts every pixel where the standard shows it",
+                      len(parts) == 2 and all(turned(c, r, int(parts[0]), parts[1] == "true") == where(c, r)
+                                              for c in range(wide) for r in range(high)))
+
         # An address that accepts and then says nothing (Connection.kt itself; android.jar only to compile it).
         try:
             full = K.find(need_bc=True, need_android=True)
@@ -457,6 +503,23 @@ def main():
     check("a folder the phone can't create is reported as that, not as a lack of space",
           0 <= receive.find("destDir.mkdirs()") < receive_guard < receive.find("destDir.usableSpace")
           and "allow Storage permission" in receive[receive_guard:receive.find("destDir.usableSpace")])
+    # Re-encoding a picture drops the file's orientation note: each place that does so turns the pixels first.
+    pictures = (ANDROID / "Pictures.kt").read_text(encoding="utf-8")
+    turn = member(pictures, "fun upright(")
+    check("the note is read from JPEG files only (the decoder turns HEIF itself), rotating before mirroring",
+          "it.read() == 0xFF && it.read() == 0xD8" in turn and "ExifTurn.of(" in turn
+          and 0 <= turn.find("postRotate(") < turn.find("postScale(-1f, 1f)"))
+    shrink = member((ANDROID / "Mms.kt").read_text(encoding="utf-8"), "private fun fitImage(")
+    thumb = member((ANDROID / "Sms.kt").read_text(encoding="utf-8"), "private fun mmsThumb(")
+    clip = member((ANDROID / "Clipboard.kt").read_text(encoding="utf-8"), "private fun sendImageIfNew(")
+    check("a picture shrunk for MMS is turned the right way up before it is compressed",
+          0 <= shrink.find("Pictures.upright(stored)") < shrink.find(".compress("))
+    check("…as are message previews and pictures copied to the PC",
+          all(0 <= f.find("Pictures.upright(") < f.find(".compress(") for f in (thumb, clip)))
+    rotate = member((ANDROID / "BridgeService.kt").read_text(encoding="utf-8"), "fun rotateIdentity()")
+    check("the app doesn't call a new identity key sent without a connection, and offers a waiting one again",
+          0 <= rotate.find("conn ?: return false") < rotate.find("pendingIdentity.offer(") < rotate.find('send("identity.rotate"')
+          and rotate.count("Identity.generate()") == 1 and "{ SecureSession.Identity.generate() }" in rotate)
     print(f"\n{PASS} passed, {FAIL} failed")
     return 1 if FAIL else 0
 

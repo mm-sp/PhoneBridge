@@ -84,8 +84,9 @@ object Clipboard {
     /** An image on the clipboard (a content:// URI) goes to the PC as base64 PNG, max 4 MiB. */
     private fun sendImageIfNew(ctx: Context, svc: BridgeService, uri: android.net.Uri): Boolean {
         val bytes = runCatching {
-            val bmp = ctx.contentResolver.openInputStream(uri)?.use { android.graphics.BitmapFactory.decodeStream(it) }
+            val stored = ctx.contentResolver.openInputStream(uri)?.use { android.graphics.BitmapFactory.decodeStream(it) }
                 ?: return@runCatching null
+            val bmp = Pictures.upright(stored) { ctx.contentResolver.openInputStream(uri) }
             val out = java.io.ByteArrayOutputStream()
             bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out)
             out.toByteArray()

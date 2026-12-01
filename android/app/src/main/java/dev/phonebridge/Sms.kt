@@ -190,6 +190,7 @@ object Sms {
         while (maxOf(bounds.outWidth, bounds.outHeight) / sample > 960) sample *= 2
         val opts = android.graphics.BitmapFactory.Options().apply { inSampleSize = sample }
         val bmp = ctx.contentResolver.openInputStream(uri)?.use { android.graphics.BitmapFactory.decodeStream(it, null, opts) }
+            ?.let { Pictures.upright(it) { ctx.contentResolver.openInputStream(uri) } }
         val o = java.io.ByteArrayOutputStream()
         bmp?.compress(android.graphics.Bitmap.CompressFormat.JPEG, 72, o)
         android.util.Base64.encodeToString(o.toByteArray(), android.util.Base64.NO_WRAP)

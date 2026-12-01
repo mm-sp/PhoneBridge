@@ -316,21 +316,23 @@ class BridgeService : Service() {
 
     fun isConnected() = conn != null
 
-    /** Fire-and-forget send; silently dropped when not connected. Safe from any thread. */
     /** A rotated identity key waiting for the PC's acknowledgement (the old key keeps working meanwhile). */
-    @Volatile private var pendingIdentity: SecureSession.Identity? = null
+    private val pendingIdentity = PendingRotation<SecureSession.Identity>()
 
-    /** Starts rotating this phone's Ed25519 identity: the old key signs for the new one; the switch happens on the PC's ack. */
+    /** Starts rotating this phone's Ed25519 identity: the old key signs for the new one; the switch happens on the PC's
+     *  ack. False: there is no connection to send it over (or no pairing). */
     fun rotateIdentity(): Boolean {
+        val link = conn ?: return false
         val pc = Store.load(this) ?: return false
         val old = pc.identity ?: return false
-        val fresh = SecureSession.Identity.generate()
-        pendingIdentity = fresh
+        val fresh = pendingIdentity.offer(pc.fingerprint, link) { SecureSession.Identity.generate() }
+            ?: return true   // already on its way
         send("identity.rotate", JSONObject().put("new_pub", fresh.pubB64)
             .put("sig", SecureSession.signRotation(old, pc.fingerprint, fresh.pubB64)))
         return true
     }
 
+    /** Fire-and-forget send; silently dropped when not connected. Safe from any thread. */
     fun send(type: String, payload: JSONObject = JSONObject()) {
         if (!maySend(type)) return   // "Messages (read)" / "Calls and contacts" set to Deny, or refused at the prompt
         if (Looper.myLooper() == Looper.getMainLooper()) {
@@ -508,14 +510,10 @@ class BridgeService : Service() {
                     Log.w(TAG, "ignored an identity rotation that the trusted PC key did not sign")
                 }
             }
-            "identity.rotated" -> {
-                // The PC accepted our new identity key.
-                val pending = pendingIdentity
-                if (pending != null && pending.pubB64 == p.optString("new_pub")) {
-                    Store.setIdentity(this, pending)
-                    PhoneAudit.log(this, "identity.rotated", "who" to "phone", "new_fp" to SecureSession.fingerprint(pending.pubB64))
-                    pendingIdentity = null
-                }
+            // The PC accepted our new identity key.
+            "identity.rotated" -> pendingIdentity.acknowledged({ it.pubB64 == p.optString("new_pub") }) { accepted ->
+                Store.setIdentity(this, accepted)
+                PhoneAudit.log(this, "identity.rotated", "who" to "phone", "new_fp" to SecureSession.fingerprint(accepted.pubB64))
             }
             "device.info_request" -> sendDeviceInfo()
             "notifications.sync" -> worker.execute { NotificationRelay.instance?.sendAll() ?: send("notifications.unavailable") }
