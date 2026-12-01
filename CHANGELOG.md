@@ -1,6 +1,14 @@
 # Changelog
 
 ## 1.5.0 - unreleased
+- Android screen sync without ADB: dimming the phone screen during mirroring ("Smart Screen Mode: Enabled") should now take effect. The phone tried to add the dimming window from a background thread, where Android refuses it, while the PC showed the screen as dimmed (needs the updated phone app; not yet tried on a device).
+- Android clipboard: text or a picture from the PC stays for the full "Clear after" time. The timer of an earlier synced item also cleared a newer one, so something copied shortly before the old timer ran out disappeared within seconds (needs the updated phone app).
+- Android Security tab: a damaged or altered security log containing a line that is not a record shows the failed verification; reading such a line could close the app (needs the updated phone app).
+- PC downloads: a second file with a very long name is saved under a shortened numbered name. The added " (1)" made the name too long, so the transfer failed after the whole file had arrived.
+- Screen mirror tab: pressing Delete (or another key that stands for no character) over the phone's picture no longer inserts an invisible control character into the phone's text box.
+- Sending a file to the phone: if the phone vanishes or stops taking it, the transfer now fails after two minutes with the reason, instead of staying on "Sending…" until the network gave up many minutes later; Cancel releases the connection at once.
+- Relay: a phone that was away when you switched the relay off is told at its next connection on your network, and a new pairing makes the phone forget the relay of the earlier one (needs the updated phone app). It kept trying the old address whenever the PC was out of reach.
+- Android: a file from the PC that cannot be saved because the folder cannot be created now says to allow the Storage permission; it claimed there was not enough free space (needs the updated phone app).
 - Security page: an audit log containing lines that are not records (tampering, damage) now shows the failed verification. It broke the page, after which permission changes made there were silently ignored; such a line at the start also left the app without an audit log.
 - Relay server: a phone that disconnects at the moment the PC answers, or a PC answer without a line end, no longer leaves that connection open on the server for good.
 - Clipboard: copying a very long text on the PC no longer risks closing the phone app; if the phone's clipboard does not take it, the PC says so (needs the updated phone app).
