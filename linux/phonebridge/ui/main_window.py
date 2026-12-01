@@ -26,6 +26,7 @@ from .device_page import DevicePage
 from .files_page import FilesPage
 from .messages_page import MessagesPage
 from .mirror_page import MirrorPage
+from . import pc_control_dialog
 from .notifications_page import NotificationsPage
 from .pairing_window import PairingWindow
 from .photos_page import PhotosPage
@@ -256,9 +257,11 @@ class MainWindow(Adw.ApplicationWindow):
             page.sync_pc_control(devices)   # the cards' checkboxes follow the same stored state as the banner
         active = [d for d in devices if d.pc_control_active()]
         if active:
-            left = max(1, int((max(d.pc_control_until for d in active) - time.time()) // 60) + 1)
+            until = max(d.pc_control_until for d in active)
+            ends = ("until you revoke it" if until >= pairing.PC_CONTROL_NO_DEADLINE
+                    else f"switches off in {pc_control_dialog.time_left(until, time.time())}")
             names = ", ".join(f"“{d.name}”" for d in active)
-            self._control_banner.set_title(f"{names} can control this PC — switches off in {left} min")
+            self._control_banner.set_title(f"{names} can control this PC — {ends}")
         self._control_banner.set_revealed(bool(active))
         return True
 

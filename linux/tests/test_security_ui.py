@@ -87,6 +87,16 @@ def main():
         check("…and is recorded in the ledger via the app's hook",
               any(r["type"] == L.PERMISSION and r["meta"] == {"feature": "sms", "mode": "deny"} for r in server.ledger.records()))
 
+        allow = type("Combo", (), {"get_selected": lambda self: 0})()   # "Allow" picked for remote control
+        for answer, label in (("cancel", "cancel leaves it off"), ("forever", "forever is granted")):
+            page._on_mode_changed(allow, None, dev.fingerprint, "remote_control")
+            check("Allow for PC control asks how long before switching on",
+                  not pairing.PairedDevice.load(dev.fingerprint).pc_control_active())
+            page._chooser.response(answer)
+            stored = pairing.PairedDevice.load(dev.fingerprint)
+            check(label, stored.pc_control_until == (pairing.PC_CONTROL_NO_DEADLINE if answer == "forever" else None))
+        P.set_mode(stored, "remote_control", P.DENY)
+
         class Offline(anchor.AnchorBackend):
             def blocks(self, _pub):
                 raise OSError("connection refused")

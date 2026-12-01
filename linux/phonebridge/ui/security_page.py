@@ -11,6 +11,7 @@ from gi.repository import Adw, GLib, Gtk  # noqa: E402
 
 from .. import pairing, privacy, secure_session
 from ..security import keystore, ledger as L, permissions as P
+from . import pc_control_dialog
 
 _EVENT_LABELS = {
     L.PAIRED: "Device paired", L.REVOKED: "Device revoked", L.AUTH_OK: "Authenticated", L.AUTH_FAIL: "Authentication FAILED",
@@ -243,7 +244,19 @@ class SecurityPage(Gtk.ScrolledWindow):
             return
         idx = combo.get_selected()
         mode = (P.ALLOW if idx == 0 else P.DENY) if feature == "remote_control" else _MODES[idx]
+        if feature == "remote_control" and mode == P.ALLOW:   # nothing is switched on until a time has been chosen
+            self._chooser = pc_control_dialog.ask_how_long(
+                self.get_root(), dev, lambda minutes: self._grant_pc_control(fingerprint, minutes), self.refresh)
+            return
         P.set_mode(dev, feature, mode)
+
+    def _grant_pc_control(self, fingerprint: str, minutes: int) -> None:
+        dev = pairing.PairedDevice.load(fingerprint)
+        if dev is None:   # revoked while the dialog was open
+            return
+        forever = minutes == pairing.PC_CONTROL_FOREVER
+        P.set_mode(dev, "remote_control", P.ALLOW,
+                   duration=pairing.PC_CONTROL_FOREVER if forever else minutes * 60)
 
     def _on_revoke(self, _b, dev) -> None:
         dialog = Adw.MessageDialog(transient_for=self.get_root(), heading=f"Revoke {dev.name}?",

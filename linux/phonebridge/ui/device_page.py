@@ -10,6 +10,7 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, GLib, Gtk  # noqa: E402
 
 from .. import pairing
+from . import pc_control_dialog
 
 
 def human_bytes(n: float | int | None) -> str:
@@ -51,6 +52,7 @@ def _wifi_icon(pct: int | None) -> str:
 
 class _DeviceCard:
     _syncing = False
+    _chooser = None   # the open "how long?" dialog
 
     def sync_pc_control(self, stored: pairing.PairedDevice) -> None:
         """Shows the stored state, which also changes elsewhere (the banner's "Revoke now", the Security page, a phone's
@@ -71,10 +73,33 @@ class _DeviceCard:
 
         if self._syncing:
             return
+        if button.get_active():   # nothing is switched on until a time has been chosen
+            self._syncing = True
+            try:
+                button.set_active(False)
+            finally:
+                self._syncing = False
+            if self._chooser is None:
+                self._chooser = pc_control_dialog.ask_how_long(button.get_root(), self.device, self._grant_pc_control,
+                                                               lambda: setattr(self, "_chooser", None))
+            else:
+                self._chooser.present()
+            return
         fresh = pairing.PairedDevice.load(self.device.fingerprint) or self.device
-        permissions.set_mode(fresh, "remote_control", permissions.ALLOW if button.get_active() else permissions.DENY)
+        permissions.set_mode(fresh, "remote_control", permissions.DENY)
         self.device.allow_pc_control, self.device.pc_control_until = fresh.allow_pc_control, fresh.pc_control_until
         self._update_pc_control_label()
+
+    def _grant_pc_control(self, minutes: int) -> None:
+        from ..security import permissions
+
+        fresh = pairing.PairedDevice.load(self.device.fingerprint)
+        if fresh is None:   # forgotten while the dialog was open: don't bring its record back
+            return
+        forever = minutes == pairing.PC_CONTROL_FOREVER
+        permissions.set_mode(fresh, "remote_control", permissions.ALLOW,
+                             duration=pairing.PC_CONTROL_FOREVER if forever else minutes * 60)
+        self.sync_pc_control(fresh)
 
     def _update_pc_control_label(self) -> None:
         """Shows how long remote control stays on, and unticks the box once it has timed out."""
@@ -82,8 +107,11 @@ class _DeviceCard:
 
         d = self.device
         if d.pc_control_active():
-            left = max(1, int((d.pc_control_until - time.time()) // 60) + 1)
-            self._pc_control.set_label(f"Allow PC control ({left} min left)")
+            if d.pc_control_until >= pairing.PC_CONTROL_NO_DEADLINE:
+                self._pc_control.set_label("Allow PC control (until revoked)")
+            else:
+                left = pc_control_dialog.time_left(d.pc_control_until, time.time())
+                self._pc_control.set_label(f"Allow PC control ({left} left)")
         else:
             self._pc_control.set_label("Allow PC control")
             if self._pc_control.get_active():
@@ -127,8 +155,8 @@ class _DeviceCard:
         actions.append(self._disconnect_btn)
         self._pc_control = Gtk.CheckButton(label="Allow PC control", active=device.pc_control_active(),
                                            tooltip_text="Let this phone use this PC's shell, files, screen view "
-                                                        "and keyboard/mouse. Off by default and switches itself off after "
-                                                        "an hour (tick again to extend).")
+                                                        "and keyboard/mouse. Off by default; when ticking it you choose how "
+                                                        "long: a set time, or forever until you untick it.")
         self._pc_control.connect("toggled", self._on_pc_control_toggled)
         actions.append(self._pc_control)
         self._update_pc_control_label()

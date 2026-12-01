@@ -16,6 +16,7 @@ from .net_thread import NetThread
 from .pc_control import PcControl
 from .transport import ControlChannelServer, DeviceConnection
 from .protocol import Envelope
+from .ui import pc_control_dialog
 from .ui.main_window import MainWindow
 from .ui.files_page import DOWNLOADS_DIR
 from .ui.photos_page import PHOTOS_DIR
@@ -190,8 +191,8 @@ class PhoneBridgeApp(Adw.Application):
         return dialogs
 
     async def _ask_pc_control(self, device) -> int:
-        """A phone asked for PC control while it is off: ask the person at the PC. Returns minutes granted (0 = refused).
-        Never longer than one hour; the dialog defaults to Deny."""
+        """A phone asked for PC control while it is off: ask the person at the PC. Returns minutes granted (0 = refused,
+        pairing.PC_CONTROL_FOREVER = until revoked). The dialog defaults to Deny."""
         import asyncio
 
         loop = asyncio.get_running_loop()
@@ -203,17 +204,17 @@ class PhoneBridgeApp(Adw.Application):
                 return False
             dialog = Adw.MessageDialog(
                 transient_for=self.get_active_window(), heading="Allow this phone to control your PC?",
-                body=f"“{device.name}” is asking for remote control of this PC: a shell, your files, mouse and keyboard, "
-                     "and a view of the screen.\n\nOnly allow it if you just asked for this. Control switches itself off "
-                     "after the time you choose and can be revoked at any moment from the banner at the top of the window.")
-            dialog.add_response("deny", "Deny")
-            dialog.add_response("15", "Allow 15 minutes")
-            dialog.add_response("60", "Allow 1 hour")
-            dialog.set_default_response("deny")
-            dialog.set_close_response("deny")
-            dialog.set_response_appearance("60", Adw.ResponseAppearance.DESTRUCTIVE)
-            dialog.connect("response", lambda _d, r: loop.call_soon_threadsafe(
-                lambda: fut.done() or fut.set_result(int(r) if r in ("15", "60") else 0)))
+                body=f"“{device.name}” is asking for remote control of this PC: your files, mouse and keyboard, and a "
+                     "view of the screen.\n\nOnly allow it if you just asked for this. A timed approval switches itself "
+                     "off; \"forever\" lasts, also after restarts, until you revoke it. You can revoke at any moment from "
+                     "the banner at the top of the window.")
+            minutes_for = pc_control_dialog.add_choices(dialog, "deny", "Deny")
+
+            def answered(_d, response: str) -> None:
+                minutes = minutes_for(response)   # read the widgets here, on the GTK thread
+                loop.call_soon_threadsafe(lambda: fut.done() or fut.set_result(minutes))
+
+            dialog.connect("response", answered)
             dialogs.append(dialog)
             dialog.present()
             return False

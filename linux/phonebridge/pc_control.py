@@ -40,7 +40,8 @@ class PcControl:
         self._screen_request = 0  # only the newest screen request may start a stream; "stop" cancels a pending one
         self._portal_refused_at = float("-inf")
         self._gate_cache: dict[str, tuple[bytes, float | None]] = {}
-        # PC-side approval: an async callable (device) -> minutes granted (0 = refused). The GUI shows the prompt.
+        # PC-side approval: an async callable (device) -> minutes granted (0 = refused,
+        # pairing.PC_CONTROL_FOREVER = until revoked). The GUI shows the prompt.
         # Without one (tests, headless) a phone's request simply stays refused.
         self.approval_callback = None
         self._approval_pending: set[str] = set()
@@ -118,13 +119,18 @@ class PcControl:
             minutes = 0
         finally:
             self._approval_pending.discard(fp)
-        minutes = max(0, min(minutes, pairing.PC_CONTROL_MAX_SECONDS // 60))
+        forever = minutes == pairing.PC_CONTROL_FOREVER
+        if not forever:
+            minutes = max(0, min(minutes, pairing.PC_CONTROL_MAX_SECONDS // 60))
         device = PairedDevice.load(fp)
         if minutes and device is not None:
-            permissions.set_mode(device, "remote_control", permissions.ALLOW, duration=minutes * 60)
+            permissions.set_mode(device, "remote_control", permissions.ALLOW, 
+                                 duration=pairing.PC_CONTROL_FOREVER if forever else minutes * 60)
             self._gate_cache.pop(fp, None)
-            self._server.audit(sec_ledger.PERMISSION, fp, feature="remote_control", action="pc_control.approved", minutes=minutes)
-            message = {"message": f"PC control approved on the PC for {minutes} min", "ok": True, "approved": True}
+            self._server.audit(sec_ledger.PERMISSION, fp, feature="remote_control", action="pc_control.approved",
+                               minutes="forever" if forever else minutes)
+            length = "until revoked" if forever else f"for {minutes} min"
+            message = {"message": f"PC control approved on the PC {length}", "ok": True, "approved": True}
         else:
             self._approval_cooldown[fp] = time.monotonic() + self.APPROVAL_COOLDOWN
             self._server.audit(sec_ledger.PERMISSION, fp, feature="remote_control", action="pc_control.refused")

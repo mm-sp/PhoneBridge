@@ -24,7 +24,7 @@ Labels: **Implemented** = built and covered by automated tests and/or the author
 | Self-hosted relay (use away from home) | **Partial** - tested on loopback only, not across the internet |
 | Mount the phone's files on the PC (FUSE) | **Partial** |
 | Join the phone's hotspot from the PC | **Partial** - a real access point was never exercised |
-| Phone controls the PC (shell, files, screen, input) | Implemented - off by default, approval on the PC, one hour at most |
+| Phone controls the PC (shell, files, screen, input) | Implemented - off by default, approval on the PC for a chosen time or until revoked |
 | Security dashboards, signed audit log, per-feature permissions | Implemented |
 | Android main screen: landscape-only, both landscape directions (by design) | Implemented, seen on one phone. Portrait is **not supported**; split-screen behaviour is **not verified** |
 | TalkBack support on Android | **Not tested** on a device |
@@ -56,7 +56,7 @@ Build from source: `docs/BUILD_GUIDE.md`. Run all tests: `tools/run_tests.sh`.
 | `CHANGELOG.md`, `RELEASE_NOTES.md`, `docs/DEVELOPMENT_HISTORY.md` | history |
 
 ## Security in one paragraph
-TLS 1.3 with a pinned certificate, an Ed25519-signed ephemeral key exchange, AES-256-GCM, SPAKE2 PIN pairing, per-feature permissions on both devices, a signed hash-chained audit log. Phone-controls-PC is off by default, needs approval on the PC, shows a banner while active and ends after at most one hour. This has had automated tests, fuzzing and an AI-assisted review, **not** an independent human audit. Limits are listed in `docs/SECURITY.md`.
+TLS 1.3 with a pinned certificate, an Ed25519-signed ephemeral key exchange, AES-256-GCM, SPAKE2 PIN pairing, per-feature permissions on both devices, a signed hash-chained audit log. Phone-controls-PC is off by default, needs approval on the PC, shows a banner while active and ends after the time chosen on the PC (or, if "forever" was chosen there, when revoked). This has had automated tests, fuzzing and an AI-assisted review, **not** an independent human audit. Limits are listed in `docs/SECURITY.md`.
 
 ## Contributing / bugs
 `CONTRIBUTING.md`. Report security problems privately through GitHub's "Report a vulnerability" (`SECURITY.md`), never in a public issue.

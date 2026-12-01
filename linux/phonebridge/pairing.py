@@ -24,11 +24,13 @@ MAX_FAILED_ATTEMPTS = 3
 DEVICES_DIR = Path.home() / ".config" / "phonebridge" / "devices"
 
 
-PC_CONTROL_MAX_SECONDS = 3600   # hard ceiling: no setting, message or environment variable can authorise longer
+PC_CONTROL_MAX_SECONDS = 30 * 24 * 3600   # longest timed grant; anything longer has to be an explicit "forever"
+PC_CONTROL_FOREVER = -1   # in place of a number of minutes or seconds: until revoked (only chosen at the PC)
+PC_CONTROL_NO_DEADLINE = 253402300799.0   # the pc_control_until stored for it (year 9999); no deadline at all stays "off"
 
 
 def pc_control_ttl_seconds() -> int:
-    """How long "Allow PC control" lasts once switched on: PHONEBRIDGE_PC_CONTROL_MINUTES (default 60, 1..60)."""
+    """The default timed grant, also pre-filled as the custom time: PHONEBRIDGE_PC_CONTROL_MINUTES (default 60)."""
     try:
         minutes = int(os.environ.get("PHONEBRIDGE_PC_CONTROL_MINUTES", "60"))
     except ValueError:

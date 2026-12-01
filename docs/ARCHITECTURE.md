@@ -86,7 +86,7 @@ sequenceDiagram
 ```
 
 ## Remote control of the PC (phone controls the PC)
-Messages `pc.*` / `pcfiles.*` are handled in `pc_control.py` only if the phone's "Allow PC control" is on **and not expired** (default 60 min, `PHONEBRIDGE_PC_CONTROL_MINUTES`). It provides: system info, ports, services/Docker start-stop, app launch, files under `$HOME` (no dot-paths), clipboard, mouse/keyboard and screen view via the RemoteDesktop portal (`pc_remote.py`), and a PTY shell (`terminal.py`, environment without `PHONEBRIDGE_*`).
+Messages `pc.*` / `pcfiles.*` are handled in `pc_control.py` only if the phone's "Allow PC control" is on **and not expired** (the time is chosen on the PC: custom, up to 30 days, or until revoked; `PHONEBRIDGE_PC_CONTROL_MINUTES` sets the pre-filled default, 60). It provides: system info, ports, services/Docker start-stop, app launch, files under `$HOME` (no dot-paths), clipboard, mouse/keyboard and screen view via the RemoteDesktop portal (`pc_remote.py`), and a PTY shell (`terminal.py`, environment without `PHONEBRIDGE_*`).
 
 ## Storage
 PC: `~/.config/phonebridge/` (device JSON files, `audit.jsonl`, certs, settings); secrets in the desktop keyring or a 0600 file store. Phone: app-private storage, Android-Keystore-wrapped keys. No database. Details: `docs/SECURITY.md`.

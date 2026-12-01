@@ -3,8 +3,8 @@
 These gate what a paired phone may push to or do on this PC. A device being paired never implies any of them
 (zero-trust): every incoming message is mapped to a feature and checked against the device's policy before a
 handler runs. Remote control (shell, PC files, input, screen view) is denied until the user turns it on — that
-setting is the `allow_pc_control` flag plus a deadline (`pc_control_until`): it switches itself off after
-PHONEBRIDGE_PC_CONTROL_MINUTES (default 60).
+setting is the `allow_pc_control` flag plus a deadline (`pc_control_until`): it switches itself off after the time
+chosen at the PC (default PHONEBRIDGE_PC_CONTROL_MINUTES, 60), unless "forever" was chosen there.
 
 "ask" means: the PC raises a prompt (the GUI registers `ask_callback`) the first time a feature is used in a
 connection; the answer lasts for that connection only. With no prompt available, "ask" behaves as "deny".
@@ -81,11 +81,15 @@ def set_mode(device, feature: str, mode: str, duration: int | None = None) -> No
             raise ValueError("remote control is either on or off")
         import time
 
-        from ..pairing import PC_CONTROL_MAX_SECONDS, pc_control_ttl_seconds
+        from ..pairing import PC_CONTROL_FOREVER, PC_CONTROL_MAX_SECONDS, PC_CONTROL_NO_DEADLINE, pc_control_ttl_seconds
 
         on = mode == ALLOW
-        seconds = min(duration if duration else pc_control_ttl_seconds(), PC_CONTROL_MAX_SECONDS)
-        until = time.time() + seconds if on else None   # remote control always expires, never beyond one hour
+        if not on:
+            until = None
+        elif duration == PC_CONTROL_FOREVER:
+            until = PC_CONTROL_NO_DEADLINE
+        else:
+            until = time.time() + min(duration if duration else pc_control_ttl_seconds(), PC_CONTROL_MAX_SECONDS)
         updated = PairedDevice.update(device.fingerprint, allow_pc_control=on, pc_control_until=until)
         device.allow_pc_control, device.pc_control_until = on, until
     else:
