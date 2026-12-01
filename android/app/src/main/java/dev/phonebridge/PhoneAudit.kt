@@ -28,9 +28,10 @@ class AuditChain(private val file: File, private val identity: () -> SecureSessi
         return rec
     }
 
+    /** The records that can be read. A line that is no record (damaged, tampered with) is left to [verify] to report. */
     fun records(): List<JSONObject> {
         if (!file.exists()) return emptyList()
-        return file.readLines().mapNotNull { line -> runCatching { JSONObject(line) }.getOrNull() }
+        return file.readLines().mapNotNull { line -> runCatching { JSONObject(line).also { body(it) } }.getOrNull() }
     }
 
     /** Parsed body of a record: ts, type, meta, prev, pub. */

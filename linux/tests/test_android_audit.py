@@ -83,6 +83,8 @@ def main():
         check("deleting a record is detected", d.get("TAMPER_DELETE") == "false")
         check("reordering records is detected", d.get("TAMPER_REORDER") == "false")
         check("a swapped signature is detected", d.get("TAMPER_SIG") == "false")
+        check("lines that aren't records fail verification without breaking what the Security tab reads",
+              d.get("FOREIGN") == "5 false")
         print("2a. privacy: what counts as a sensitive notification")
         sens = {int(k): v for k, v in (ln.split(" ")[1:3] for ln in p.stdout.splitlines() if ln.startswith("SENSITIVE"))}
         labels = ["verification code message", "Google-style verification code", "OTP for a transfer", "password reset mail",

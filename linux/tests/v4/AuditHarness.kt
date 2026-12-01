@@ -28,6 +28,12 @@ fun main(args: Array<String>) {
     println(check("TAMPER_REORDER", listOf(lines[0], lines[2], lines[1]) + lines.drop(3)))
     val forged = JSONObject(lines[1]); forged.put("sig", JSONObject(lines[0]).getString("sig"))
     println(check("TAMPER_SIG", listOf(lines[0], forged.toString()) + lines.drop(2)))
+    // Lines that are JSON but not records: what the Security tab reads (records and their bodies) must still be readable.
+    val odd = File(dir, "odd.log")
+    odd.writeText((lines + listOf("{}", "{\"body\":\"not json\"}", "{\"body\":7,\"hash\":\"x\"}")).joinToString("\n") + "\n")
+    val oddChain = AuditChain(odd) { id }
+    val readable = runCatching { oddChain.records().map { oddChain.body(it) }.size }.getOrDefault(-1)
+    println("FOREIGN $readable ${oddChain.verify().ok}")
 
     for ((i, c) in listOf(
         "com.example.chat" to "Your verification code is 123456", "com.example.sms" to "G-482913 is your Google verification code",
