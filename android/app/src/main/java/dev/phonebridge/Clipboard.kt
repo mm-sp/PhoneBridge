@@ -38,7 +38,7 @@ object Clipboard {
         val text = runCatching { cm.primaryClip?.getItemAt(0)?.coerceToText(ctx)?.toString() }.getOrNull()
         if (text.isNullOrEmpty() || text == svc.lastClipText) return false
         svc.lastClipText = text
-        svc.worker.execute { svc.send("clipboard.update", JSONObject().put("text", text)) }
+        svc.inOrder { svc.send("clipboard.update", JSONObject().put("text", text)) }
         return true
     }
 
@@ -94,7 +94,7 @@ object Clipboard {
         if (bytes.size > MAX_IMAGE_BYTES || bytes.contentHashCode() == lastImageHash) return false
         lastImageHash = bytes.contentHashCode()
         svc.lastClipText = null
-        svc.worker.execute {
+        svc.inOrder {
             svc.send("clipboard.update", JSONObject().put("image", android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)).put("mime", "image/png"))
         }
         return true

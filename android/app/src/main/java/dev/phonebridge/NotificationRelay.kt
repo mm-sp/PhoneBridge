@@ -21,7 +21,7 @@ class NotificationRelay : NotificationListenerService() {
 
     override fun onListenerConnected() {
         instance = this
-        BridgeService.instance?.worker?.execute { sendAll() }
+        sendAll()
     }
 
     override fun onListenerDisconnected() {
@@ -32,7 +32,7 @@ class NotificationRelay : NotificationListenerService() {
         if (!relevant(sbn)) return
         val svc = BridgeService.instance ?: return
         val out = outgoing(sbn) ?: return   // blocked / switched off: nothing leaves the phone
-        svc.later { svc.send("notification.posted", out) }
+        svc.inOrder { svc.send("notification.posted", out) }
     }
 
     /** False when the PC may learn nothing about this notification: sharing off, denied (also at an "Ask" prompt), or its
@@ -60,16 +60,19 @@ class NotificationRelay : NotificationListenerService() {
         // there before sharing was switched off still disappears).
         val known = sentIds.remove(sbn.key)
         if (!known && !shareable(sbn)) return
-        svc.send("notification.removed", JSONObject().put("id", sbn.key))
+        svc.inOrder { svc.send("notification.removed", JSONObject().put("id", sbn.key)) }
     }
 
     /** Sends the full current set in one message so the PC can replace its list. */
     fun sendAll() {
         val svc = BridgeService.instance ?: return
-        val arr = JSONArray()
-        runCatching { activeNotifications }.getOrNull()?.filter(::relevant)?.sortedByDescending { it.postTime }
-            ?.forEach { sbn -> outgoing(sbn)?.let { arr.put(it) } }
-        svc.send("notifications.all", JSONObject().put("notifications", arr))
+        // Read and sent in line with the posts and removals: a list read earlier must not arrive after a later change.
+        svc.inOrder {
+            val arr = JSONArray()
+            runCatching { activeNotifications }.getOrNull()?.filter(::relevant)?.sortedByDescending { it.postTime }
+                ?.forEach { sbn -> outgoing(sbn)?.let { arr.put(it) } }
+            svc.send("notifications.all", JSONObject().put("notifications", arr))
+        }
     }
 
     fun handleAction(p: JSONObject) {
