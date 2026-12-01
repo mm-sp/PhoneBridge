@@ -680,8 +680,12 @@ class ControlChannelServer:
                 self._remember_address(device, writer)
             await conn.after_handshake()
             self._notify_connection(conn, True)
+            from . import relay_client
+
             if self.relay is not None:   # tell the phone where to reach us when it is away from this network
                 await conn.send("control", "relay.config", {"host": self.relay.host, "port": self.relay.port})
+            elif relay_client.switched_off():   # it may have been away then, and still hold the old address
+                await conn.send("control", "relay.config", {"host": "", "port": relay_client.DEFAULT_PORT})
             envelope = first
             while True:
                 if envelope is None:

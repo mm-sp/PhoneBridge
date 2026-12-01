@@ -129,6 +129,36 @@ async def main_async() -> int:
     w4.close()
     check("server has no relay client any more", server.relay is None)
 
+    print("6b. a phone that was away when the relay was switched off is told when it is next on this network")
+    saved_env = os.environ.pop("PHONEBRIDGE_RELAY")
+    relay_client.CONFIG_PATH = tmp / "switch" / "relay.json"
+
+    async def first_answer_on_lan() -> Envelope:
+        """Connects directly, as a phone on this network does, pings, and returns the first message the PC sends."""
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        ctx.check_hostname, ctx.verify_mode = False, ssl.CERT_NONE
+        r, w = await asyncio.open_connection("127.0.0.1", server._server.sockets[0].getsockname()[1], ssl=ctx)  # noqa: SLF001
+        lan = await phone_connect(r, w, fp, key, ident, server.cert_fingerprint)
+        w.write(crypto.pack_frame(lan.cipher.encrypt(Envelope("control", "ping", 1, {}).to_json())))
+        await w.drain()
+        answer = await asyncio.wait_for(read_envelope(r, lan.cipher), 5)
+        w.close()
+        await asyncio.sleep(0.3)
+        return answer
+
+    check("a relay that was never set up is not mentioned", (await first_answer_on_lan()).type == "pong")
+    relay_client.save_config("relay.example.com", 4000)
+    relay_client.save_config(None)                      # what the Device page does when the address is cleared
+    check("a relay that was switched off is off", relay_client.load_config() is None)
+    answer = await first_answer_on_lan()
+    check("…and the connecting phone is told to forget it", answer.type == "relay.config" and answer.payload["host"] == "")
+    os.environ["PHONEBRIDGE_RELAY"] = saved_env
+    check("a relay set in the environment is not reported as switched off", not relay_client.switched_off())
+    del os.environ["PHONEBRIDGE_RELAY"]
+    relay_client.save_config("relay.example.com", 4000)
+    check("a relay switched on again is not reported as switched off", not relay_client.switched_off())
+    os.environ["PHONEBRIDGE_RELAY"] = saved_env
+
     print("7. a connection that fails after a phone took the slot is not parked twice")
     open_now: set = set()
     accepted = 0

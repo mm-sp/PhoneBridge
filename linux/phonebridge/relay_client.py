@@ -61,12 +61,22 @@ def load_config() -> tuple[str, int] | None:
     return None
 
 
+def switched_off() -> bool:
+    """True once the relay was switched off here (and not set again): a phone that was away at the time still holds its
+    address and has to be told. False for a PC that never had one."""
+    if os.environ.get("PHONEBRIDGE_RELAY", "").strip():
+        return False
+    try:
+        obj = json.loads(CONFIG_PATH.read_text())
+    except (OSError, ValueError):
+        return False
+    return isinstance(obj, dict) and obj.get("host") == ""
+
+
 def save_config(host: str | None, port: int = DEFAULT_PORT) -> None:
-    if not host:
-        CONFIG_PATH.unlink(missing_ok=True)
-        return
+    """Stores the relay setting; host None stores "switched off" (see switched_off)."""
     CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
-    CONFIG_PATH.write_text(json.dumps({"host": host, "port": port}))
+    CONFIG_PATH.write_text(json.dumps({"host": host or "", "port": port}))
 
 
 class RelayClient:

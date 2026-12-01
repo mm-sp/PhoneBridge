@@ -124,7 +124,9 @@ a phone that cannot reach the PC directly connects through it. No accounts, noth
   the tunnel and everything in sections 2-3 (control, file data and TCP video connections) is unchanged. A
   replacement slot is parked as soon as one is taken, since a phone opens several connections.
 - **Config push:** while connected, the PC sends `relay.config {host, port}` (empty host = off) so the phone knows
-  the relay without typing it. The phone tries direct -> mDNS -> UDP discovery -> relay.
+  the relay without typing it. A PC whose relay was switched off sends the empty host on every new connection, for
+  phones that were away at the time; a PC that never had a relay sends nothing. A new pairing makes the phone forget
+  the relay it knew. The phone tries direct -> mDNS -> UDP discovery -> relay.
 - **Not relayed:** UDP video (the phone falls back to TCP video), mDNS/BLE wake. The PC does not record the
   relay's address as the phone's LAN address.
 - **What the relay learns:** that a room was used, when, from which IPs, and how many bytes. It can drop or delay
