@@ -176,7 +176,7 @@ on the length of a transfer that keeps delivering.
 
 The `<fingerprint>\n` line is not a secret. The PC therefore waits (15 s) for **one frame that decrypts with
 the session key** before it replaces an existing connection, remembers the phone's address or tells the UI.
-Phone-controlling-PC features (`pc.*`, `pcfiles.*`: shell, files, remote input, screen view, clipboard read)
+Phone-controlling-PC features (`pc.*`, `pcfiles.*`: files, remote input, screen view, clipboard read; the `pc.term_*` messages are always refused, see 4c)
 are refused with `pc.status {denied:true}` unless the user enabled **Allow PC control** for that phone on the
 PC (off by default). The phone pings every 30 s; the idle timeout is 100 s (PC) / 90 s (phone).
 
@@ -441,9 +441,8 @@ prompt keeps the PC from reading, it sends an unsolicited `pong` every 20 s.
 | `pc.clipboard_get` | phone→pc | `{}` — answered with `clipboard.update {text, requested: true}` |
 | `pc.input` | phone→pc | `{kind: move {dx,dy} \| click {button: left\|right\|middle} \| button {button, down} \| scroll {dy, dx?} \| tap_abs {x, y in [0,1] of the viewed window, button?} \| abs {x, y, down?} (drag) \| text {text} \| key {key (X keysym name or one char), mods: [Control_L, Alt_L, Shift_L, Super_L]}}` |
 | `pc.screen_start` / `pc.screen_stop` | phone→pc | `{}` — shares the whole screen. PC answers `pc.screen_started {index, count, kind, width, height}` then streams `pc.screen_frame {size}` envelopes, each immediately followed by one raw frame holding a JPEG (≈8 fps, ≤1280 px wide; frames are dropped, never queued, if the phone falls behind) |
-| `pc.term_open` | phone→pc | `{cols, rows, new?}` — starts the user's shell in a PTY (TERM=dumb, no pager), or re-attaches and replays recent output (`pc.term_output {data, replay: true}`); `new: true` starts a fresh shell |
-| `pc.term_input` / `pc.term_resize` / `pc.term_close` | phone→pc | `{data}` raw keystrokes (e.g. `\r`, `\u007f`, `\u0003`, `\u001b[A`) / `{cols, rows}` / `{}` |
-| `pc.term_output` / `pc.term_exit` | pc→phone | `{data}` (batched every ~30 ms) / `{code}` |
+| `pc.term_open` / `pc.term_input` / `pc.term_resize` / `pc.term_close` | phone→pc | **Unavailable.** The PC never reads the payload and answers each with `pc.status {denied: true, message: "The terminal is not available"}`, whether or not PC control is allowed and without an approval prompt; each is recorded as `access.denied` |
+| `pc.term_output` / `pc.term_exit` | pc→phone | no longer sent |
 | `pc.remote_status` | pc→phone | `{state: waiting\|ready\|no_input\|denied, message}` — `no_input`: the screen is shared but GNOME's "Allow remote interaction" switch was off, so touch/typing can't work; the next `pc.screen_start` asks again |
 
 Input and screen go through xdg-desktop-portal's RemoteDesktop portal (with a ScreenCast

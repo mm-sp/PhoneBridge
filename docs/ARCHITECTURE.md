@@ -6,7 +6,7 @@ Everything below was checked against the source (file names in backticks). The w
 ```mermaid
 flowchart LR
   subgraph Phone["Android app dev.phonebridge (Kotlin, no XML layouts)"]
-    UI["MainActivity + PcPanels.kt<br/>tabs: Home, Device, Files, Screen, Apps, Terminal, Ports, Servers, Security"]
+    UI["MainActivity + PcPanels.kt<br/>tabs: Home, Device, Files, Screen, Apps, Terminal (unavailable), Ports, Servers, Security"]
     SVC["BridgeService (foreground service)<br/>message router"]
     NET["Connection.kt: pinned TLS + v4 handshake<br/>SecureSession.kt: AES-256-GCM"]
     FEAT["Sms/Mms, Calls, Media (files/photos), Video (MediaProjection/Camera2 + MediaCodec),<br/>UdpVideo, Clipboard, NotificationRelay, InputService (accessibility), ScreenSync/DisplayPower"]
@@ -19,7 +19,7 @@ flowchart LR
     GUI["ui/main_window.py + 11 pages"]
     NT["net_thread.py: asyncio loop"]
     TR["transport.py ControlChannelServer<br/>secure_session.py / crypto.py"]
-    CTRL["pc_control.py: shell, files, input, screen, docker, apps"]
+    CTRL["pc_control.py: files, input, screen, docker, apps"]
     DATA["file_transfer.py, udp_video.py, phone_fs.py (FUSE)"]
     SS["screensync/*: adb display power, watchdog"]
     SECP["security/*: keystore, ledger, permissions, throttle, anchor"]
@@ -86,7 +86,7 @@ sequenceDiagram
 ```
 
 ## Remote control of the PC (phone controls the PC)
-Messages `pc.*` / `pcfiles.*` are handled in `pc_control.py` only if the phone's "Allow PC control" is on **and not expired** (the time is chosen on the PC: custom, up to 30 days, or until revoked; `PHONEBRIDGE_PC_CONTROL_MINUTES` sets the pre-filled default, 60). It provides: system info, ports, services/Docker start-stop, app launch, files under `$HOME` (no dot-paths), clipboard, mouse/keyboard and screen view via the RemoteDesktop portal (`pc_remote.py`), and a PTY shell (`terminal.py`, environment without `PHONEBRIDGE_*`).
+Messages `pc.*` / `pcfiles.*` are handled in `pc_control.py` only if the phone's "Allow PC control" is on **and not expired** (the time is chosen on the PC: custom, up to 30 days, or until revoked; `PHONEBRIDGE_PC_CONTROL_MINUTES` sets the pre-filled default, 60). It provides: system info, ports, services/Docker start-stop, app launch, files under `$HOME` (no dot-paths), clipboard, and mouse/keyboard and screen view via the RemoteDesktop portal (`pc_remote.py`). The terminal is unavailable: `pc.term_*` messages are always refused, outside that permission check, and `terminal.py` is not imported.
 
 ## Storage
 PC: `~/.config/phonebridge/` (device JSON files, `audit.jsonl`, certs, settings); secrets in the desktop keyring or a 0600 file store. Phone: app-private storage, Android-Keystore-wrapped keys. No database. Details: `docs/SECURITY.md`.

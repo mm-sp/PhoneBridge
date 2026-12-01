@@ -24,7 +24,7 @@ Labels: **Implemented** = built and covered by automated tests and/or the author
 | Self-hosted relay (use away from home) | **Partial** - tested on loopback only, not across the internet |
 | Mount the phone's files on the PC (FUSE) | **Partial** |
 | Join the phone's hotspot from the PC | **Partial** - a real access point was never exercised |
-| Phone controls the PC (shell, files, screen, input) | Implemented - off by default, approval on the PC for a chosen time or until revoked |
+| Phone controls the PC (files, screen, input) | Implemented - off by default, approval on the PC for a chosen time or until revoked. The terminal is **unavailable** |
 | Security dashboards, signed audit log, per-feature permissions | Implemented |
 | Android main screen: landscape-only, both landscape directions (by design) | Implemented, seen on one phone. Portrait is **not supported**; split-screen behaviour is **not verified** |
 | TalkBack support on Android | **Not tested** on a device |
