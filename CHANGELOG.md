@@ -1,6 +1,7 @@
 # Changelog
 
 ## 1.5.0 - unreleased
+- Terminal: the phone's Terminal tab is unavailable. The PC refuses every terminal request, whether or not PC control is allowed, without raising an approval prompt, and records it in the audit log. A phone with PC control can still run commands in a terminal window on the PC through mouse, keyboard and screen view.
 - PC control: instead of "Allow 1 hour" you now choose a custom time (minutes, hours or days, up to 30 days) or "Allow forever", which lasts, also after restarts, until you revoke it. Ticking "Allow PC control" on the Device page, or choosing Allow on the Security page, asks the same. Only the person at the PC can choose.
 - Android screen sync without ADB: dimming the phone screen during mirroring ("Smart Screen Mode: Enabled") should now take effect. The phone tried to add the dimming window from a background thread, where Android refuses it, while the PC showed the screen as dimmed (needs the updated phone app; not yet tried on a device).
 - Android clipboard: text or a picture from the PC stays for the full "Clear after" time. The timer of an earlier synced item also cleared a newer one, so something copied shortly before the old timer ran out disappeared within seconds (needs the updated phone app).
