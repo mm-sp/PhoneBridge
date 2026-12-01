@@ -43,6 +43,7 @@ class BridgeService : Service() {
     private val wakeSignal = Object()
 
     val worker = Executors.newFixedThreadPool(3)
+    private val outbox = Executors.newSingleThreadExecutor()   // see inOrder
     private val scheduler = Executors.newSingleThreadScheduledExecutor()
     private var infoTask: ScheduledFuture<*>? = null
     private var pingTask: ScheduledFuture<*>? = null
@@ -107,7 +108,13 @@ class BridgeService : Service() {
     override fun onDestroy() {
         running = false
         instance = null
-        conn?.endSession("app_stopped")
+        // This is the main thread, where Android refuses network writes: the goodbye leaves from a thread of its own,
+        // which is given a moment before the link is closed anyway.
+        conn?.let { c ->
+            val goodbye = Thread({ c.endSession("app_stopped") }, "pb-goodbye").apply { start() }
+            runCatching { goodbye.join(GOODBYE_WAIT_MS) }
+            c.close()
+        }
         video.stopAll()
         screenSync.onServiceDestroyed()
         calls.stopListening()
@@ -122,6 +129,7 @@ class BridgeService : Service() {
         runCatching { if (wakeLock?.isHeld == true) wakeLock?.release() }
         scheduler.shutdownNow()
         main.removeCallbacksAndMessages(null)   // delayed work (call log, MMS) has nowhere to go now
+        outbox.shutdownNow()
         worker.shutdownNow()
         super.onDestroy()
     }
@@ -197,6 +205,7 @@ class BridgeService : Service() {
                     "how" to (if (c.peerEnded) "peer" else "abrupt"))
                 c.close()
                 conn = null
+                Transfer.onLinkLost(c)
                 infoTask?.cancel(false)
                 pingTask?.cancel(false)
                 syncTask?.cancel(false)
@@ -308,7 +317,7 @@ class BridgeService : Service() {
         later { NotificationRelay.instance?.sendAll() }
         later { Clipboard.sendCurrentIfReadable(this) }
         main.post { calls.reportCurrent() }
-        later {
+        inOrder {
             send("screen.state", ScreenControl.state(this))
             send("volume.state", ScreenControl.volumeState(this))
         }
@@ -338,7 +347,7 @@ class BridgeService : Service() {
         if (Looper.myLooper() == Looper.getMainLooper()) {
             // Android forbids network I/O on the main thread (NetworkOnMainThreadException),
             // and callbacks like camera/projection/call-state all arrive there.
-            later { send(type, payload) }
+            inOrder { send(type, payload) }
             return
         }
         val c = conn ?: return
@@ -369,6 +378,19 @@ class BridgeService : Service() {
     fun later(block: () -> Unit) {
         try {
             worker.execute(block)
+        } catch (e: java.util.concurrent.RejectedExecutionException) {
+            Log.i(TAG, "dropped work after the service stopped")
+        }
+    }
+
+    /**
+     * For what the PC must hear in the order it happened (a notification's removal after the notification, "unlocked"
+     * after "screen on"): [block] runs after everything handed here before it, on one thread that the PC's bulk requests
+     * don't occupy. Dropped once the service is gone.
+     */
+    fun inOrder(block: () -> Unit) {
+        try {
+            outbox.execute { runCatching(block).onFailure { Log.w(TAG, "could not tell the PC: $it") } }
         } catch (e: java.util.concurrent.RejectedExecutionException) {
             Log.i(TAG, "dropped work after the service stopped")
         }
@@ -657,7 +679,7 @@ class BridgeService : Service() {
             val address = msgs[0].displayOriginatingAddress ?: ""
             val body = msgs.joinToString("") { it.displayMessageBody ?: "" }
             val ts = msgs[0].timestampMillis
-            worker.execute { send("sms.new", Sms.incoming(this@BridgeService, address, body, ts)) }
+            inOrder { send("sms.new", Sms.incoming(this@BridgeService, address, body, ts)) }
         }
     }
 
@@ -793,6 +815,7 @@ class BridgeService : Service() {
         /** Why the service last stopped itself, shown on the main screen. */
         @Volatile var lastStopReason: String? = null
         private const val GIVE_UP_MS = 2 * 60_000L
+        private const val GOODBYE_WAIT_MS = 1_000L
         var stateListener: (() -> Unit)? = null
 
         fun start(ctx: Context, action: String? = null) {

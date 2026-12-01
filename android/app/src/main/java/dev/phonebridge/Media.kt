@@ -31,8 +31,14 @@ object Transfer {
     /** Files the user picks on the phone: two at a time, the rest wait their turn. */
     val uploads: java.util.concurrent.ExecutorService = java.util.concurrent.Executors.newFixedThreadPool(2)
 
-    /** file.accept / file.reject answers for offers this phone made, by transfer id. */
-    val pending = java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.CompletableFuture<JSONObject>>()
+    /** Offers this phone made that still await file.accept / file.reject. */
+    private val offers = PendingOffers<Connection, JSONObject>()
+
+    private fun refusal(reason: String) = JSONObject().put("rejected", true).put("reason", reason)
+
+    /** An upload whose data the PC doesn't take for this long is over (the PC's own limit is the same). */
+    private const val STALL_MS = 120_000L
+    private val stallTimer = java.util.concurrent.Executors.newSingleThreadScheduledExecutor()
 
     /** Transfers the user/PC cancelled, and the data connections to close when that happens. */
     private val cancelled: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
@@ -42,10 +48,13 @@ object Transfer {
     fun cancel(id: String, notifyPc: BridgeService? = null) {
         if (id.isEmpty()) return
         cancelled.add(id)
-        pending[id]?.complete(JSONObject().put("rejected", true).put("reason", "cancelled"))
+        offers.answer(id, refusal("cancelled"))
         active[id]?.close()
         notifyPc?.send("file.cancel", JSONObject().put("transfer_id", id))
     }
+
+    /** The control connection [c] is gone: uploads still waiting for the PC to accept them on it fail now. */
+    fun onLinkLost(c: Connection) = offers.linkLost(c) { refusal("the connection to the PC was lost") }
 
     /** Which partial file each incoming transfer writes. */
     val parts = PartFiles()
@@ -81,8 +90,7 @@ object Transfer {
         val offer = JSONObject().put("transfer_id", id).put("filename", filename).put("size", size).put("mime", mime)
             .put("resume_key", resumeKey(filename, size, mtime)).put("data_conn", true)
         extra?.keys()?.forEach { offer.put(it, extra.get(it)) }
-        val answer = java.util.concurrent.CompletableFuture<JSONObject>()
-        pending[id] = answer
+        val answer = offers.open(id, c)
         try {
             c.send("file.offer", offer)
             val ans = try {
@@ -95,9 +103,14 @@ object Transfer {
             svc.holdWake()
             try {
                 val dc = Connection.open(pc, ident = "${pc.fingerprint}:file:$id:$offset\n", dataLabel = "file|$id")
+                val watch = StallWatch(STALL_MS) { System.nanoTime() / 1_000_000 }
+                // Closed from a thread of its own: closing must not hold up the timer that watches other uploads.
+                val watching = stallTimer.scheduleWithFixedDelay(
+                    { if (watch.expired()) Thread({ dc.close() }, "pb-stalled").start() }, 5, 5,
+                    java.util.concurrent.TimeUnit.SECONDS)
                 try {
                     active[id] = dc
-                    dc.sendRaw((AUTH + id).toByteArray())
+                    watch.write { dc.sendRaw((AUTH + id).toByteArray()) }
                     val md = java.security.MessageDigest.getInstance("SHA-256")
                     val buf = ByteArray(CHUNK)
                     var skip = offset
@@ -112,15 +125,18 @@ object Transfer {
                         val n = input.read(buf, 0, minOf(CHUNK.toLong(), remaining).toInt())
                         if (n < 0) throw java.io.IOException("file shrank while sending")
                         md.update(buf, 0, n)
-                        dc.sendRaw(buf.copyOf(n))
+                        watch.write { dc.sendRaw(buf.copyOf(n)) }
                         remaining -= n
                     }
-                    dc.sendRaw(("SHA256:" + hex(md.digest())).toByteArray())
+                    watch.write { dc.sendRaw(("SHA256:" + hex(md.digest())).toByteArray()) }
                     if (String(dc.recvRaw()) != "OK") throw java.io.IOException("the PC says the file arrived damaged")
-                } finally { dc.close() }
+                } finally {
+                    watching.cancel(false)
+                    dc.close()
+                }
             } finally { svc.releaseWake() }
         } finally {
-            pending.remove(id)
+            offers.close(id)
             active.remove(id)
             cancelled.remove(id)
             runCatching { input.close() }
@@ -129,9 +145,8 @@ object Transfer {
 
     /** Answer to an offer this phone made (dispatched from the connection reader). */
     fun onAnswer(p: JSONObject, rejected: Boolean) {
-        val f = pending[p.optString("transfer_id")] ?: return
         if (rejected) p.put("rejected", true)
-        f.complete(p)
+        offers.answer(p.optString("transfer_id"), p)
     }
 }
 

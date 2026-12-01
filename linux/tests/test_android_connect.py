@@ -220,6 +220,26 @@ def main():
             check("another PC gets a key of its own", d.get("OTHER_PC") == "key3")
             check("a key that couldn't be stored keeps waiting", d.get("AFTER_FAILURE") == "key3")
 
+        # Uploads that can no longer finish (TransferWatch.kt): the link is gone, or the PC takes nothing more.
+        built = K.compile(tc, [ANDROID / "TransferWatch.kt", HERE / "connect/UploadHarness.kt"], Path(tmp) / "upload")
+        check("Android TransferWatch.kt compiles on the JVM", built.ok)
+        if not built.ok:
+            print((built.stdout + built.stderr)[-1500:])
+        else:
+            ran = K.run(tc, Path(tmp) / "upload", "UploadHarnessKt")
+            d = dict(line.split(" ", 1) for line in ran.stdout.splitlines() if " " in line)
+            check("the upload harness ran", ran.ok)
+            check("an offer takes the first answer", d.get("ANSWERED") == "accept")
+            check("a lost link answers its own waiting offers, and no other link's", d.get("LOST") == "accept lost -")
+            check("a finished offer takes no more answers", d.get("CLOSED") == "-")
+            check("only a write is timed, each one afresh",
+                  d.get("IDLE") == "false" and d.get("READING") == "false" and d.get("MOVING") == "false,false,false")
+            check("a write that fails by itself keeps its reason", d.get("OWN_FAILURE") == "reset")
+            check("a write that takes too long is reported once", d.get("STALLED") == "true false")
+            check("…and the failure that ending it causes says why",
+                  d.get("REASON") == "IOException the PC stopped receiving the file")
+            check("another thread can end a blocked write", d.get("THREADS") == "the PC stopped receiving the file")
+
         # A photo stored sideways is turned the way its EXIF orientation says (ExifTurn.kt).
         built = K.compile(tc, [ANDROID / "ExifTurn.kt", HERE / "connect/TurnHarness.kt"], Path(tmp) / "turn")
         check("Android ExifTurn.kt compiles on the JVM", built.ok)
@@ -359,14 +379,30 @@ def main():
     service = (ANDROID / "BridgeService.kt").read_text(encoding="utf-8")
     later = member(service, "fun later(")
     destroy = member(service, "override fun onDestroy()")
+    in_order = member(service, "fun inOrder(")
     check("work for a destroyed service is dropped instead of crashing the app",
-          "RejectedExecutionException" in later and "later { send(type, payload) }" in member(service, "fun send(type: String"))
+          "RejectedExecutionException" in later and "RejectedExecutionException" in in_order
+          and "inOrder { send(type, payload) }" in member(service, "fun send(type: String"))
     check("destroying the service cancels its delayed callbacks", "main.removeCallbacksAndMessages(null)" in destroy)
     check("the call listener and notification relay submit work the same way",
           all("worker.execute" not in (ANDROID / name).read_text(encoding="utf-8")
               for name in ("Calls.kt", "NotificationRelay.kt")))
 
     relay = (ANDROID / "NotificationRelay.kt").read_text(encoding="utf-8")
+    check("what the PC must hear in order leaves on one thread of its own",
+          "private val outbox = Executors.newSingleThreadExecutor()" in service
+          and "outbox.execute" in in_order and "outbox.shutdownNow()" in destroy)
+    listed = member(relay, "fun sendAll()")
+    check("a notification, its updates and its removal can't overtake each other or the full list",
+          'svc.inOrder { svc.send("notification.posted", out) }' in relay
+          and 'svc.inOrder { svc.send("notification.removed"' in relay
+          and 0 <= listed.find("svc.inOrder {") < listed.find("activeNotifications")
+          < listed.find('svc.send("notifications.all"')
+          and ".later {" not in relay and "execute" not in relay)
+    copied = (ANDROID / "Clipboard.kt").read_text(encoding="utf-8")
+    check("copies and new texts reach the PC in the order they happened",
+          copied.count('svc.send("clipboard.update"') == 2 and copied.count("svc.inOrder {") == 2
+          and "worker.execute" not in copied and 'inOrder { send("sms.new"' in service)
     check("a notification reply that can't be delivered is reported to the PC",
           "getOrDefault(false)" in member(relay, "fun handleAction(") and 'send("error"' in member(relay, "fun handleAction(")
           and member(relay, "private fun reply(").count("return false") == 2)
@@ -426,6 +462,25 @@ def main():
     full = panels[panels.find("class FullScreenView("):panels.find("class TouchControl(")]
     check("the full-screen PC view sends those names unchanged",
           full.count('.put("kind", "key").put("key", k)') == 2 and full.count('.put("kind", "key")') == 2)
+
+    upload = media[media.find("    fun send(svc: BridgeService"):media.find("    fun onAnswer(")]
+    check("every write of an upload's data connection is watched, and the watch ends with the connection",
+          upload.count("dc.sendRaw(") == 3 and upload.count("watch.write { dc.sendRaw(") == 3
+          and "if (watch.expired()) Thread({ dc.close() }" in upload
+          and 0 <= upload.find("watching.cancel(false)") < upload.find("offers.close(id)"))
+    check("an offer is tied to the link it went out on",
+          0 <= upload.find("val answer = offers.open(id, c)") < upload.find('c.send("file.offer", offer)'))
+    looped = service[service.find("    private fun connectionLoop()"):service.find("    private fun stopQuietly(")]
+    ending = looped[looped.find("} finally {"):]
+    check("a lost control link fails the uploads still waiting on it",
+          0 <= ending.find("c.close()") < ending.find("Transfer.onLinkLost(c)"))
+    check("the goodbye of a stopping service is not written on the main thread",
+          'Thread({ c.endSession("app_stopped") }' in destroy and "goodbye.join(GOODBYE_WAIT_MS)" in destroy
+          and destroy.count("endSession(") == 1 and destroy.find("goodbye.join(") < destroy.find("c.close()"))
+    sync = (ANDROID / "ScreenSync.kt").read_text(encoding="utf-8")
+    check("latency probes are shared safely between threads and drop the oldest",
+          "Collections.synchronizedMap(object : LinkedHashMap<Long, Long>()" in sync
+          and "removeEldestEntry" in sync and "probes.keys" not in sync)
 
     receive = (ANDROID / "Media.kt").read_text(encoding="utf-8")
     receive = receive[receive.find("    fun receive(svc: BridgeService"):receive.find("\nobject Apps")]

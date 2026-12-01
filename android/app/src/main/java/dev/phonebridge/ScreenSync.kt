@@ -46,7 +46,11 @@ class ScreenSync(private val svc: BridgeService) {
     @Volatile var note = ""
         private set
     @Volatile var listener: (() -> Unit)? = null
-    private val probes = HashMap<Long, Long>()
+    /** Latency probes still unanswered (sent timestamp -> clock then), the newest 32. Used from the timer, the
+     *  connection and the main thread. */
+    private val probes = java.util.Collections.synchronizedMap(object : LinkedHashMap<Long, Long>() {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Long, Long>?) = size > 32
+    })
     @Volatile private var pendingUserLaunch = false
     @Volatile private var lastStatusAt = 0L
 
@@ -250,7 +254,7 @@ class ScreenSync(private val svc: BridgeService) {
             .put("app_open", MainActivity.resumed).put("mirroring", sm.state in SyncStateMachine.MIRRORING)
             .put("smart", prefs.smartMode).put("dim_ok", display.canDim())
         if (width > 0) { a.put("width", width); a.put("height", height) }
-        if (probe) { val t = System.currentTimeMillis(); a.put("probe_ts", t); probes[t] = System.nanoTime() / 1_000_000; if (probes.size > 32) probes.remove(probes.keys.first()) }
+        if (probe) { val t = System.currentTimeMillis(); a.put("probe_ts", t); probes[t] = System.nanoTime() / 1_000_000 }
         if (echo != null) a.put("echo_ts", echo)
         sendCmd(SyncWire.make(Cmd.CONNECTION_STATUS, sessionId.ifEmpty { SyncWire.newId() }, Origin.AUTO, a))
     }
