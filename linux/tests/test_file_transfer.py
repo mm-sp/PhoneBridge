@@ -132,7 +132,9 @@ async def main_async() -> int:
     received_files: list = []
     dest_pc = work / "pc_inbox"
     failures: list = []
-    file_transfer.register(server, lambda _p: dest_pc, None, lambda path, size, p: received_files.append(path),
+    unusable: list[Path] = []   # while set, the folder this PC saves into
+    file_transfer.register(server, lambda _p: unusable[0] if unusable else dest_pc, None,
+                           lambda path, size, p: received_files.append(path),
                            lambda p, reason: failures.append((p.get("filename"), reason)))
 
     phone = FakePhone(port, device.fingerprint, session_key, ident, server.cert_fingerprint)
@@ -620,6 +622,27 @@ async def main_async() -> int:
     finally:
         file_transfer.STALL_TIMEOUT = limit
         file_transfer.handle_data_connection = serve_data
+
+    print("7k. a download folder the PC can't use refuses the file, and the phone stays connected")
+    blocked = work / "a-file-where-the-folder-should-be"
+    blocked.write_bytes(b"")
+    unusable.append(blocked)
+    for attempt, name in enumerate(("blocked.bin", "blocked-again.bin")):
+        tid_b = str(attempt) * 32
+        try:
+            await phone.send("file.offer", {"transfer_id": tid_b, "filename": name, "size": 10, "mime": "x/y",
+                                            "resume_key": f"blocked{attempt}", "data_conn": True})
+            answer = await asyncio.wait_for(phone.recv(), 5)
+        except (OSError, asyncio.IncompleteReadError, asyncio.TimeoutError):
+            answer = None
+        check(f"offer {attempt + 1} is answered with file.reject on the same connection",
+              answer is not None and answer.type == "file.reject" and answer.payload["transfer_id"] == tid_b)
+        reason = str(answer.payload.get("reason", "")) if answer is not None else ""
+        check("…naming the download folder but none of this PC's paths",
+              "download folder" in reason and str(work) not in reason)
+        check("…and is reported on the PC, once", await reason_for(name) == [reason])
+        check("…and is not kept as a running transfer", tid_b not in file_transfer._IN)  # noqa: SLF001
+    unusable.clear()
 
     print("8. data connection without the key is dropped")
     r, w = await open_tls(port)

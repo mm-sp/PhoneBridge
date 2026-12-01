@@ -306,16 +306,26 @@ async def accept_offer(conn: DeviceConnection, envelope, dest_dir: Path, on_prog
         failed("unsupported transfer; update PhoneBridge")
         await conn.send("control", "file.reject", {"transfer_id": tid, "reason": "unsupported transfer; update PhoneBridge"})
         return
-    dest_dir.mkdir(parents=True, exist_ok=True)
-    purge_stale_partials(dest_dir)
     key = _safe_key(str(p.get("resume_key", ""))) or _safe_key(tid)
     session_id = getattr(conn, "session_id", None)
-    part, resumable = _claim_part(dest_dir, key, tid, session_id, p.get("source_path"))
-    offset = part.stat().st_size if part.exists() else 0
-    if offset >= size:  # stale/complete leftovers: start over
-        part.unlink(missing_ok=True)
-        offset = 0
-    if shutil.disk_usage(dest_dir).free < (size - offset) + (64 << 20):
+    try:
+        dest_dir.mkdir(parents=True, exist_ok=True)
+        purge_stale_partials(dest_dir)
+        part, resumable = _claim_part(dest_dir, key, tid, session_id, p.get("source_path"))
+        offset = part.stat().st_size if part.exists() else 0
+        if offset >= size:  # stale/complete leftovers: start over
+            part.unlink(missing_ok=True)
+            offset = 0
+        free = shutil.disk_usage(dest_dir).free
+    except OSError as exc:
+        # A download folder that can't be used (no permission, a file in its place, a read-only disk) refuses this file.
+        # Left to propagate, it ended the whole connection to the phone. The reason leaves out this PC's paths.
+        log.warning("can't receive into %s: %s", dest_dir, exc)
+        reason = f"the PC can't use its download folder ({exc.strerror or type(exc).__name__})"
+        failed(reason)
+        await conn.send("control", "file.reject", {"transfer_id": tid, "reason": reason})
+        return
+    if free < (size - offset) + (64 << 20):
         failed("not enough free space on the PC")
         await conn.send("control", "file.reject", {"transfer_id": tid, "reason": "not enough free space on the PC"})
         return
