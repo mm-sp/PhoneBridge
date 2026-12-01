@@ -250,6 +250,8 @@ def pc_control_tests(tmp: Path) -> None:
     bus.approve()
     check("revoked while the dialog was open: approving it starts no stream",
           not streams and pc._stream_conn is None and not any(t == "pc.screen_started" for t, _p in sent))
+    ended = ("pc.status", {"denied": True, "message": pcmod.PcControl.CONTROL_ENDED})
+    check("…and the phone is told, so it stops waiting", sent.count(ended) == 1)
 
     pc, server, conn, bus, sent = pending_screen()
     device.pc_control_until = time.time() - 1
@@ -259,8 +261,11 @@ def pc_control_tests(tmp: Path) -> None:
 
     pc, server, conn, bus, sent = pending_screen()
     server.current = None
+    device.allow_pc_control, device.pc_control_until = False, None
+    device.save()
     bus.approve()
     check("phone disconnected while the dialog was open: no stream", not streams and pc._stream_conn is None)
+    check("…and nothing is sent over the dead link", ended not in sent)
 
     pc, server, conn, bus, sent = pending_screen()
     server.current = types.SimpleNamespace(fingerprint="cafe")

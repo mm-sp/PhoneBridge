@@ -60,9 +60,11 @@ class PcControl:
             "pc.clipboard_get": self._on_clipboard_get,
             "pc.input": self._on_input,
             "pc.screen_start": self._on_screen_start,
-            "pc.screen_stop": self._on_screen_stop,
         }.items():
             server.on(type_, self._gated(handler))
+        # Stopping only takes access away, so it needs none. Gated, a "Stop" sent after control had ended raised a
+        # prompt on the PC asking to allow control.
+        server.on("pc.screen_stop", self._on_screen_stop)
         # The terminal is unavailable. These types are deliberately NOT wrapped by `_gated`: `_gated` would raise a PC
         # approval prompt for a phone without PC control before any refusal could happen.
         for type_ in ("pc.term_open", "pc.term_input", "pc.term_resize", "pc.term_close"):
@@ -149,10 +151,20 @@ class PcControl:
             self._server.audit(sec_ledger.PERMISSION, device.fingerprint, feature="remote_control", action="pc_control.revoked")
             self._loop.call_soon_threadsafe(self._revoke_live_sessions, device.fingerprint)
 
-    def _revoke_live_sessions(self, fingerprint: str) -> None:
-        """Control was switched off or timed out: end the screen view now."""
-        if self._stream_conn is not None and self._stream_conn.fingerprint == fingerprint:
+    CONTROL_ENDED = "PC control was switched off or timed out on the PC, so its screen is no longer shown"
+
+    def _revoke_live_sessions(self, fingerprint: str, tell_phone: bool = True) -> None:
+        """Control was switched off or timed out: end the screen view now, and say so (the phone would otherwise stay on
+        a frozen picture of the PC)."""
+        conn = self._stream_conn
+        if conn is not None and conn.fingerprint == fingerprint:
+            if tell_phone:
+                self._send_control_ended(conn)
             GLib.idle_add(self._stop_screen)
+
+    def _send_control_ended(self, conn: DeviceConnection) -> None:
+        # `pc.status` with `denied`: the phone then ends its view without sending anything back.
+        self._send_from_gtk(conn, "pc.status", {"denied": True, "message": self.CONTROL_ENDED})
 
     def _sweep_expired(self) -> None:
         """Every few seconds: (1) any phone whose time limit ran out gets its switch cleared and an `expired` audit record,
@@ -177,7 +189,7 @@ class PcControl:
 
         async def wrapper(conn: DeviceConnection, env) -> None:
             if not self._pc_control_allowed(conn.fingerprint):
-                self._revoke_live_sessions(conn.fingerprint)
+                self._revoke_live_sessions(conn.fingerprint, tell_phone=False)   # the refusal below tells it
                 asking = self._maybe_request_approval(conn)
                 await conn.send("control", "pc.status", {
                     "denied": True,
@@ -314,6 +326,8 @@ class PcControl:
                         self._send_from_gtk(conn, "pc.remote_status", {"state": "denied", "message": error})
                     return
                 if not self._still_wanted(conn):
+                    if not quiet and self._server.get_connection(conn.fingerprint) is conn:
+                        self._send_control_ended(conn)   # or the phone waits for ever for the dialog it was told about
                     return
                 if quiet:
                     then(remote)

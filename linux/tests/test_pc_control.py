@@ -182,11 +182,22 @@ async def main_async() -> int:
     phone.save()
     phone.pc_control_until = time.time() - 1
     phone.save()
-    pc._stream_conn = types.SimpleNamespace(fingerprint="beef")      # a view of the phone whose grant is still valid
+    told: list = []
+
+    def viewer(fp: str):
+        async def send(_channel, type_, payload):
+            told.append((fp, type_, payload))
+
+        return types.SimpleNamespace(fingerprint=fp, send=send)
+
+    pc._stream_conn = viewer("beef")      # a view of the phone whose grant is still valid
     pc._sweep_expired()
     other_untouched = not stops
-    pc._stream_conn = types.SimpleNamespace(fingerprint="cafe")      # a view of the phone whose grant just expired
+    pc._stream_conn = viewer("cafe")      # a view of the phone whose grant just expired
     pc._sweep_expired()
+    await asyncio.sleep(0.1)
+    check("…and tells that phone why its view ended (and no other phone anything)",
+          told == [("cafe", "pc.status", {"denied": True, "message": PcControl.CONTROL_ENDED})])
     stored = pairing.PairedDevice.load("cafe")
     expired_events = [e for e in events if e[0] == "permission.changed" and e[2].get("action") == "pc_control.expired"]
     parts = {"switch cleared": stored.allow_pc_control is False and stored.pc_control_until is None,
@@ -304,16 +315,20 @@ async def main_async() -> int:
     events, stops = [], []
     server.audit = lambda event, device=None, **meta: events.append((event, device, meta))
     pcmod.GLib.idle_add = lambda fn, *a: stops.append(fn)
-    pc._stream_conn = types.SimpleNamespace(fingerprint="beef")      # another phone's view must survive this revoke
+    told.clear()
+    pc._stream_conn = viewer("beef")      # another phone's view must survive this revoke
     P.set_mode(pairing.PairedDevice.load("cafe"), "remote_control", P.ALLOW)
     P.set_mode(pairing.PairedDevice.load("cafe"), "remote_control", P.DENY)
     await asyncio.sleep(0.3)
-    other_untouched = not stops
+    other_untouched = not stops and not told
     P.set_mode(pairing.PairedDevice.load("cafe"), "remote_control", P.ALLOW)
-    pc._stream_conn = types.SimpleNamespace(fingerprint="cafe")
+    pc._stream_conn = server.get_connection("cafe")   # the real phone, viewing
     events.clear()
     pc._approval_cooldown.clear()
     P.set_mode(pairing.PairedDevice.load("cafe"), "remote_control", P.DENY)
+    ended = await next_status()
+    check("revoking tells the viewing phone, which would otherwise keep showing the last picture",
+          ended.payload == {"denied": True, "message": PcControl.CONTROL_ENDED})
     await asyncio.sleep(0.3)
     revoked = [e for e in events if e[0] == "permission.changed" and e[2].get("action") == "pc_control.revoked"]
     parts = {"one revoked record": len(revoked) == 1 and revoked[0][1] == "cafe",
@@ -327,6 +342,42 @@ async def main_async() -> int:
             print("       failed part:", k)
     pc._stream_conn = None
     server.audit, pcmod.GLib.idle_add = real_audit, real_idle
+
+    print("10. a phone may always stop its screen view; that asks for nothing")
+    await drain()
+    prompts.clear()
+    pc._approval_cooldown.clear()             # as after a grant that ran out: nothing holds a new prompt back
+    pc.approval_callback = await grant(0)
+    real_cancel = pc._cancel_screen
+    cancelled: list = []
+    pc._cancel_screen = lambda: cancelled.append(True) and False
+    pcmod.GLib.idle_add = lambda fn, *a: fn(*a)   # no GTK main loop here: run what it would run
+    seq[0] += 1
+    writer.write(crypto.pack_frame(cipher.encrypt(Envelope("control", "pc.screen_stop", seq[0], {}).to_json())))
+    await writer.drain()
+    answers = []
+    try:
+        while True:
+            answers.append(await asyncio.wait_for(recv(), 0.7))
+    except asyncio.TimeoutError:
+        pass
+    check("\"Stop\" without PC control stops the view and raises no prompt on the PC",
+          cancelled == [True] and prompts == [] and not [a for a in answers if a.type == "pc.status"])
+    pc._cancel_screen = real_cancel
+
+    print("11. a request that finds the grant gone is answered once")
+    pc.approval_callback = None
+    pcmod.GLib.idle_add = lambda fn, *a: None
+    pc._stream_conn = server.get_connection("cafe")
+    first = await ask("pc.input", {"kind": "click"})
+    try:
+        second = await asyncio.wait_for(recv(), 0.7)
+    except asyncio.TimeoutError:
+        second = None
+    check("only the refusal reaches the phone", first.type == "pc.status" and first.payload.get("denied") is True
+          and first.payload["message"] != PcControl.CONTROL_ENDED and second is None)
+    pc._stream_conn = None
+    pcmod.GLib.idle_add = real_idle
 
     writer.close()
     serve.cancel()
