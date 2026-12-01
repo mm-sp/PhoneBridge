@@ -160,7 +160,9 @@ the same partial: a second offer with the same `resume_key` on the same control 
 
 For an upload (phone->PC) the PC gives up, reports the file as failed and keeps any partial for a resume when no data
 connection arrives within 120 s of `file.accept`, or when a running one delivers nothing for 120 s. There is no limit
-on the length of a transfer that keeps delivering.
+on the length of a transfer that keeps delivering. The phone gives an upload up when the control link an offer went out
+on is lost before the PC answered it (the answer can only come over that link), or when one frame it is writing to the
+data connection isn't taken within 120 s.
 
 ## 1d. Discovery
 
