@@ -178,7 +178,7 @@ The `<fingerprint>\n` line is not a secret. The PC therefore waits (15 s) for **
 the session key** before it replaces an existing connection, remembers the phone's address or tells the UI.
 Phone-controlling-PC features (`pc.*`, `pcfiles.*`: files, remote input, screen view, clipboard read; the `pc.term_*` messages are always refused, see 4c)
 are refused with `pc.status {denied:true}` unless the user enabled **Allow PC control** for that phone on the
-PC (off by default). The phone pings every 30 s; the idle timeout is 100 s (PC) / 90 s (phone).
+PC (off by default; the one exception is `pc.screen_stop`, see 4c). The phone pings every 30 s; the idle timeout is 100 s (PC) / 90 s (phone).
 
 ## 1h. Protocol v4: device identities, forward secrecy, key rotation
 
@@ -223,7 +223,8 @@ info="phonebridge-v4|rekey|<generation>")`. The exporter is unchanged for the se
   key acceptable until the phone signs in with the new one (and, while the phone still signs in with the previous key,
   repeats `identity.rotated` after each handshake in case the first one was lost), and signs a phone's handshake with the
   PC key that phone last acknowledged (so an offline phone is never locked out); a PC rotation notice is sent right after
-  such a handshake.
+  such a handshake. While its own rotation is unacknowledged the phone sends that same key again (once per link, when asked
+  to rotate), never a newer one, which it could not get acknowledged if the PC had already taken the first.
 * **Cancelling transfers.** `file.cancel {transfer_id}` (either direction) stops the stream, closes the data connection and
   deletes the receiver's partial download. Partial downloads are private (PC: 0600; phone: app-private storage, copied into
   the shared folder only after the SHA-256 check) and partials older than 7 days are purged.
@@ -446,7 +447,9 @@ prompt keeps the PC from reading, it sends an unsolicited `pong` every 20 s.
 | `pc.remote_status` | pc→phone | `{state: waiting\|ready\|no_input\|denied, message}` — `no_input`: the screen is shared but GNOME's "Allow remote interaction" switch was off, so touch/typing can't work; the next `pc.screen_start` asks again |
 
 Input and screen go through xdg-desktop-portal's RemoteDesktop portal (with a ScreenCast
-stream in the same session) because Wayland allows nothing else: the first use shows
+stream in the same session) because Wayland allows nothing else. `pc.screen_stop` is always honoured: it needs no PC
+control and never raises an approval prompt. When control is switched off or times out while the phone is viewing (or
+waiting for the PC's dialog), the PC ends the view and says so with `pc.status {denied: true, message}`. The first use shows
 GNOME's "allow remote control / share screen" dialog on the PC; the portal restore token
 is kept in `~/.config/phonebridge/remote_desktop_token` so later sessions don't ask again.
 
