@@ -7,6 +7,8 @@ field; Backspace/Enter work; Esc = Back.
 """
 from __future__ import annotations
 
+import unicodedata
+
 import gi
 
 gi.require_version("Gtk", "4.0")
@@ -345,7 +347,8 @@ class MirrorPage(Gtk.Box):
             return False
         else:
             ch = chr(Gdk.keyval_to_unicode(keyval)) if Gdk.keyval_to_unicode(keyval) else ""
-            if not ch:
+            # Delete and a few others have a control code, which the phone would insert into its text box.
+            if not ch or (ch != "\t" and unicodedata.category(ch) == "Cc"):
                 return False
             self._on_input({"kind": "text", "text": ch})
         return True

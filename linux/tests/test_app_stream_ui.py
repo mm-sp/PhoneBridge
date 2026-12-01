@@ -60,5 +60,20 @@ if mirror.is_mirroring():
     check("app is cleared when streaming stops", mirror.app is None and stopped == [1])
 else:
     check("no H.264 decoder here: start_app leaves no stale app", mirror.app is None)
+
+print("3. keys over the mirrored picture")
+sent = []
+keys = MirrorPage(on_start=lambda: True, on_stop=lambda: None, on_input=sent.append, on_send_clipboard=lambda t: None,
+                  on_copy_to_pc=lambda t: None, pc_clipboard=lambda: "")
+keys._mirroring = True   # as while a stream is shown; typing needs no decoder
+for key in (Gdk.KEY_a, Gdk.KEY_eacute, Gdk.KEY_space):
+    keys._on_key(None, key, 0, Gdk.ModifierType(0))
+check("typed characters go to the phone as text", sent == [{"kind": "text", "text": c} for c in ("a", "é", " ")])
+sent.clear()
+handled = [keys._on_key(None, key, 0, Gdk.ModifierType(0))
+           for key in (Gdk.KEY_Delete, Gdk.KEY_KP_Delete, Gdk.KEY_Linefeed, Gdk.KEY_Clear)]
+check(f"keys that stand for no character type nothing on the phone (sent {sent})", sent == [] and not any(handled))
+keys._on_key(None, Gdk.KEY_Tab, 0, Gdk.ModifierType(0))
+check("Tab still types a tab", sent == [{"kind": "text", "text": "\t"}])
 print(f"\n{PASS} passed, {FAIL} failed")
 raise SystemExit(1 if FAIL else 0)
