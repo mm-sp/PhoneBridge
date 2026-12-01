@@ -1,6 +1,10 @@
 # Changelog
 
 ## 1.5.0 - unreleased
+- Android: what happens on the phone now reaches the PC in the order it happened: notifications and their removal, the full notification list, copied text and pictures, new texts, the screen's on/unlocked state, and the keys and touches typed on the phone's view of the PC. These left on several threads at once, so a removal could overtake its notification (which then stayed on the PC), an older copy could replace a newer one, and keys could arrive swapped (needs the updated phone app; not yet tried on a device).
+- PC downloads: when the download folder can't be used (no permission, a file in its place, a read-only disk), a file from the phone is refused with the reason and the phone stays connected. The error ended the whole connection.
+- Android: asking the PC to open a phone app that has meanwhile been removed or disabled now says so. The phone did nothing and gave no answer (needs the updated phone app).
+- Android security log: opening the Security tab while an event is being written no longer reports a failed verification by mistake, and the app ending while it shortens a full log no longer loses the log (needs the updated phone app).
 - Sending files from the phone: if the PC vanishes or stops taking a file, the upload now fails after two minutes with the reason, and one still waiting for the PC to accept it fails as soon as the connection is lost. It stayed on "Sending…" (up to many minutes), and since the phone sends two picked files at a time, the next ones waited behind it (needs the updated phone app; not yet tried on a device).
 - Audit-log anchoring (optional, `anchor.json`): an anchor service that doesn't answer no longer freezes the PC window for several seconds at start-up and each time the Security tab is shown. The tab shows what the log itself proves at once and adds the anchors' answer when it arrives. The PC also stops starting a new attempt for every further event while the service is down.
 - Security page: an audit log damaged with bytes that are not text now shows the failed verification. It broke the page, and at the next start left the app without an audit log.
