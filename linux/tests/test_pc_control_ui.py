@@ -122,6 +122,20 @@ check("forever: Revoke now ends it", not pairing.PairedDevice.load(dev.fingerpri
 
 MainWindow._refresh_control_banner(window)
 card._pc_control.set_active(True)
+amount, unit = card._chooser.custom_amount, card._chooser.custom_unit
+limits = []
+for chosen in (2, 1, 0):   # days, hours, minutes
+    unit.set_selected(chosen)
+    limits.append(amount.get_adjustment().get_upper())
+check("the custom time can't be typed past 30 days in any unit", limits == [30, 720, 43200])
+unit.set_selected(0)
+amount.set_value(90)
+unit.set_selected(2)
+check("changing to a longer unit shows the cut straight away", amount.get_value_as_int() == 30)
+card._chooser.response("cancel")
+
+MainWindow._refresh_control_banner(window)
+card._pc_control.set_active(True)
 pairing.DEVICES_DIR.joinpath(f"{dev.fingerprint}.json").unlink()   # forgotten while the dialog is open
 card._chooser.response("forever")
 check("a phone forgotten while the dialog was open stays forgotten", pairing.PairedDevice.load(dev.fingerprint) is None)

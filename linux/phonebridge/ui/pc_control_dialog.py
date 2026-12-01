@@ -23,6 +23,8 @@ def add_choices(dialog: Adw.MessageDialog, refuse_id: str, refuse_label: str) ->
     amount = Gtk.SpinButton.new_with_range(1, max_minutes, 1)
     amount.set_value(pairing.pc_control_ttl_seconds() // 60)
     unit = Gtk.DropDown.new_from_strings([name for name, _ in _UNITS])
+    # The most the field takes follows the unit, so "60 days" is cut to 30 in view, not silently after the answer.
+    unit.connect("notify::selected", lambda *_a: amount.set_range(1, max_minutes // _UNITS[unit.get_selected()][1]))
     box.append(Gtk.Label(label="Custom time:"))
     box.append(amount)
     box.append(unit)
