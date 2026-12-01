@@ -34,7 +34,8 @@ log = logging.getLogger("phonebridge.file_transfer")
 
 CHUNK_SIZE = 256 * 1024
 OFFER_TIMEOUT = 120  # seconds the receiver has to answer / connect
-STALL_TIMEOUT = 120  # an incoming transfer that delivers nothing for this long is over
+STALL_TIMEOUT = 120  # a transfer in which the phone sends nothing, or takes nothing, for this long is over
+MAX_NAME_BYTES = 255  # the longest file name Linux file systems take
 AUTH_PREFIX = b"PBFILE:"
 HASH_PREFIX = b"SHA256:"
 
@@ -110,7 +111,10 @@ async def cancel_transfer(conn, tid: str, notify: bool = True) -> bool:
     target.cancelled = True
     if target.writer is not None:
         try:
-            target.writer.close()
+            if out is not None:
+                target.writer.transport.abort()   # close() would first wait for a phone that may not be reading
+            else:
+                target.writer.close()
         except Exception:  # noqa: BLE001
             pass
     if inb is not None:
@@ -181,6 +185,18 @@ async def _write_frame(writer: asyncio.StreamWriter, cipher: crypto.SessionCiphe
 
 # ----------------------------------------------------------------------- sending (PC -> phone)
 
+async def _send_outgoing(writer: asyncio.StreamWriter, cipher: crypto.SessionCipher, data: bytes) -> None:
+    """The next frame of an outgoing file. A phone that has gone (or stopped reading) must not leave the transfer
+    "Sending…" until TCP itself gives up, many minutes later."""
+    try:
+        await asyncio.wait_for(_write_frame(writer, cipher, data), STALL_TIMEOUT)
+    except asyncio.TimeoutError as exc:
+        writer.transport.abort()   # close() would first wait for the unsent data to leave
+        raise TransferError("the phone stopped receiving") from exc
+    except ConnectionError as exc:
+        raise TransferError("the connection to the phone was lost") from exc
+
+
 async def send_file(conn: DeviceConnection, path: Path, on_progress=None, extra_offer_fields: dict | None = None,
                     on_offer=None) -> None:
     """Offers `path` to the phone and returns once the phone has stored it and the hash matched.
@@ -231,26 +247,43 @@ async def _stream_outbound(out: _Outbound, offset: int, reader, writer, cipher) 
             if not chunk:
                 break
             digest.update(chunk)
-            await _write_frame(writer, cipher, chunk)
+            await _send_outgoing(writer, cipher, chunk)
             sent += len(chunk)
             if out.on_progress:
                 out.on_progress(sent, out.size)
     if sent != out.size:
         raise TransferError("file changed while sending")
-    await _write_frame(writer, cipher, HASH_PREFIX + digest.hexdigest().encode())
-    verdict = await asyncio.wait_for(_read_frame(reader, cipher), 120)
+    await _send_outgoing(writer, cipher, HASH_PREFIX + digest.hexdigest().encode())
+    try:
+        verdict = await asyncio.wait_for(_read_frame(reader, cipher), 120)
+    except asyncio.TimeoutError as exc:
+        raise TransferError("the phone didn't confirm that it received the file") from exc
+    except (asyncio.IncompleteReadError, ConnectionError) as exc:
+        raise TransferError("the connection to the phone was lost") from exc
     if verdict != b"OK":
         raise TransferError("the phone says the file arrived damaged")
 
 
 # ---------------------------------------------------------------- receiving (phone -> PC)
 
+def _numbered(name: str, n: int) -> str:
+    """"name (n).ext", with the name part shortened if the whole would be longer than a file system takes."""
+    stem, suffix = Path(name).stem, Path(name).suffix
+    mark = f" ({n})"
+    if len((mark + suffix).encode("utf-8", "replace")) > MAX_NAME_BYTES // 2:   # no real extension: shorten the whole
+        stem, suffix = name, ""
+    room = MAX_NAME_BYTES - len((mark + suffix).encode("utf-8", "replace"))
+    if len(stem.encode("utf-8", "replace")) > room:
+        stem = stem.encode("utf-8", "replace")[:room].decode("utf-8", "ignore")   # never half a character
+    return stem + mark + suffix
+
+
 def _unique_dest(dest_dir: Path, name: str) -> Path:
     safe = Path(name).name or "file"  # strip any path components the sender included
     dest = dest_dir / safe
     n = 1
     while dest.exists():  # never overwrite an earlier download with the same name
-        dest = dest_dir / f"{Path(safe).stem} ({n}){Path(safe).suffix}"
+        dest = dest_dir / _numbered(safe, n)
         n += 1
     return dest
 

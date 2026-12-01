@@ -334,6 +334,18 @@ async def main_async() -> int:
         dest = file_transfer._unique_dest(dest_pc, evil)  # noqa: SLF001
         check(f"filename {evil!r} stays inside the download folder", dest.parent == dest_pc and dest.name not in ("", ".", ".."))
 
+    for long_name in ("n" * 251 + ".jpg", "é" * 125 + ".jpg", "x." + "e" * 253):   # each 254 or 255 bytes
+        (dest_pc / long_name).write_bytes(b"first")
+        try:
+            second = file_transfer._unique_dest(dest_pc, long_name)  # noqa: SLF001
+            second.write_bytes(b"second")
+        except OSError as exc:
+            second = None
+            print(f"       {exc.strerror}")
+        check(f"a second file with a name as long as {long_name[:6]!r}… allows is saved beside the first",
+              second is not None and second.parent == dest_pc and second.name != long_name
+              and (dest_pc / long_name).read_bytes() == b"first" and (long_name.endswith(".jpg") <= second.name.endswith(".jpg")))
+
     print("7e. every incoming file that won't arrive is reported, once, with a reason")
     check("a damaged upload was reported", [r for n, r in failures if n == "bad.bin"] == ["checksum mismatch"])
     check("a cancelled upload was reported as cancelled", [r for n, r in failures if n == "cancelled.bin"] == ["cancelled"])
@@ -547,6 +559,67 @@ async def main_async() -> int:
         old.close()
         await asyncio.sleep(0.3)
     conn = server.get_connection(device.fingerprint)
+
+    print("7j. a PC -> phone transfer the phone stops taking ends, and says why")
+    huge = work / "unread.bin"
+    with huge.open("wb") as f:
+        f.truncate(CHUNK * 256)   # far more than the socket buffers on both ends can swallow
+
+    async def sending_error(task, wait: float = 15.0) -> str:
+        try:
+            await asyncio.wait_for(asyncio.shield(task), wait)
+            return "no error"
+        except file_transfer.TransferError as exc:
+            return str(exc)
+        except asyncio.TimeoutError:
+            return "still sending"
+
+    served: list[str] = []   # data connections the PC has finished with
+    serve_data = file_transfer.handle_data_connection
+
+    async def watched(device_, tid_x, *rest) -> None:
+        await serve_data(device_, tid_x, *rest)
+        served.append(tid_x)
+
+    async def let_go(tid_x: str) -> bool:
+        for _ in range(100):
+            if tid_x in served:
+                return True
+            await asyncio.sleep(0.05)
+        return False
+
+    async def offer_huge():
+        task = asyncio.ensure_future(file_transfer.send_file(conn, huge))
+        tid_x = (await asyncio.wait_for(phone.recv(), 5)).payload["transfer_id"]
+        reader_, writer_ = await phone.data_connection(tid_x, 0)
+        return task, tid_x, reader_, writer_
+
+    limit = file_transfer.STALL_TIMEOUT
+    file_transfer.handle_data_connection = watched
+    try:
+        file_transfer.STALL_TIMEOUT = 0.6
+        send, tid_h, r, w = await offer_huge()   # …and the phone never reads from it
+        check("a send the phone stops taking ends", await sending_error(send) == "the phone stopped receiving")
+        check("…and the PC drops its data connection", await let_go(tid_h))
+        w.close()
+
+        file_transfer.STALL_TIMEOUT = limit
+        send, tid_h, r, w = await offer_huge()
+        await asyncio.sleep(0.5)
+        await file_transfer.cancel_transfer(conn, tid_h)
+        check("cancelling a send the phone isn't taking ends it", await sending_error(send, 5) == "cancelled")
+        await asyncio.wait_for(phone.recv(), 5)   # file.cancel
+        check("…and the PC drops its data connection without waiting for the phone to read", await let_go(tid_h))
+        w.close()
+
+        send, tid_h, r, w = await offer_huge()
+        await phone.read_frame(r)
+        w.transport.abort()
+        check("a data connection lost mid-send is reported in plain words",
+              await sending_error(send) == "the connection to the phone was lost")
+    finally:
+        file_transfer.STALL_TIMEOUT = limit
+        file_transfer.handle_data_connection = serve_data
 
     print("8. data connection without the key is dropped")
     r, w = await open_tls(port)
