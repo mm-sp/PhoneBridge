@@ -360,7 +360,11 @@ object Apps {
     fun iconPng(d: Drawable, size: Int): String = d.toBitmap(size).toBase64()
 
     fun launch(svc: BridgeService, pkg: String) {
-        val intent = svc.packageManager.getLaunchIntentForPackage(pkg)?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) ?: return
+        val intent = svc.packageManager.getLaunchIntentForPackage(pkg)?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        if (intent == null) {   // removed or disabled since the PC listed it
+            svc.send("error", JSONObject().put("message", "That app can't be opened on the phone (was it removed or disabled?)"))
+            return
+        }
         if (android.provider.Settings.canDrawOverlays(svc)) {
             svc.startActivity(intent)
         } else {

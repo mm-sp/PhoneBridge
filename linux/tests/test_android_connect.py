@@ -416,6 +416,11 @@ def main():
     media = (ANDROID / "Media.kt").read_text(encoding="utf-8")
     sends =media[media.find("    fun sendPhoto("):media.find("\nobject Files")] + member(media, "fun sendFile(")
     check("…and neither send gives up silently", "?: return" not in sends and "return\n" not in sends)
+    launching = media[media.find("\nobject Apps"):]
+    launching = member(launching, "fun launch(")
+    gone = launching[launching.find("if (intent == null)"):launching.find("canDrawOverlays")]
+    check("an app that can no longer be opened is reported to the PC, not ignored",
+          'svc.send("error"' in gone and "?: return" not in launching)
 
     # The phone's PC-control tabs (Android views, checked in the source): a refusal is shown, never left "Loading…".
     panels = (ANDROID / "PcPanels.kt").read_text(encoding="utf-8")
