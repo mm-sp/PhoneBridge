@@ -154,7 +154,7 @@ class _DeviceCard:
         actions = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, valign=Gtk.Align.CENTER)
         actions.append(self._disconnect_btn)
         self._pc_control = Gtk.CheckButton(label="Allow PC control", active=device.pc_control_active(),
-                                           tooltip_text="Let this phone use this PC's shell, files, screen view "
+                                           tooltip_text="Let this phone use this PC's files, screen view "
                                                         "and keyboard/mouse. Off by default; when ticking it you choose how "
                                                         "long: a set time, or forever until you untick it.")
         self._pc_control.connect("toggled", self._on_pc_control_toggled)
