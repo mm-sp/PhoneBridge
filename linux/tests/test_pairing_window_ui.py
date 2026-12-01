@@ -93,10 +93,12 @@ def during_handshake(win):
         check("while the phone is still confirming, the spent code is not swapped", win._pending is current)
         release.set()
         listener.join(5)
+        # Back to the real listener before the main loop runs: the dialog's own timer may swap the code during it, and a
+        # new listener on the stand-in would mark the dialog busy again.
+        wifi_pairing.accept_one_pairing_wifi = real
         while context.iteration(False):
             pass
         check("when that handshake ends the dialog is free again", win._busy is None and not listener.is_alive())
-        wifi_pairing.accept_one_pairing_wifi = real
         win._tick()
         check("…and the next tick brings a new code", win._pending is not current)
     finally:
@@ -136,6 +138,7 @@ def main():
             check("the displayed PIN changed with it", pin1 != pin2 and p.token in pin2.replace(" ", ""))
             check("the expired code can no longer pair anyone", p1.is_spent())
             check("the new code is fresh", not p.is_spent())
+            pairing.PAIRING_TTL_SECONDS = 60   # seen to expire: from here a slow machine must not swap codes mid-check
             check("a phone can reach the new code over Wi-Fi", wifi_offer_key() == win._pending.keypair.public_b64())
             for _ in range(2):
                 pump(0.2)   # the current code's listener is back in accept() after the probe above
@@ -157,6 +160,7 @@ def main():
                 check("without a QR code the dialog still offers the PIN", win._pin_label.get_label() == win._pending.token)
             finally:
                 qr.render_qr = real_render
+            pairing.PAIRING_TTL_SECONDS = 2
             win._start_pairing()
             last = win._pending
             win.close()
