@@ -242,13 +242,14 @@ def main():
     later_copies()
     copied_again()
     privacy.set_value("clipboard_history_hours", 24)
+    privacy.set_value("clipboard_history_enabled", 1)
     # history on disk: one entry from 3 days ago, one fresh
     cp.HISTORY_PATH = tmp / "data" / "history.json"
     cp.HISTORY_PATH.parent.mkdir(parents=True)
     now = time.time()
     cp.HISTORY_PATH.write_text(json.dumps([
-        {"text": "old secret", "source": "phone", "ts": now - 3 * 86400},
-        {"text": "fresh note", "source": "pc", "ts": now - 60}]))
+        {"text": "old secret", "source": "phone", "ts": now - 3 * 86400, "expires": True},
+        {"text": "fresh note", "source": "pc", "ts": now - 60, "expires": True}]))
     app = Adw.Application(application_id="dev.phonebridge.cliptest")
 
     def run(_a):
@@ -257,11 +258,11 @@ def main():
         win.set_content(page)
         check("history older than the retention is forgotten at start", [h["text"] for h in page._history] == ["fresh note"])
         check("…and it is gone from the file too", "old secret" not in cp.HISTORY_PATH.read_text())
-        page._history.append({"text": "stale", "source": "pc", "ts": now - 2 * 86400})
+        page._history.append({"text": "stale", "source": "pc", "ts": now - 2 * 86400, "expires": True})
         page._purge_old()
         check("the periodic purge drops entries that aged while the app ran", [h["text"] for h in page._history] == ["fresh note"])
         privacy.set_value("clipboard_history_hours", 0)
-        page._history.append({"text": "ancient", "source": "pc", "ts": 1})
+        page._history.append({"text": "ancient", "source": "pc", "ts": 1, "expires": True})
         page._purge_old()
         check("retention 0 means keep forever", any(h["text"] == "ancient" for h in page._history))
 

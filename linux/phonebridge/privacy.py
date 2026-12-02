@@ -6,6 +6,7 @@ from pathlib import Path
 
 DEFAULTS = {
     "clipboard_expiry_s": 120,        # remove text received from the phone from the PC clipboard after this many seconds (0 = keep)
+    "clipboard_history_enabled": 0,   # keep a clipboard history at all (1 = yes). Off until the user turns it on
     "clipboard_history_hours": 24,    # forget clipboard history entries older than this (0 = keep forever)
 }
 

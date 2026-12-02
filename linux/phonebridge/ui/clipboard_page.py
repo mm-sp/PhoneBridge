@@ -168,7 +168,11 @@ class ClipboardPage(Gtk.Box):
     def __init__(self, on_send_to_phone) -> None:
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         self._on_send_to_phone = on_send_to_phone
-        self._history: list[dict] = self._load()
+        from .. import privacy
+
+        # Off until the user chooses. While off, a history file from an earlier version is never rewritten.
+        self.keeping = bool(privacy.get("clipboard_history_enabled"))
+        self._history: list[dict] = self._load() if self.keeping else []
         self._purge_old()
         GLib.timeout_add_seconds(300, lambda: (self._purge_old(), True)[1])   # keep forgetting old entries while the app runs
 
@@ -180,7 +184,24 @@ class ClipboardPage(Gtk.Box):
         clear = Gtk.Button(label="Clear history")
         clear.connect("clicked", self._on_clear)
         header.append(clear)
+        header.append(Gtk.Label(label="Keep history"))
+        self.keep_switch = Gtk.Switch(active=self.keeping, valign=Gtk.Align.CENTER)
+        self.keep_switch.connect("notify::active", lambda s, _p: self.set_keeping(s.get_active()))
+        header.append(self.keep_switch)
         self.append(header)
+
+        self.notice = Gtk.Box(spacing=8, margin_start=16, margin_end=16)
+        self._notice_label = Gtk.Label(xalign=0, hexpand=True, wrap=True)
+        self.notice.append(self._notice_label)
+        self.notice_buttons = {}
+        for label, action in (("Keep and enable", lambda: self.keep_switch.set_active(True)),
+                              ("Export…", self._on_export), ("Delete now", self._confirm_delete)):
+            button = Gtk.Button(label=label, valign=Gtk.Align.CENTER)
+            button.connect("clicked", lambda _b, a=action: a())
+            self.notice.append(button)
+            self.notice_buttons[label] = button
+        self.append(self.notice)
+        self._update_notice()
 
         hint = Gtk.Label(
             label="Text you copy on the PC is sent to the phone instantly. Android only lets apps read the "
@@ -200,7 +221,7 @@ class ClipboardPage(Gtk.Box):
         self.append(compose)
 
         self._list = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE, css_classes=["boxed-list"])
-        self._list.set_placeholder(Gtk.Label(label="Nothing copied yet", margin_top=24, margin_bottom=24,
+        self._list.set_placeholder(Gtk.Label(label="Nothing to show. Turn on “Keep history” to list what you copy.", margin_top=24, margin_bottom=24,
                                              css_classes=["dim-label"]))
         clamp = Adw.Clamp(maximum_size=900, margin_start=16, margin_end=16, margin_bottom=16)
         clamp.set_child(self._list)
@@ -210,6 +231,56 @@ class ClipboardPage(Gtk.Box):
         for item in self._history:
             self._list.append(self._row(item))
 
+    # --- history choice ---
+
+    def set_keeping(self, on: bool) -> None:
+        """Turning it off stops recording; what was saved stays on disk until the user deletes it."""
+        from .. import privacy
+
+        privacy.set_value("clipboard_history_enabled", int(on))
+        self.keeping = on
+        self._history = self._load() if on else []
+        self._purge_old()
+        self._rebuild()
+        self._update_notice()
+
+    def _update_notice(self) -> None:
+        saved = 0 if self.keeping else len(self._load())
+        self.notice.set_visible(bool(saved))
+        self._notice_label.set_label(f"Clipboard history is off. {saved} saved "
+                                     f"{'entry is' if saved == 1 else 'entries are'} still on this computer.")
+
+    def export(self, path: Path) -> None:
+        """A copy of the saved history, readable by this user only."""
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as out:
+            os.fchmod(out.fileno(), 0o600)
+            out.write(HISTORY_PATH.read_text())
+
+    def _on_export(self) -> None:
+        def chosen(dialog, result) -> None:
+            try:
+                self.export(Path(dialog.save_finish(result).get_path()))
+            except (GLib.Error, OSError) as exc:
+                self._notice_label.set_label(f"Not exported: {exc}")
+
+        Gtk.FileDialog(initial_name="clipboard-history.json").save(self.get_root(), None, chosen)
+
+    def _confirm_delete(self) -> None:
+        dialog = Adw.MessageDialog(transient_for=self.get_root(), heading="Delete the saved clipboard history?",
+                                   body="This cannot be undone.")
+        dialog.add_response("cancel", "Cancel")
+        dialog.add_response("delete", "Delete")
+        dialog.set_response_appearance("delete", Adw.ResponseAppearance.DESTRUCTIVE)
+        dialog.connect("response", lambda _d, answer: answer == "delete" and self.delete_saved())
+        dialog.present()
+
+    def delete_saved(self) -> None:
+        HISTORY_PATH.unlink(missing_ok=True)
+        self._history = []
+        self._rebuild()
+        self._update_notice()
+
     # --- public ---
 
     def _purge_old(self) -> None:
@@ -217,10 +288,11 @@ class ClipboardPage(Gtk.Box):
         from .. import privacy
 
         hours = privacy.get("clipboard_history_hours")
-        if hours <= 0:
+        if hours <= 0 or not self.keeping:
             return
         cutoff = time.time() - hours * 3600
-        kept = [h for h in self._history if h.get("ts", 0) >= cutoff]
+        # Only entries recorded since the user chose: older saved ones never expire by themselves.
+        kept = [h for h in self._history if not h.get("expires") or h.get("ts", 0) >= cutoff]
         if len(kept) != len(self._history):
             self._history = kept
             if hasattr(self, "_list"):
@@ -229,10 +301,10 @@ class ClipboardPage(Gtk.Box):
 
     def add(self, text: str, source: str) -> None:
         """source: "phone" or "pc"."""
-        if self._history and self._history[0]["text"] == text:
+        if not self.keeping or self._history and self._history[0]["text"] == text:
             return
         self._history = [h for h in self._history if h["text"] != text]
-        item = {"text": text, "source": source, "ts": time.time()}
+        item = {"text": text, "source": source, "ts": time.time(), "expires": True}
         self._history.insert(0, item)
         del self._history[MAX_HISTORY:]
         self._rebuild()
@@ -253,7 +325,8 @@ class ClipboardPage(Gtk.Box):
         text = item["text"]
         preview = " ".join(text.split())
         preview = preview if len(preview) <= 160 else preview[:157] + "…"
-        when = time.strftime("%d %b %H:%M", time.localtime(item.get("ts", 0)))
+        ts = item.get("ts")
+        when = time.strftime("%d %b %H:%M", time.localtime(ts)) if isinstance(ts, (int, float)) else "age unknown"
         src = "From phone" if item.get("source") == "phone" else "From PC"
         row = Adw.ActionRow(title=GLib.markup_escape_text(preview), subtitle=f"{src} · {when} · {len(text)} chars")
         row.set_title_lines(3)
@@ -277,6 +350,8 @@ class ClipboardPage(Gtk.Box):
         self._save()
 
     def _on_clear(self, _b) -> None:
+        if not self.keeping:
+            return   # saved entries are deleted only through "Delete now", which asks first
         self._history = []
         self._rebuild()
         self._save()
