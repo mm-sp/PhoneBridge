@@ -407,7 +407,10 @@ class FilesPage(Gtk.Box, LoadingMixin):
 
     def _send_one(self, fingerprint: str, path: Path, dest: str) -> None:
         row_key = f"out:{time.time()}:{path.name}"
-        self._transfer_row(row_key, path.name, f"Sending to phone {dest}…", incoming=False)
+        # The phone saves only inside Download/PhoneBridge, whichever folder is open here: say where it will land.
+        inside = dest.strip("/") == "Download/PhoneBridge" or dest.strip("/").startswith("Download/PhoneBridge/")
+        self._transfer_row(row_key, path.name,
+                           f"Sending to phone {dest if inside else '/Download/PhoneBridge'}…", incoming=False)
 
         def on_progress(sent: int, total: int) -> None:
             pct = sent / total if total else 1.0

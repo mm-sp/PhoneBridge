@@ -228,9 +228,9 @@ object Files {
 
     /** Resolves a PC-supplied path inside shared storage; refuses anything that escapes it. */
     private fun resolve(rel: String): File {
+        require(FilePolicy.requestAllowed(rel)) { "hidden files are not shared with the PC" }
         val f = File(root, rel.trimStart('/')).canonicalFile
-        val base = root.canonicalPath
-        require(f.path == base || f.path.startsWith("$base/")) { "path outside phone storage" }
+        require(FilePolicy.within(root.canonicalPath, f.path)) { "path outside the shared phone storage" }
         return f
     }
 
@@ -248,7 +248,7 @@ object Files {
         visible.forEachIndexed { i, f ->
                 onProgress(i + 1, visible.size)
                 arr.put(JSONObject().put("name", f.name).put("is_dir", f.isDirectory)
-                    .put("size", if (f.isDirectory) (f.list()?.size ?: 0).toLong() else f.length())
+                    .put("size", if (f.isDirectory) (f.list()?.count { !it.startsWith(".") } ?: 0).toLong() else f.length())
                     .put("mtime", f.lastModified()))
             }
         runCatching {
@@ -278,8 +278,10 @@ object Files {
         if (!offer.optBoolean("data_conn") || tid.isEmpty() || size < 0) {
             reject("unsupported transfer; update PhoneBridge on the phone"); return
         }
-        val destDir = offer.optString("dest_path", "").takeIf { it.isNotEmpty() }
-            ?.let { runCatching { resolve(it) }.getOrNull() }?.takeIf { it.isDirectory } ?: inbox
+        inbox.mkdirs()
+        // A folder the PC asks for is used only inside Download/PhoneBridge.
+        val destDir = FilePolicy.uploadDir(inbox, offer.optString("dest_path", "").takeIf { it.isNotEmpty() }
+            ?.let { runCatching { resolve(it) }.getOrNull() })
         destDir.mkdirs()
         if (!destDir.isDirectory) {   // its free space would read as 0 below
             reject("couldn't create the folder for $name — allow Storage permission for PhoneBridge on the phone"); return
