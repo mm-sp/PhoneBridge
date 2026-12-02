@@ -17,8 +17,8 @@ android {
         // sideloaded personal app, never published to Play, so the Play target floor
         // doesn't apply.
         targetSdk = 29
-        versionCode = 14
-        versionName = "1.4.0"
+        versionCode = 15
+        versionName = "1.5.0"
     }
 
     // Signing properties live OUTSIDE the repository: $PHONEBRIDGE_SIGNING_PROPERTIES, else
