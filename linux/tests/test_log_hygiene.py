@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Static check: source code must not write key material, PINs or user content (message/clipboard/notification text) to logs,
 and the Android app must not use debug/verbose logging. Run: `python3 tests/test_log_hygiene.py`"""
+import os.path as _p, sys as _s; _s.path.insert(0, _p.dirname(_p.abspath(__file__))); import _home  # noqa: E401,E402,F401  (first: isolates HOME)
 import re
 import sys
 from pathlib import Path

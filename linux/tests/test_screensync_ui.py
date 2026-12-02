@@ -2,7 +2,9 @@
 """Integration: real MainWindow + real ControlChannelServer + a fake phone speaking the real v4 protocol, with a fake adb.
 Covers both launch directions end to end over the encrypted channel and the dashboard page.
 Needs a display: `xvfb-run -a python3 tests/test_screensync_ui.py`"""
+import os.path as _p, sys as _s; _s.path.insert(0, _p.dirname(_p.abspath(__file__))); import _home  # noqa: E401,E402,F401  (first: isolates HOME)
 import asyncio
+import atexit
 import os
 import ssl
 import sys
@@ -260,4 +262,5 @@ check("the Stop button ends the session as before", ctl.sm.state.value == "DISCO
 
 print(f"\n{PASS} passed, {FAIL} failed")
 sys.stdout.flush()
+atexit._run_exitfuncs()   # os._exit skips them, and _home removes its folder in one
 os._exit(1 if FAIL else 0)

@@ -13,6 +13,7 @@ the runner's selection rules.
   diagnostics, distinct runner error code, registry validation, scanner errors.
 Without the toolchain a normal run prints `SKIP:` for the machine-specific check (as the other Kotlin-backed tests);
 `PHONEBRIDGE_STRICT=1` makes a missing toolchain a FAILURE. Run: `python3 tests/test_strict_environment.py`"""
+import os.path as _p, sys as _s; _s.path.insert(0, _p.dirname(_p.abspath(__file__))); import _home  # noqa: E401,E402,F401  (first: isolates HOME)
 import glob
 import os
 import signal

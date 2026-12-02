@@ -9,6 +9,7 @@ failure behaviour (compile error, missing source, exit-code propagation, tempora
 JVM-COMPILE tier, that a file naming an `android.*` class compiles only with `android.jar` and runs its non-framework path.
 Without the toolchain a normal run prints `SKIP:`; `PHONEBRIDGE_STRICT=1` turns that into a failure.
 Run: `python3 tests/test_kotlin_toolchain.py`"""
+import os.path as _p, sys as _s; _s.path.insert(0, _p.dirname(_p.abspath(__file__))); import _home  # noqa: E401,E402,F401  (first: isolates HOME)
 import contextlib
 import glob
 import json

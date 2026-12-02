@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Clipboard privacy on the PC: text from the phone is cleared after its expiry (only if still ours), old history entries
 are forgotten, and password-manager copies are excluded. Run: `xvfb-run -a python3 tests/test_clipboard_privacy_ui.py`"""
+import os.path as _p, sys as _s; _s.path.insert(0, _p.dirname(_p.abspath(__file__))); import _home  # noqa: E401,E402,F401  (first: isolates HOME)
 import json
 import os
 import shutil

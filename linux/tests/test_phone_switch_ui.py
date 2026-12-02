@@ -3,6 +3,7 @@
 leave from the new phone). Also: the Files tab keeps its "empty"/error text, shows downloads that fail, and opens the
 newest copy. Runs the real MainWindow with a server that has no sockets.
 Needs a display: `xvfb-run -a python3 tests/test_phone_switch_ui.py`"""
+import os.path as _p, sys as _s; _s.path.insert(0, _p.dirname(_p.abspath(__file__))); import _home  # noqa: E401,E402,F401  (first: isolates HOME)
 import os
 import shutil
 import sys

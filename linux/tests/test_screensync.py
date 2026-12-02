@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Screen sync: state machine, command validation/replay, launch-loop prevention, display power (fake adb),
 controller flows in both launch directions with a fake clock. Run: python3 tests/test_screensync.py"""
+import os.path as _p, sys as _s; _s.path.insert(0, _p.dirname(_p.abspath(__file__))); import _home  # noqa: E401,E402,F401  (first: isolates HOME)
 import sys
 import tempfile
 from pathlib import Path

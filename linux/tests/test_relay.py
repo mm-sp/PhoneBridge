@@ -2,6 +2,7 @@
 """Optional relay (protocol/PROTOCOL.md section 1g): a fake phone reaches the PC only through a real relay
 server — relay handshake, TLS upgrade, pairing-key auth, per-connection slot replenishment, and refusal of
 junk. Run: `python3 tests/test_relay.py`"""
+import os.path as _p, sys as _s; _s.path.insert(0, _p.dirname(_p.abspath(__file__))); import _home  # noqa: E401,E402,F401  (first: isolates HOME)
 import asyncio
 import os
 import shutil

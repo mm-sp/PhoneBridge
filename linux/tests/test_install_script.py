@@ -2,6 +2,7 @@
 """packaging/install.sh writes a desktop entry that starts PhoneBridge even when the launcher's folder is not on the
 desktop session's PATH. Runs the real script against a temporary home, with a stand-in python3 (no virtualenv is made and
 nothing is downloaded). Run: python3 tests/test_install_script.py"""
+import os.path as _p, sys as _s; _s.path.insert(0, _p.dirname(_p.abspath(__file__))); import _home  # noqa: E401,E402,F401  (first: isolates HOME)
 import os
 import shutil
 import subprocess

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Update verification (signed manifest, pinned key, downgrade/replay protection, artifact hashes) + the dependency audit
 tool's parsing. Run: `python3 tests/test_updates.py`"""
+import os.path as _p, sys as _s; _s.path.insert(0, _p.dirname(_p.abspath(__file__))); import _home  # noqa: E401,E402,F401  (first: isolates HOME)
 import base64
 import json
 import os

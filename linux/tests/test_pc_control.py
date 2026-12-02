@@ -5,6 +5,7 @@ download. (Mouse/keyboard/screen need the desktop's RemoteDesktop portal and a h
 clicking "Allow", so they're not covered here.)
 Run directly: `python3 tests/test_pc_control.py`
 """
+import os.path as _p, sys as _s; _s.path.insert(0, _p.dirname(_p.abspath(__file__))); import _home  # noqa: E401,E402,F401  (first: isolates HOME)
 import asyncio
 import os
 import ssl

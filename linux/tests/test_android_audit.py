@@ -2,6 +2,7 @@
 """The Android security log (AuditChain) and permission mapping (PcAccess) run on a JVM; a separate Python verifier
 re-checks the log's hashes and Ed25519 signatures, so the format is proven interoperable and tamper-evident.
 Run: `python3 tests/test_android_audit.py` (skips without java/kotlinc/bcprov/org.json/android.jar)"""
+import os.path as _p, sys as _s; _s.path.insert(0, _p.dirname(_p.abspath(__file__))); import _home  # noqa: E401,E402,F401  (first: isolates HOME)
 import base64
 import glob
 import hashlib

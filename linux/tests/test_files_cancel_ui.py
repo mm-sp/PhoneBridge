@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """The Files tab shows a Cancel button on a running transfer and it really cancels (stops the stream, deletes the partial).
 Run: `xvfb-run -a python3 tests/test_files_cancel_ui.py`"""
+import os.path as _p, sys as _s; _s.path.insert(0, _p.dirname(_p.abspath(__file__))); import _home  # noqa: E401,E402,F401  (first: isolates HOME)
 import asyncio
 import os
 import shutil

@@ -2,6 +2,7 @@
 """The phone can refuse a request (permission.denied), or the link can be missing or drop: whatever on the PC was waiting
 must stop waiting and say so. Runs the real MainWindow with a server that has no sockets.
 Needs a display: `xvfb-run -a python3 tests/test_phone_refusals_ui.py`"""
+import os.path as _p, sys as _s; _s.path.insert(0, _p.dirname(_p.abspath(__file__))); import _home  # noqa: E401,E402,F401  (first: isolates HOME)
 import os
 import shutil
 import sys

@@ -2,6 +2,7 @@
 """FUSE phone mount: real FUSE mount in a temp dir, a real control server, and a fake phone that answers
 files.list / files.get like the Android app (data connection + sha256). Skips if fusepy or /dev/fuse
 are unavailable. Run with a Python that has fusepy: `python tests/test_phone_fs.py`"""
+import os.path as _p, sys as _s; _s.path.insert(0, _p.dirname(_p.abspath(__file__))); import _home  # noqa: E401,E402,F401  (first: isolates HOME)
 import asyncio
 import faulthandler
 import hashlib

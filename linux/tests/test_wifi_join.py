@@ -2,6 +2,8 @@
 """Joining the phone's hotspot must never put the Wi-Fi password on a command line (visible in `ps` to every local user).
 Logic with fakes, plus a real NetworkManager round trip with a throwaway profile (skipped without NetworkManager/nmcli).
 Run: python3 tests/test_wifi_join.py"""
+import os.path as _p, sys as _s; _s.path.insert(0, _p.dirname(_p.abspath(__file__))); import _home  # noqa: E401,E402,F401  (first: isolates HOME)
+import os
 import shutil
 import subprocess
 import sys
@@ -51,7 +53,10 @@ check("empty ssid is refused", W.join("", SECRET, run=run_ok, add=lambda st: "/p
 
 print("B. real NetworkManager (throwaway profile)")
 NAME = "pbtest-delete-me"
-if not shutil.which("nmcli") or subprocess.run(["nmcli", "-t", "general", "status"], capture_output=True).returncode != 0:
+if os.environ.get("PHONEBRIDGE_TEST_REAL_NM") != "1":
+    # It adds (and deletes) a connection profile in this computer's NetworkManager, so only when asked for.
+    print("  SKIP: set PHONEBRIDGE_TEST_REAL_NM=1 to test against the real NetworkManager (6 checks not run)")
+elif not shutil.which("nmcli") or subprocess.run(["nmcli", "-t", "general", "status"], capture_output=True).returncode != 0:
     print("  SKIP: no NetworkManager here")
 else:
     subprocess.run(["nmcli", "connection", "delete", "id", NAME], capture_output=True)

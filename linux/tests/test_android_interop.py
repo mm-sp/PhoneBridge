@@ -3,6 +3,7 @@
 bundled Kotlin compiler) play the phone against the real Python secure_session.py. Catches any byte-level mismatch
 in signatures, key schedule, AAD, rekeying and data/UDP key derivation. Skips if java/kotlinc/bcprov aren't found.
 Run: `python3 tests/test_android_interop.py`"""
+import os.path as _p, sys as _s; _s.path.insert(0, _p.dirname(_p.abspath(__file__))); import _home  # noqa: E401,E402,F401  (first: isolates HOME)
 import glob
 import json
 import os

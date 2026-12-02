@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Builds the Security page against a real ControlChannelServer and drives its buttons (needs a display or xvfb-run).
 Run: `xvfb-run -a python3 tests/test_security_ui.py`"""
+import os.path as _p, sys as _s; _s.path.insert(0, _p.dirname(_p.abspath(__file__))); import _home  # noqa: E401,E402,F401  (first: isolates HOME)
 import asyncio
 import json
 import os

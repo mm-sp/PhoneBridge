@@ -3,6 +3,7 @@
 reject): a real TLS server and a fake phone that speaks the same protocol as the Android
 app. Run directly: `python3 tests/test_file_transfer.py`
 """
+import os.path as _p, sys as _s; _s.path.insert(0, _p.dirname(_p.abspath(__file__))); import _home  # noqa: E401,E402,F401  (first: isolates HOME)
 import asyncio
 import hashlib
 import os

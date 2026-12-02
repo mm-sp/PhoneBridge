@@ -5,6 +5,7 @@ Pins the cross-language contract: same session key / fingerprint / confirmation 
 ends, PIN never on the wire, wrong PINs counted and locked out, decline and expiry honoured.
 Run directly: `python3 tests/test_pairing_handshake.py`
 """
+import os.path as _p, sys as _s; _s.path.insert(0, _p.dirname(_p.abspath(__file__))); import _home  # noqa: E401,E402,F401  (first: isolates HOME)
 import base64
 import json
 import shutil

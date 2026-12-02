@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """The Pair dialog swaps in a fresh QR code/PIN when the current one is spent (one-minute life, single use) and keeps the
 countdown honest. Needs a display or xvfb-run: `xvfb-run -a python3 tests/test_pairing_window_ui.py`"""
+import os.path as _p, sys as _s; _s.path.insert(0, _p.dirname(_p.abspath(__file__))); import _home  # noqa: E401,E402,F401  (first: isolates HOME)
 import json
 import os
 import shutil

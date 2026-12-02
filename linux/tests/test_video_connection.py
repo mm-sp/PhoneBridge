@@ -5,6 +5,7 @@ video sink, completely separately from the normal control connection's JSON disp
 and the control connection must keep working normally at the same time (the whole point
 of splitting them). Run directly: `python3 tests/test_video_connection.py`
 """
+import os.path as _p, sys as _s; _s.path.insert(0, _p.dirname(_p.abspath(__file__))); import _home  # noqa: E401,E402,F401  (first: isolates HOME)
 import asyncio
 import os
 import shutil

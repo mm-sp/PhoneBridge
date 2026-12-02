@@ -7,6 +7,7 @@ exactly one `access.denied` audit record and exactly one `pc.status` reply per r
 
 The test server has no ledger, so `server.audit` is replaced by a recorder. Ports 28200/28201 are used by no other test.
 Run directly: `python3 tests/test_terminal_unavailable.py`"""
+import os.path as _p, sys as _s; _s.path.insert(0, _p.dirname(_p.abspath(__file__))); import _home  # noqa: E401,E402,F401  (first: isolates HOME)
 import asyncio
 import json
 import os

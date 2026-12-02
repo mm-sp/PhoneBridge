@@ -2,6 +2,7 @@
 """Protocol v4: Ed25519 identities, per-connection ephemeral handshake (forward secrecy), key rotation, data-key
 derivation, downgrade/impersonation rejection. Real ControlChannelServer over loopback TLS.
 Run: `python3 tests/test_secure_session.py`"""
+import os.path as _p, sys as _s; _s.path.insert(0, _p.dirname(_p.abspath(__file__))); import _home  # noqa: E401,E402,F401  (first: isolates HOME)
 import asyncio
 import os
 import shutil

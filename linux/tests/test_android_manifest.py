@@ -8,6 +8,7 @@
 
 The test also proves it is not vacuous: copies of the manifest with either value changed must be reported.
 Run: `python3 tests/test_android_manifest.py`"""
+import os.path as _p, sys as _s; _s.path.insert(0, _p.dirname(_p.abspath(__file__))); import _home  # noqa: E401,E402,F401  (first: isolates HOME)
 import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path

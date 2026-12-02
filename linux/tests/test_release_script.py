@@ -2,6 +2,7 @@
 """tools/release.sh must stop when the build fails instead of packaging what an earlier build left behind. A copy of the
 script runs in a temporary tree with stand-ins for Gradle and the Android tools: nothing is built or signed, and the
 real repository is not touched. Run: python3 tests/test_release_script.py"""
+import os.path as _p, sys as _s; _s.path.insert(0, _p.dirname(_p.abspath(__file__))); import _home  # noqa: E401,E402,F401  (first: isolates HOME)
 import os
 import shutil
 import subprocess

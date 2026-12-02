@@ -3,6 +3,7 @@
 Python side (valid and hostile), and (3) validates the commands it makes with the Python validator. Skips if the Kotlin
 compiler / org.json jar are not in ~/.gradle (same requirement as test_android_interop.py).
 Run: python3 tests/test_android_sync.py"""
+import os.path as _p, sys as _s; _s.path.insert(0, _p.dirname(_p.abspath(__file__))); import _home  # noqa: E401,E402,F401  (first: isolates HOME)
 import glob
 import json
 import os

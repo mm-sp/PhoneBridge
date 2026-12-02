@@ -4,6 +4,7 @@ moves on to the next, but the PC's own "not paired" / "busy with another phone" 
 that the service connects through that helper, which partial file each incoming transfer writes (PartFiles.kt), which
 screen-capture prompt still counts (ConsentPrompt.kt), and some privacy guards in the sources. Skips the JVM checks without the Kotlin toolchain.
 Run: python3 tests/test_android_connect.py"""
+import os.path as _p, sys as _s; _s.path.insert(0, _p.dirname(_p.abspath(__file__))); import _home  # noqa: E401,E402,F401  (first: isolates HOME)
 import re
 import sys
 from pathlib import Path

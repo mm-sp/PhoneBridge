@@ -5,6 +5,7 @@ cleanly (an allowed exception type) and never hangs, crashes or accepts somethin
 
   python3 tests/fuzz_protocol.py [--seconds 60] [--seed N]        (also runs briefly as part of the test suite)
 """
+import os.path as _p, sys as _s; _s.path.insert(0, _p.dirname(_p.abspath(__file__))); import _home  # noqa: E401,E402,F401  (first: isolates HOME)
 import argparse
 import asyncio
 import base64

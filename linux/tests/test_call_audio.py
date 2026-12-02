@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Call audio on the PC (call_audio.py) against fake bluetoothctl/pactl: success is only reported when the headset profile
 was really switched, and the previous profile comes back. Run: python3 tests/test_call_audio.py"""
+import os.path as _p, sys as _s; _s.path.insert(0, _p.dirname(_p.abspath(__file__))); import _home  # noqa: E401,E402,F401  (first: isolates HOME)
 import sys
 import types
 from pathlib import Path

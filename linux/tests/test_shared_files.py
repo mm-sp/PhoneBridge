@@ -4,6 +4,7 @@
 Needs a kernel with `openat2` (5.6 or newer) and at least one real mount point (/proc, /dev, ...). Where the engine is
 unavailable the engine itself refuses to work, and these tests then FAIL: there is no fallback to test instead.
 Run directly: `python3 tests/test_shared_files.py`"""
+import os.path as _p, sys as _s; _s.path.insert(0, _p.dirname(_p.abspath(__file__))); import _home  # noqa: E401,E402,F401  (first: isolates HOME)
 import errno
 import os
 import random

@@ -3,6 +3,7 @@
 can do while the dialog is still open, after it is refused, and after PC control is revoked while it waits.
 Run directly: `python3 tests/test_remote_desktop.py`
 """
+import os.path as _p, sys as _s; _s.path.insert(0, _p.dirname(_p.abspath(__file__))); import _home  # noqa: E401,E402,F401  (first: isolates HOME)
 import os
 import stat
 import sys

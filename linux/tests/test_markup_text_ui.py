@@ -3,6 +3,7 @@
 written. libadwaita reads row subtitles as Pango markup, where a bare "&" or "<" leaves the line blank (the banner takes
 plain text, so nothing must be escaped there).
 Needs a display or xvfb-run: `xvfb-run -a python3 tests/test_markup_text_ui.py`"""
+import os.path as _p, sys as _s; _s.path.insert(0, _p.dirname(_p.abspath(__file__))); import _home  # noqa: E401,E402,F401  (first: isolates HOME)
 import os
 import sys
 import tempfile

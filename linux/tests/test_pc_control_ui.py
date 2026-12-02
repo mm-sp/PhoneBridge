@@ -2,6 +2,7 @@
 """PC-side indicator for phone remote control: the Device card shows the minutes left and unticks itself on expiry,
 and the main window's banner appears while a phone has control and goes away on revoke.
 Needs a display or xvfb-run: `xvfb-run -a python3 tests/test_pc_control_ui.py`"""
+import os.path as _p, sys as _s; _s.path.insert(0, _p.dirname(_p.abspath(__file__))); import _home  # noqa: E401,E402,F401  (first: isolates HOME)
 import os
 import sys
 import tempfile
