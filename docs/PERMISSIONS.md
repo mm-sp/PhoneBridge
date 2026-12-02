@@ -1,0 +1,19 @@
+# Android permissions
+
+What the manifest asks for and why. Android asks you for the sensitive ones; a feature without its permission does not work.
+
+| Permission | Used for |
+|---|---|
+| INTERNET, ACCESS_NETWORK_STATE, ACCESS_WIFI_STATE | the encrypted link to your PC |
+| FOREGROUND_SERVICE, WAKE_LOCK, RECEIVE_BOOT_COMPLETED, REQUEST_IGNORE_BATTERY_OPTIMIZATIONS | staying connected in the background |
+| CAMERA | scanning the pairing code; phone as a webcam |
+| BLUETOOTH*, ACCESS_FINE/COARSE_LOCATION, NEARBY_WIFI_DEVICES, CHANGE_WIFI_STATE | Bluetooth wake and the hotspot feature (Android ties these to location) |
+| READ/SEND/RECEIVE_SMS, READ_CONTACTS | messages on the PC |
+| READ_CALL_LOG, READ_PHONE_STATE, CALL_PHONE, ANSWER_PHONE_CALLS, MODIFY_AUDIO_SETTINGS | call history, dialling and call controls |
+| READ/WRITE_EXTERNAL_STORAGE | browsing and receiving files (hidden files are never offered to the PC) |
+| SYSTEM_ALERT_WINDOW | screen dimming during mirroring; opening screens from the background |
+| Notification access (enabled in Settings) | mirroring notifications to the PC |
+| Accessibility service (enabled in Settings) | controlling the phone from the PC |
+
+On the PC, controlling the computer from the phone is off until approved there. The per-feature switches on both
+Security screens apply on top of the Android permissions.

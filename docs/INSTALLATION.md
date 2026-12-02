@@ -20,5 +20,14 @@ Webcam: `packaging/setup-webcam.sh` (needs root to load the kernel module). Runn
 ## First pairing
 Open PhoneBridge on the PC ("Pair a device"), then in the Android app scan the QR code or enter the 6-digit PIN. Confirm that the confirmation codes match on both screens. The code is valid for 60 seconds.
 
+## Where files go
+| | |
+|---|---|
+| Phone downloads from the PC | only what you put in `~/PhoneBridge-Shared/Outgoing` on the PC |
+| Files the phone sends | `~/PhoneBridge-Shared/Incoming` (2 GiB per file, 4 GiB in total, two at a time) |
+| Files the PC sends | the phone's `Download/PhoneBridge` |
+
+`~/Downloads/PhoneBridge` from 1.4.0 is not moved or deleted. Sharing needs Linux 5.6 or newer.
+
 ## Updating
 Install the new APK over the old one (same signing key required). Upgrade the PC app and the phone app together: older protocol versions are not compatible.

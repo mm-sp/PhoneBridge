@@ -5,6 +5,7 @@
 **Update the PC app and the phone app together.** Several fixes below need the updated phone app.
 
 ### Changed
+- **Shared folder instead of the home folder.** The phone can browse and download only `~/PhoneBridge-Shared/Outgoing`. Files from the phone arrive in `~/PhoneBridge-Shared/Incoming` (limits: 2 GiB per file, 4 GiB in total, two uploads at a time). Your old `~/Downloads/PhoneBridge` is not touched.
 - **You choose how long a phone may control the PC.** This replaces the one-hour limit of 1.4.0. The approval prompt offers Deny / Allow 15 minutes / Allow for the custom time (minutes, hours or days, up to 30 days) / Allow forever. Ticking "Allow PC control" on the Device page, or choosing Allow on the Security page, asks how long too. Only the person at the PC can choose. A red banner still shows who has control and offers "Revoke now". `PHONEBRIDGE_PC_CONTROL_MINUTES` now sets the pre-filled custom time (default 60).
   - **"Forever" has no time limit and survives restarts:** a lost or compromised paired phone keeps control until you revoke it.
 - **The phone's Terminal tab is unavailable.** The PC refuses every terminal request.

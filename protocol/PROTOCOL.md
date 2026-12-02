@@ -374,7 +374,7 @@ with `ch` set to `file`/`video` and `payload` holding raw bytes directly
 | `files.list` | pc→phone | `{path}` — relative to the phone's shared storage root |
 | `files.list_result` | phone→pc | `{path, entries:[{name, is_dir, size, mtime}], free, total, error?}` |
 | `files.get` | pc→phone | `{path}` — answered with `file.offer` (+chunks) carrying `source_path`, or `error {message, source_path}` if the phone can't send it (`photos.get` likewise: `error {message, photo_id}`) |
-| `file.offer` (extended) | pc→phone | optional `dest_path` (phone folder to save into, default `Download/PhoneBridge`) |
+| `file.offer` (extended) | pc→phone | optional `dest_path`: a folder inside `Download/PhoneBridge` to save into; any other value is ignored and the file lands in `Download/PhoneBridge` |
 | `file.saved` | phone→pc | `{transfer_id, filename, path}` once a PC→phone file is written (`filename` may differ from the offered one if that name was taken). If writing it fails, the phone sends `error {message, transfer_id}` instead |
 | `webcam.start` (extended) | pc→phone | `{facing: front\|back}` |
 | `webcam.switch` | pc→phone | `{facing}` — restarts the stream on the other camera |
@@ -439,7 +439,7 @@ prompt keeps the PC from reading, it sends an unsolicited `pong` every 20 s.
 | `pc.server_action` | phone→pc | `{kind: "docker", id, action: start\|stop\|restart}` — answered with `pc.status {message, ok}` and a fresh `pc.servers`; system services are view-only (they need the PC's admin password) |
 | `pc.apps_request` → `pc.apps` | | `{apps:[{id (desktop file name), name, comment, icon (base64 png)}]}` |
 | `pc.app_launch` | phone→pc | `{id}` — answered with `pc.status {message}` |
-| `pcfiles.list` → `pc.files` | | `{path}` relative to the PC user's home (nothing outside it) → `{path, entries:[{name, is_dir, size, mtime}], free, total, error?}` |
+| `pcfiles.list` → `pc.files` | | `{path}` relative to `~/PhoneBridge-Shared/Outgoing` on the PC (nothing outside it, no hidden names or links) → `{path, entries:[{name, is_dir, size, mtime}], truncated, free, total, error?}` (`size` is 0 for folders) |
 | `pcfiles.get` | phone→pc | `{path}` — answered with `file.offer`(+chunks, `from_pc: true`); the phone saves to Download/PhoneBridge |
 | `pc.clipboard_get` | phone→pc | `{}` — answered with `clipboard.update {text, requested: true}` |
 | `pc.input` | phone→pc | `{kind: move {dx,dy} \| click {button: left\|right\|middle} \| button {button, down} \| scroll {dy, dx?} \| tap_abs {x, y in [0,1] of the viewed window, button?} \| abs {x, y, down?} (drag) \| text {text} \| key {key (X keysym name or one char), mods: [Control_L, Alt_L, Shift_L, Super_L]}}` |

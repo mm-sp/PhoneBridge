@@ -2,7 +2,7 @@
 
 Securely connect and control your Android phone and Linux PC with wireless and USB connectivity. An account-free, cloud-free bridge between an **Android phone** and a **Linux desktop**: notifications, SMS/MMS, calls, photos, files, clipboard, screen mirroring with control, phone-as-webcam, and (opt-in) controlling the PC from the phone. Everything travels directly between your two devices, end-to-end encrypted.
 
-> **Status: 1.4.0, pre-release.** Not yet published. Licensed under Apache-2.0. Verified on one phone (Xiaomi Mi A3, Android 17) and one PC (Ubuntu 24.04). Not available on Google Play (see `docs/PLAY_STORE.md`).
+> **Status: 1.5.0 in preparation.** Not yet published; the 1.5.0 changes have not been tested on a device. Licensed under Apache-2.0. Verified on one phone (Xiaomi Mi A3, Android 17) and one PC (Ubuntu 24.04). Not available on Google Play (see `docs/PLAY_STORE.md`).
 
 ## Features and status
 Labels: **Implemented** = built and covered by automated tests and/or the author's hardware runs; **Partial** = works but with known gaps; **Experimental** = may fail on some apps/devices; **Not tested** = code exists, not exercised on a device in this release. Details and file locations: [`docs/PROJECT_REPORT.md`](docs/PROJECT_REPORT.md).
@@ -11,8 +11,8 @@ Labels: **Implemented** = built and covered by automated tests and/or the author
 |---|---|
 | QR / PIN pairing (SPAKE2), encrypted sessions, discovery, USB link | Implemented |
 | Notifications (mirror, dismiss, reply) | Implemented |
-| File transfer both ways (resume, SHA-256), photo browser | Implemented |
-| Clipboard sync (text, images) | Implemented (phone to PC only while the app is focused: Android 10+ limit) |
+| File transfer both ways (resume, SHA-256), photo browser | Implemented. The phone reads only `~/PhoneBridge-Shared/Outgoing`; uploads arrive in `Incoming` (2 GiB per file) |
+| Clipboard sync (text, images) | Implemented (phone to PC only while the app is focused: Android 10+ limit). PC history is off until you turn it on |
 | SMS read and send | Implemented |
 | MMS | **Partial** - never sent through a real carrier |
 | Calls (history, dial, answer, mute) | **Partial** - declining a call is best-effort on Android |
@@ -49,6 +49,7 @@ Build from source: `docs/BUILD_GUIDE.md`. Run all tests: `tools/run_tests.sh`.
 | | |
 |---|---|
 | `docs/INSTALLATION.md`, `docs/BUILD_GUIDE.md`, `docs/TROUBLESHOOTING.md` | using and building |
+| `docs/PERMISSIONS.md`, `docs/KNOWN_LIMITATIONS.md` | Android permissions, what does not work yet |
 | `docs/ARCHITECTURE.md`, `protocol/PROTOCOL.md` | design and wire protocol |
 | `docs/SECURITY.md`, `SECURITY.md` | security model / reporting a vulnerability |
 | `docs/PROJECT_REPORT.md`, `docs/AUDIT_REPORT.md` | status and audit results |

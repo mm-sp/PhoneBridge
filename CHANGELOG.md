@@ -1,6 +1,11 @@
 # Changelog
 
 ## 1.5.0 - unreleased
+- **Changed, security (phone app):** the PC can no longer open or list hidden files and folders on the phone, and a file sent from the PC lands in the phone's `Download/PhoneBridge` (or a folder inside it), whatever folder the PC asked for.
+- **Changed, privacy:** the PC keeps no clipboard history unless you turn on "Keep history". A history saved by an earlier version is left untouched until you choose to keep, export or delete it; its entries no longer expire by themselves.
+- Discovery: the PC no longer puts its host name in its network announcements or pairing replies.
+- **Changed, security: the phone can no longer browse your home folder.** With PC control approved it sees only `~/PhoneBridge-Shared/Outgoing`: put there what the phone may download. Files the phone sends are now saved in `~/PhoneBridge-Shared/Incoming`; the old `~/Downloads/PhoneBridge` is left as it is. The Files tab has buttons for these folders. Requires Linux 5.6 or newer; where the safe file lookup is unavailable, sharing is off rather than less safe.
+- Uploads from a phone are limited: 2 GiB per file, 4 GiB in `Incoming` (move files out when it is full), two at a time, and the PC keeps 1 GiB or 5 % of the disk free. A received file never replaces an existing one, names starting with a dot are saved without hiding them, and abandoned partial files are removed after 24 hours.
 - Android: what happens on the phone now reaches the PC in the order it happened: notifications and their removal, the full notification list, copied text and pictures, new texts, the screen's on/unlocked state, and the keys and touches typed on the phone's view of the PC. These left on several threads at once, so a removal could overtake its notification (which then stayed on the PC), an older copy could replace a newer one, and keys could arrive swapped (needs the updated phone app; not yet tried on a device).
 - PC downloads: when the download folder can't be used (no permission, a file in its place, a read-only disk), a file from the phone is refused with the reason and the phone stays connected. The error ended the whole connection.
 - Android: asking the PC to open a phone app that has meanwhile been removed or disabled now says so. The phone did nothing and gave no answer (needs the updated phone app).
