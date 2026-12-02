@@ -12,6 +12,7 @@ import time
 import sys
 import tempfile
 from pathlib import Path
+from unittest.mock import Mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -51,7 +52,10 @@ async def main_async() -> int:
 
     server = transport.ControlChannelServer(port=PORT)
     await server.start()
-    pc = PcControl(server, asyncio.get_running_loop(), clipboard_text=lambda: "")
+    # Run the expiry sweeps explicitly below without scheduling background sweeps.
+    pc_loop = Mock(wraps=asyncio.get_running_loop())
+    pc_loop.call_later.return_value = None
+    pc = PcControl(server, pc_loop, clipboard_text=lambda: "")
     serve = asyncio.ensure_future(server.serve_forever())
 
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
@@ -204,6 +208,7 @@ async def main_async() -> int:
              "one expired record": len(expired_events) == 1 and expired_events[0][1] == "cafe",
              "gate cache no longer allows the phone": not pc._pc_control_allowed("cafe"),
              "screen view of the expired phone stopped once": stops == [pc._stop_screen],
+             "running that stop clears the view": [fn() for fn in stops] == [False] and pc._stream_conn is None,
              "other phone's view not stopped": other_untouched}
     check("sweep clears the expired grant, records pc_control.expired once and stops only that phone's screen view", all(parts.values()))
     for k, v in parts.items():
@@ -323,6 +328,8 @@ async def main_async() -> int:
     other_untouched = not stops and not told
     P.set_mode(pairing.PairedDevice.load("cafe"), "remote_control", P.ALLOW)
     pc._stream_conn = server.get_connection("cafe")   # the real phone, viewing
+    check("a gate answer is cached before the revoke, so there is something to drop",
+          pc._pc_control_allowed("cafe") and "cafe" in pc._gate_cache)
     events.clear()
     pc._approval_cooldown.clear()
     P.set_mode(pairing.PairedDevice.load("cafe"), "remote_control", P.DENY)
@@ -335,6 +342,7 @@ async def main_async() -> int:
              "cooldown set": pc._approval_cooldown.get("cafe", 0) > time.monotonic() + 100,
              "gate cache dropped": "cafe" not in pc._gate_cache,
              "screen view stopped once": stops == [pc._stop_screen],
+             "running that stop clears the view": [fn() for fn in stops] == [False] and pc._stream_conn is None,
              "other phone's view not stopped": other_untouched}
     check("revoke records pc_control.revoked once, starts the cooldown and stops only that phone's screen view", all(parts.values()))
     for k, v in parts.items():
