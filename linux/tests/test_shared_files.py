@@ -398,5 +398,41 @@ def run():
     return 1 if FAIL else 0
 
 
+def run_bindmount(share: str) -> int:
+    """The maintainer's VM check: `share` has Outgoing/ok.txt and a bind mount at Outgoing/mnt holding outside.txt,
+    from the same file system. Only a disposable VM can set that up (it needs root to mount)."""
+    outgoing = os.path.join(share, "Outgoing")
+
+    def refused(fn) -> bool:
+        try:
+            fn()
+        except sf.PathRejected:
+            return True
+        return False
+
+    check("the bind mount is in place and on the same file system (st_dev cannot tell them apart)",
+          os.path.isfile(os.path.join(outgoing, "mnt", "outside.txt"))
+          and os.stat(os.path.join(outgoing, "mnt")).st_dev == os.stat(outgoing).st_dev)
+    with sf.SafeRoot(outgoing) as root:
+        with root.open_file("ok.txt") as got:
+            check("an ordinary file is served", os.read(got.fd, 100).startswith(b"permitted"))
+        check("a file behind the bind mount is refused", refused(lambda: root.open_file("mnt/outside.txt")))
+        check("the mount is not listed", [e["name"] for e in root.list_dir("")[0]] == ["ok.txt"])
+        check("the mounted folder cannot be listed", refused(lambda: root.list_dir("mnt")))
+    dfd = os.open(outgoing, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        fd = sf._raw_openat2(dfd, b"mnt/outside.txt", os.O_RDONLY, 0, sf.RESOLVE_BENEATH)
+        check("negative control: without NO_XDEV the kernel does open it", os.read(fd, 100) == b"OUTSIDE-SECRET\n")
+        os.close(fd)
+    except OSError as exc:
+        check(f"negative control: without NO_XDEV the kernel does open it ({exc})", False)
+    finally:
+        os.close(dfd)
+    print(f"\n{PASS} passed, {FAIL} failed")
+    return 1 if FAIL else 0
+
+
 if __name__ == "__main__":
+    if sys.argv[1:2] == ["--bindmount"]:
+        raise SystemExit(run_bindmount(sys.argv[2]))
     raise SystemExit(run())
