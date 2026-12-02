@@ -8,7 +8,7 @@ There is deliberately NO fallback resolver: no `realpath`, no component-by-compo
 stand in for the kernel. When `openat2` is missing, blocked, or fails its self-test, `SafeRoot` cannot be created and
 every shared-folder operation must stay off (`ResolverUnavailable`, with a reason the UI can show and audit).
 
-Nothing here is wired into the application yet: this module is the engine only.
+The shared folder's layout and the move that never overwrites are in `shared_layout.py`.
 """
 from __future__ import annotations
 

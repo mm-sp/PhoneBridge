@@ -27,7 +27,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .netutil import spawn
-from . import crypto
+from . import crypto, shared_files
 from .transport import DeviceConnection
 
 log = logging.getLogger("phonebridge.file_transfer")
@@ -52,6 +52,7 @@ class _Outbound:
     on_progress: object = None
     cancelled: bool = False
     writer: object = None   # the data connection, so a cancel can close it
+    opened: object = None   # a shared_files.OpenedFile: served from its descriptor, the path is never opened again
     started: asyncio.Future = field(default_factory=lambda: asyncio.get_running_loop().create_future())
     done: asyncio.Future = field(default_factory=lambda: asyncio.get_running_loop().create_future())
 
@@ -146,9 +147,13 @@ def _audit(conn, direction: str, size: int, ok: bool, error: str = "") -> None:
                      **({"error": error[:80]} if error else {}))
 
 
+def _key_for(name: str, size: int, mtime_ns: int) -> str:
+    return hashlib.sha1(f"{name}|{size}|{mtime_ns}".encode(), usedforsecurity=False).hexdigest()[:24]
+
+
 def resume_key(path: Path) -> str:
     st = path.stat()
-    return hashlib.sha1(f"{path.name}|{st.st_size}|{st.st_mtime_ns}".encode(), usedforsecurity=False).hexdigest()[:24]
+    return _key_for(path.name, st.st_size, st.st_mtime_ns)
 
 
 def _safe_key(key: str) -> str:
@@ -198,16 +203,18 @@ async def _send_outgoing(writer: asyncio.StreamWriter, cipher: crypto.SessionCip
 
 
 async def send_file(conn: DeviceConnection, path: Path, on_progress=None, extra_offer_fields: dict | None = None,
-                    on_offer=None) -> None:
+                    on_offer=None, opened: "shared_files.OpenedFile | None" = None) -> None:
     """Offers `path` to the phone and returns once the phone has stored it and the hash matched.
+    With `opened`, the content comes from that descriptor and `path` only supplies the file's name.
     Raises TransferError if the phone rejects it or never connects for the data."""
-    size = path.stat().st_size
+    size = opened.size if opened is not None else path.stat().st_size
     transfer_id = uuid.uuid4().hex
     mime = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
-    out = _Outbound(path=path, size=size, device_fp=conn.fingerprint, on_progress=on_progress)
+    out = _Outbound(path=path, size=size, device_fp=conn.fingerprint, on_progress=on_progress, opened=opened)
     _OUT[transfer_id] = out
     offer = {"transfer_id": transfer_id, "filename": path.name, "size": size, "mime": mime,
-             "resume_key": resume_key(path), "data_conn": True}
+             "resume_key": resume_key(path) if opened is None else _key_for(path.name, size, opened.mtime_ns),
+             "data_conn": True}
     offer.update(extra_offer_fields or {})
     try:
         await conn.send("control", "file.offer", offer)
@@ -231,7 +238,12 @@ async def _stream_outbound(out: _Outbound, offset: int, reader, writer, cipher) 
         offset = 0
     digest = hashlib.sha256()
     loop = asyncio.get_running_loop()
-    with out.path.open("rb") as f:
+    if out.opened is None:
+        source = out.path.open("rb")
+    else:
+        source = os.fdopen(os.dup(out.opened.fd), "rb")
+        source.seek(0)
+    with source as f:
         remaining = offset
         while remaining:  # the hash covers the whole file, including the part the phone already has
             block = await loop.run_in_executor(None, f.read, min(1 << 20, remaining))
@@ -246,6 +258,11 @@ async def _stream_outbound(out: _Outbound, offset: int, reader, writer, cipher) 
             chunk = await loop.run_in_executor(None, f.read, CHUNK_SIZE)
             if not chunk:
                 break
+            if out.opened is not None:
+                try:
+                    out.opened.verify_unchanged()
+                except shared_files.FileChanged as exc:
+                    raise TransferError("file changed while sending") from exc
             digest.update(chunk)
             await _send_outgoing(writer, cipher, chunk)
             sent += len(chunk)

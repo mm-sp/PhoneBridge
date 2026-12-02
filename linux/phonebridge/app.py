@@ -12,7 +12,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk  # noqa: E402
 
-from . import ble_wake, file_transfer, tls_identity
+from . import ble_wake, file_transfer, shared_files, shared_layout, tls_identity
 from .net_thread import NetThread
 from .pc_control import PcControl
 from .transport import ControlChannelServer, DeviceConnection
@@ -106,7 +106,16 @@ class PhoneBridgeApp(Adw.Application):
         permissions.on_change.append(lambda dev, feat, mode: self.server.audit(
             ledger.PERMISSION, dev.fingerprint, feature=feat, mode=mode))
         self.server.ask_callback = self._ask_permission
+        self._prepare_shared_folder()
         GLib.timeout_add_seconds(15, self._usb_tick)
+
+    def _prepare_shared_folder(self) -> bool:
+        """At start: the shared folder exists."""
+        try:
+            shared_layout.ensure_layout()
+        except (OSError, shared_files.PathRejected) as exc:
+            logging.getLogger("phonebridge").warning("the shared folder can't be used: %s", exc)
+        return True
 
     def _verify_ledger(self, led) -> None:
         """The start-up check of the audit ledger: a failed one is logged and recorded in the ledger itself."""

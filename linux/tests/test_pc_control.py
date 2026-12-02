@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """The phone app's "control this PC" requests, answered by the real PcControl over the
-real TLS control channel: PC info, ports/network, apps, home-folder listing and a file
+real TLS control channel: PC info, ports/network, apps, shared-folder listing and a file
 download. (Mouse/keyboard/screen need the desktop's RemoteDesktop portal and a human
 clicking "Allow", so they're not covered here.)
 Run directly: `python3 tests/test_pc_control.py`
@@ -17,7 +17,7 @@ from unittest.mock import Mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from phonebridge import crypto, pairing, pc_info, tls_identity, transport  # noqa: E402
+from phonebridge import crypto, pairing, pc_info, shared_layout, tls_identity, transport  # noqa: E402
 from phonebridge.pc_control import PcControl  # noqa: E402
 from phonebridge.protocol import Envelope  # noqa: E402
 
@@ -45,6 +45,11 @@ async def main_async() -> int:
     (home / "Documents").mkdir(parents=True)
     (home / "Documents" / "notes.txt").write_text("hello from the PC")
     pc_info.HOME = home
+    os.environ["HOME"] = str(home)   # the shared folder is found under it: never the real one
+    shared = shared_layout.ensure_layout().outgoing
+    (shared / "Documents").mkdir()
+    (shared / "Documents" / "notes.txt").write_text("hello from the PC")
+    (home / "private.txt").write_text("not shared")
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from _phone import new_identity, phone_connect
     ident = new_identity()
@@ -157,13 +162,13 @@ async def main_async() -> int:
     finally:
         pc_info._APP_DIRS, launcher.GLib.idle_add = real_dirs, real_idle_add
 
-    print("4. home-folder files")
+    print("4. shared-folder files")
     root = await ask("pcfiles.list", {"path": "/"})
     check("root lists Documents", [e["name"] for e in root.payload["entries"]] == ["Documents"])
     docs = await ask("pcfiles.list", {"path": "/Documents"})
     check("Documents lists notes.txt", docs.payload["entries"][0]["name"] == "notes.txt")
     outside = await ask("pcfiles.list", {"path": "/../../etc"})
-    check("paths outside home are refused", bool(outside.payload.get("error")))
+    check("paths outside the shared folder are refused", bool(outside.payload.get("error")))
 
     print("5. download a file to the phone")
     offer = await ask("pcfiles.get", {"path": "/Documents/notes.txt"})

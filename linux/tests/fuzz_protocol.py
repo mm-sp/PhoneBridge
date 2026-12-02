@@ -22,7 +22,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from phonebridge import crypto, pairing, pc_info, secure_session as S, udp_video as uv, updates  # noqa: E402
+from phonebridge import crypto, pairing, shared_files, secure_session as S, udp_video as uv, updates  # noqa: E402
 from phonebridge.protocol import Envelope  # noqa: E402
 from phonebridge.security import permissions as P  # noqa: E402
 from phonebridge.transport import DeviceConnection  # noqa: E402
@@ -158,17 +158,20 @@ def run(seconds_total: float, seed: int) -> None:
 
     # 7: permission mapping + paths
     fuzz("permissions.feature_for", (), lambda t: P.feature_for(t[0], t[1]), lambda: (os.urandom(rng.randint(0, 12)).hex() + rng.choice(["", "photo.", "sms.", "pc.", "file.offer"]), {"photo_id": rng.choice([None, "", 0, "x"])}), per, rng)
-    home = tmp / "home"; (home / "ok").mkdir(parents=True); (home / ".ssh").mkdir(); (home / ".ssh/id").write_text("k"); outside = tmp / "outside"; outside.mkdir(); (outside / "s.txt").write_text("s")
-    (home / "link").symlink_to(outside); pc_info.HOME = home
+    shared = tmp / "shared"; (shared / "ok").mkdir(parents=True); (shared / ".ssh").mkdir(); (shared / ".ssh/id").write_text("k"); outside = tmp / "outside"; outside.mkdir(); (outside / "s.txt").write_text("s")
+    (shared / "link").symlink_to(outside); (shared / "ok/id").write_text("fine")
     def path_check(p):
-        got = pc_info.resolve_home_file(p)
-        if got is not None and not (str(got.resolve()).startswith(str(home.resolve()) + os.sep) and not any(x.startswith(".") for x in got.resolve().relative_to(home.resolve()).parts)):
-            raise AssertionError(f"escaped: {p!r} -> {got}")
-        lst = pc_info.list_dir(p)
-        if lst.get("entries") and lst.get("path", "/") != "/" and ".ssh" in lst["path"]:
-            raise AssertionError(f"listed hidden dir {p!r}")
+        with shared_files.SafeRoot(str(shared)) as root:
+            try:
+                with root.open_file(p) as got:
+                    if os.pread(got.fd, 10, 0) != b"fine":
+                        raise AssertionError(f"escaped: {p!r}")
+            except (OSError, ValueError):
+                pass
+            if any(e["name"] in ("id", "s.txt") for e in root.list_dir(p)[0]) and not p.startswith("ok"):
+                raise AssertionError(f"listed outside {p!r}")
     segs = ["..", ".", "", ".ssh", "link", "ok", "id", "s.txt", "%2e%2e", "\x00", "a" * 300, "~", "/etc", "\\.."]
-    fuzz("pc_info path handling", (OSError, ValueError), path_check, lambda: "/".join(rng.choice(segs) for _ in range(rng.randint(0, 6))), per, rng)
+    fuzz("shared folder path handling", (OSError, ValueError), path_check, lambda: "/".join(rng.choice(segs) for _ in range(rng.randint(0, 6))), per, rng)
 
     # 8: signed update manifests
     pub = S.Identity.generate()

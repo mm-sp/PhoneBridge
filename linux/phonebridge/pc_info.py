@@ -210,65 +210,6 @@ def listening_ports() -> list[dict]:
     return sorted(ports, key=lambda p: (p["port"], p["proto"]))
 
 
-# --------------------------------------------------------------------------- files
-
-
-def _home_path(rel: str) -> tuple[Path | None, Path | None]:
-    """(home, target), both with symlinks resolved, for a path the phone gave relative to ~. The target is None unless it
-    is the home folder or below it with no hidden (dot) component. That keeps ~/.ssh, ~/.gnupg, ~/.config/phonebridge
-    (keys!), browser profiles etc. out of reach even though a symlink or a typed path could name them; the listing
-    already hides dotfiles. Home is resolved too: where it is itself reached through a link (/home -> /var/home on some
-    distributions) nothing would otherwise count as inside it."""
-    try:
-        home = HOME.resolve()
-        target = (home / rel.lstrip("/")).resolve()
-    except (OSError, ValueError, RuntimeError):   # a NUL byte, a link loop
-        return None, None
-    if target != home and (home not in target.parents
-                           or any(part.startswith(".") for part in target.relative_to(home).parts)):
-        return home, None
-    return home, target
-
-
-def list_dir(rel: str) -> dict:
-    """Listing of a folder inside the user's home (paths are relative to ~)."""
-    home, target = _home_path(rel)
-    if target is None:
-        return {"path": "/", "entries": [], "error": "Only visible folders inside your home folder can be browsed"}
-    out = {"path": "/" + str(target.relative_to(home)) if target != home else "/"}
-    try:
-        children = list(target.iterdir())
-    except OSError as exc:
-        return {**out, "entries": [], "error": str(exc)}
-    entries = []
-    for child in children:
-        if child.name.startswith("."):
-            continue
-        try:
-            st = child.stat()
-            is_dir = child.is_dir()
-        except OSError:
-            continue
-        size = st.st_size
-        if is_dir:
-            try:
-                size = sum(1 for _ in child.iterdir())
-            except OSError:
-                size = 0
-        entries.append({"name": child.name, "is_dir": is_dir, "size": size, "mtime": int(st.st_mtime * 1000)})
-    entries.sort(key=lambda e: (not e["is_dir"], e["name"].lower()))
-    usage = shutil.disk_usage(target)
-    return {**out, "entries": entries, "free": usage.free, "total": usage.total}
-
-
-def resolve_home_file(rel: str) -> Path | None:
-    home, target = _home_path(rel)
-    try:
-        return target if target is not None and target != home and target.is_file() else None
-    except OSError:   # e.g. a name too long for the file system
-        return None
-
-
 # --------------------------------------------------------------------------- apps
 
 

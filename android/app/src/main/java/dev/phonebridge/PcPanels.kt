@@ -213,7 +213,7 @@ class DevicePanel(act: Activity) : PcPanel(act) {
 class FilesPanel(act: Activity) : PcPanel(act) {
     override val title = "Files"
     private var path = "/"
-    private val pathLabel = text("PC › Home", 15f, bold = true)
+    private val pathLabel = text("PC › Shared", 15f, bold = true)
     private val status = text("", 12f, color = Ui.MUTED)
     private val list = column(0)
     override val view: View
@@ -254,7 +254,7 @@ class FilesPanel(act: Activity) : PcPanel(act) {
 
     private fun show(p: JSONObject) {
         path = p.optString("path", "/")
-        pathLabel.text = "PC › Home" + if (path == "/") "" else path.replace("/", " › ")
+        pathLabel.text = "PC › Shared" + if (path == "/") "" else path.replace("/", " › ")
         status.text = p.optString("error").ifEmpty {
             if (p.has("free")) "${human(p.optLong("free"))} free on PC · tap a file to download it" else ""
         }
@@ -266,7 +266,7 @@ class FilesPanel(act: Activity) : PcPanel(act) {
             val isDir = e.optBoolean("is_dir")
             val c = card()
             c.addView(text((if (isDir) "📁  " else "📄  ") + name, 15f))
-            c.addView(text(if (isDir) "${e.optLong("size")} items" else human(e.optLong("size")), 12f, color = Ui.MUTED))
+            c.addView(text(if (isDir) "Folder" else human(e.optLong("size")), 12f, color = Ui.MUTED))
             val full = (if (path == "/") "" else path) + "/" + name
             c.setOnClickListener {
                 if (isDir) load(full)
@@ -276,7 +276,9 @@ class FilesPanel(act: Activity) : PcPanel(act) {
             }
             list.addView(c)
         }
-        if (entries.length() == 0) list.addView(text("Empty folder", color = Ui.MUTED))
+        if (entries.length() == 0) list.addView(text(
+            if (path == "/") "Nothing shared yet. On the PC, put files in PhoneBridge-Shared/Outgoing." else "Empty folder",
+            color = Ui.MUTED))
     }
 
     private fun pick() {
@@ -306,14 +308,14 @@ class FilesPanel(act: Activity) : PcPanel(act) {
                 toast(status.text.toString())
                 continue
             }
-            status.text = "Sending $name to the PC (Downloads/PhoneBridge)…"
+            status.text = "Sending $name to the PC (PhoneBridge-Shared/Incoming)…"
             val mime = act.contentResolver.getType(uri) ?: "application/octet-stream"
             Transfer.uploads.execute {   // not svc.worker: a few big files would stall everything else the phone answers
                 val failure = runCatching {
                     Transfer.send(svc, act.contentResolver.openInputStream(uri)!!, name, size, mime)
                 }.exceptionOrNull()
                 svc.main.post {
-                    status.text = if (failure == null) "Sent $name to the PC's Downloads/PhoneBridge"
+                    status.text = if (failure == null) "Sent $name to the PC's PhoneBridge-Shared/Incoming"
                                   else "Couldn't send $name: ${failure.message ?: failure.javaClass.simpleName}"
                 }
             }

@@ -28,58 +28,6 @@ def check(label: str, cond: bool) -> None:
         print(f" FAIL {label}")
 
 
-def home_through_a_link() -> None:
-    """The phone's PC-files tab where the home folder is reached through a symlink (/home -> /var/home)."""
-    real_home = pc_info.HOME
-    with tempfile.TemporaryDirectory() as tmp:
-        base = Path(tmp).resolve()
-        home = base / "var" / "home" / "me"
-        (home / "Docs").mkdir(parents=True)
-        (home / "Docs" / "a.txt").write_text("hi")
-        (home / ".ssh").mkdir()
-        (home / ".ssh" / "id").write_text("secret")
-        (base / "outside").mkdir()
-        (base / "outside" / "x.txt").write_text("out")
-        (home / "away").symlink_to(base / "outside")
-        (home / "keys").symlink_to(home / ".ssh")
-        (home / "loop").symlink_to(home / "loop")
-        (base / "link").symlink_to(base / "var" / "home")
-        pc_info.HOME = base / "link" / "me"
-
-        def listing(path: str) -> dict:
-            try:
-                return pc_info.list_dir(path)
-            except Exception as exc:  # noqa: BLE001 - a crash here disconnects the phone
-                return {"raised": repr(exc)}
-
-        def file(path: str):
-            try:
-                return pc_info.resolve_home_file(path)
-            except Exception as exc:  # noqa: BLE001
-                return repr(exc)
-
-        try:
-            root = listing("/")
-            check("a home reached through a link can be browsed", root.get("path") == "/"
-                  and "Docs" in [e["name"] for e in root.get("entries", [])])
-            docs = listing("/Docs")
-            check("…with paths relative to home", docs.get("path") == "/Docs"
-                  and [e["name"] for e in docs.get("entries", [])] == ["a.txt"])
-            check("…and its files can be fetched", file("/Docs/a.txt") == home / "Docs" / "a.txt")
-            check("hidden folders stay refused, directly or through a link",
-                  file(".ssh/id") is None and file("keys/id") is None and bool(listing("keys").get("error")))
-            check("links and ../ out of home stay refused", file("away/x.txt") is None
-                  and file("../../../../outside/x.txt") is None and bool(listing("away").get("error"))
-                  and bool(listing("..").get("error")))
-            check("a path with a NUL byte is refused, not raised",
-                  bool(listing("Docs\0").get("error")) and file("Docs/a.txt\0") is None)
-            check("a name too long for the file system is refused, not raised",
-                  bool(listing("n" * 5000).get("error")) and file("n" * 5000) is None)
-            check("a link loop is refused, not raised", file("loop/a") is None and bool(listing("loop").get("error")))
-        finally:
-            pc_info.HOME = real_home
-
-
 def app_list() -> None:
     """Only what the desktop's own app grid would show is offered to the phone."""
     real_dirs, real_env = pc_info._APP_DIRS, os.environ.get("XDG_CURRENT_DESKTOP")
@@ -142,7 +90,6 @@ def main() -> int:
     check("nmcli is asked for untranslated UTF-8 output",
           seen.get("env", {}).get("LC_ALL") == "C.UTF-8" and seen.get("errors") == "replace")
 
-    home_through_a_link()
     app_list()
 
     print(f"\n{PASS} passed, {FAIL} failed")

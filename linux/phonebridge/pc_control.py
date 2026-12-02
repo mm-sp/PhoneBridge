@@ -1,12 +1,14 @@
 """Answers the phone app's "control this PC" tabs (protocol/PROTOCOL.md section 4c):
-PC info, open ports/network, apps, home-folder files, clipboard, and remote mouse /
+PC info, open ports/network, apps, shared-folder files, clipboard, and remote mouse /
 keyboard / screen view through the RemoteDesktop portal (pc_remote.py).
 """
 from __future__ import annotations
 
 import asyncio
 import logging
+import shutil
 import time
+from pathlib import Path
 
 import gi
 
@@ -14,7 +16,7 @@ gi.require_version("Gio", "2.0")
 from gi.repository import Gio, GLib  # noqa: E402
 
 from .netutil import spawn
-from . import file_transfer, pc_info
+from . import file_transfer, pc_info, shared_files, shared_layout
 from .pc_remote import BTN_LEFT, BTN_MIDDLE, BTN_RIGHT, KEYSYMS, RemoteDesktop, ScreenStreamer
 from . import pairing
 from .security import ledger as sec_ledger, permissions
@@ -269,23 +271,62 @@ class PcControl:
 
         GLib.idle_add(launch)
 
+    # Only ~/PhoneBridge-Shared/Outgoing is readable by a phone; shared_files resolves every path inside it.
+
+    @staticmethod
+    def _shared_root() -> shared_files.SafeRoot:
+        return shared_files.SafeRoot(str(shared_layout.ensure_layout().outgoing))
+
+    def _files_unavailable(self, conn: DeviceConnection, exc: Exception) -> str:
+        if isinstance(exc, shared_files.ResolverUnavailable):
+            self._server.audit(sec_ledger.DENIED, conn.fingerprint, feature="files", message="pcfiles",
+                               mode="files.resolver_unavailable")
+            return "File sharing is off: this PC can't open shared files safely"
+        if isinstance(exc, shared_files.PathRejected):
+            return str(exc)
+        return (isinstance(exc, OSError) and exc.strerror) or "The folder can't be read"
+
+    def _list_shared(self, rel: str) -> dict:
+        with self._shared_root() as root:
+            found, truncated = root.list_dir(rel)
+        usage = shutil.disk_usage(shared_layout.layout().outgoing)
+        entries = [{"name": e["name"], "is_dir": e["kind"] == "dir", "size": e.get("size", 0),
+                    "mtime": e["mtime"] * 1000} for e in found]
+        entries.sort(key=lambda e: (not e["is_dir"], e["name"].lower()))
+        return {"path": "/" + rel if rel else "/", "entries": entries, "truncated": truncated,
+                "free": usage.free, "total": usage.total}
+
     async def _on_files_list(self, conn: DeviceConnection, env) -> None:
-        listing = await self._off_thread(pc_info.list_dir, str(env.payload.get("path", "/")))
+        rel = str(env.payload.get("path", "/")).strip("/")
+        try:
+            listing = await self._off_thread(self._list_shared, rel)
+        except (OSError, ValueError) as exc:
+            listing = {"path": "/", "entries": [], "error": self._files_unavailable(conn, exc)}
         await conn.send("control", "pc.files", listing)
 
+    def _open_shared(self, rel: str) -> shared_files.OpenedFile:
+        with self._shared_root() as root:
+            return root.open_file(rel)
+
     async def _on_files_get(self, conn: DeviceConnection, env) -> None:
-        path = pc_info.resolve_home_file(str(env.payload.get("path", "")))
-        if path is None:
+        rel = str(env.payload.get("path", "")).lstrip("/")
+        try:
+            opened = await self._off_thread(self._open_shared, rel)
+        except (OSError, ValueError) as exc:
+            self._files_unavailable(conn, exc)
             await conn.send("control", "pc.status", {"message": "That file can't be sent"})
             return
+        path = Path(rel)   # supplies the name only; the content comes from the open descriptor
         # Lands in the phone's Download/PhoneBridge (Files.receive on the phone).
         # In the background: handlers run inline on the connection's read loop, which must
         # stay free to read the phone's file.accept / file.reject.
         async def go() -> None:
             try:
-                await file_transfer.send_file(conn, path, extra_offer_fields={"from_pc": True})
+                await file_transfer.send_file(conn, path, extra_offer_fields={"from_pc": True}, opened=opened)
             except Exception as exc:  # noqa: BLE001
                 await conn.send("control", "pc.status", {"message": f"Couldn't send {path.name}: {exc}"})
+            finally:
+                opened.close()
 
         spawn(go())
 

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import posixpath
 import time
 from pathlib import Path
@@ -11,14 +12,19 @@ gi.require_version("Adw", "1")
 gi.require_version("Gdk", "4.0")
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk  # noqa: E402
 
-from .. import file_transfer
+from .. import file_transfer, shared_layout
 from .device_page import human_bytes
 from .loading import LoadingBar, LoadingMixin
 
 # File types that are safe to open without asking. HTML, SVG, scripts, desktop entries, archives, office macros etc. are not.
 SAFE_AUTO_OPEN = frozenset({".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".heic", ".txt", ".pdf", ".mp3", ".m4a", ".wav",
                             ".ogg", ".flac", ".mp4", ".mkv", ".mov", ".webm"})
-DOWNLOADS_DIR = Path.home() / "Downloads" / "PhoneBridge"
+log = logging.getLogger("phonebridge.ui.files")
+
+_SHARED = shared_layout.layout()
+DOWNLOADS_DIR = _SHARED.incoming                           # files from the phone
+SHARED_OUT_DIR = _SHARED.outgoing                          # what the phone may browse and download
+OLD_DOWNLOADS_DIR = Path.home() / "Downloads" / "PhoneBridge"   # used up to 1.4; never changed by this version
 REQUESTING = "Requesting from phone…"
 
 _ICON_BY_EXT = {
@@ -224,10 +230,13 @@ class FilesPage(Gtk.Box, LoadingMixin):
         bar = Gtk.Box(spacing=6, margin_start=16, margin_end=16)
         bar.append(Gtk.Label(label="Drop files anywhere on this tab to send them to the phone.", xalign=0,
                              hexpand=True, css_classes=["dim-label"], wrap=True))
-        open_dir = Gtk.Button(label="Open downloads folder", tooltip_text=str(DOWNLOADS_DIR))
-        open_dir.connect("clicked", lambda _b: (DOWNLOADS_DIR.mkdir(parents=True, exist_ok=True),
-                                                 Gio.AppInfo.launch_default_for_uri(DOWNLOADS_DIR.as_uri(), None)))
-        bar.append(open_dir)
+        folders = [("Received files", DOWNLOADS_DIR), ("Shared with phone", SHARED_OUT_DIR)]
+        if OLD_DOWNLOADS_DIR.is_dir():
+            folders.append(("Old folder", OLD_DOWNLOADS_DIR))
+        for label, folder in folders:
+            button = Gtk.Button(label=label, tooltip_text=f"Open {folder}")
+            button.connect("clicked", lambda _b, f=folder: self._open_folder(f))
+            bar.append(button)
         outer.append(bar)
         self._transfers = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE, css_classes=["boxed-list"])
         self._transfers.set_placeholder(Gtk.Label(label="No transfers yet", margin_top=24, margin_bottom=24,
@@ -238,6 +247,14 @@ class FilesPage(Gtk.Box, LoadingMixin):
         scroll.set_child(clamp)
         outer.append(scroll)
         return outer
+
+    def _open_folder(self, folder: Path) -> None:
+        try:
+            if folder != OLD_DOWNLOADS_DIR:
+                shared_layout.ensure_layout()
+            Gio.AppInfo.launch_default_for_uri(folder.as_uri(), None)
+        except (OSError, ValueError, GLib.Error) as exc:
+            log.warning("can't open %s: %s", folder, exc)
 
     def _transfer_row(self, key: str, title: str, subtitle: str, incoming: bool) -> None:
         if key in self._transfer_rows:
