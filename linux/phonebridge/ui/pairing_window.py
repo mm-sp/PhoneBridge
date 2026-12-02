@@ -114,7 +114,7 @@ class PairingWindow(Adw.Window):
             log.warning("could not draw the pairing QR code: %s", exc)
             self._qr_picture.set_filename(None)
         self._timer_label.set_label(f"This code refreshes in {self._pending.seconds_left()} s")
-        wifi_pairing.active_pairing = {"name": self._pending.pc_name, "port": wifi_pairing.PAIR_PORT}
+        wifi_pairing.active_pairing = {"port": wifi_pairing.PAIR_PORT}   # no name on the network
 
         routes = ["Wi-Fi"] + (["Bluetooth"] if bt_addr else [])
         self._status_label.set_label(f"Waiting for your phone ({' or '.join(routes)})…")

@@ -21,7 +21,7 @@ from .pairing import PairedDevice, PendingPairing
 
 PAIR_PORT = 28102
 
-# Set while the pairing dialog is open: {"name": pc_name, "port": PAIR_PORT}.
+# Set while the pairing dialog is open: {"port": PAIR_PORT}.
 active_pairing: dict | None = None
 
 _SKIP_IFACE_PREFIXES = ("lo", "docker", "br-", "veth", "virbr", "vmnet", "tun", "tap", "wg", "zt")

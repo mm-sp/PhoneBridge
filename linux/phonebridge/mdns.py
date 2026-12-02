@@ -3,13 +3,12 @@ phone can find this PC without a remembered IP. Best effort: no Avahi, no advert
 and the UDP broadcast discovery in transport.py keeps working either way.
 
 The TXT record carries only the first 16 hex chars of the (public) TLS certificate
-fingerprint, so a phone can skip other PhoneBridge PCs on the same network; the TLS pin
-and the session key are what actually authenticate.
+fingerprint, so a phone can skip other PhoneBridge PCs on the same network. That prefix is a stable identifier that
+follows this PC across networks: it is not secret and proves nothing. The TLS pin and the session key authenticate.
 """
 from __future__ import annotations
 
 import logging
-import socket
 
 log = logging.getLogger("phonebridge.mdns")
 
@@ -30,7 +29,7 @@ def advertise(port: int, cert_fingerprint: str) -> bool:
                               None, GLib.VariantType("(o)"), Gio.DBusCallFlags.NONE, 2000, None)
         group_path = reply.unpack()[0]
         txt = [list(f"cert={cert_fingerprint[:16]}".encode()), list(b"v=2")]
-        name = f"PhoneBridge on {socket.gethostname()}"
+        name = "PhoneBridge"   # no host name on the network; Avahi renames a duplicate itself
         bus.call_sync(
             "org.freedesktop.Avahi", group_path, "org.freedesktop.Avahi.EntryGroup", "AddService",
             GLib.Variant("(iiussssqaay)", (-1, -1, 0, name, SERVICE_TYPE, "", "", port, txt)),

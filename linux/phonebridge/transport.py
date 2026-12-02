@@ -271,7 +271,7 @@ class _DiscoveryResponder(asyncio.DatagramProtocol):
             active = wifi_pairing.active_pairing
             if active is None:
                 return
-            reply = json.dumps({"phonebridge": "pairing_here", **active}).encode()
+            reply = json.dumps({"phonebridge": "pairing_here", "port": active["port"]}).encode()
             if self.transport is None:
                 return
             self.transport.sendto(reply, addr)
