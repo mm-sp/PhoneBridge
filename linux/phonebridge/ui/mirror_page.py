@@ -78,6 +78,13 @@ class MirrorPage(Gtk.Box):
         toolbar.append(self._volume_label)
         self._status = Gtk.Label(xalign=1, hexpand=True, css_classes=["dim-label"], ellipsize=3)
         toolbar.append(self._status)
+        drawer = Gtk.ToggleButton(icon_name="input-keyboard-symbolic",
+                                  tooltip_text="Show the typing bar and clipboard tools")
+        drawer.connect("toggled", lambda b: self._extras.set_reveal_child(b.get_active()))
+        toolbar.append(drawer)
+        full = Gtk.Button(icon_name="view-fullscreen-symbolic", tooltip_text="Full screen (F11) — the phone fills the window")
+        full.connect("clicked", lambda _b: self._toggle_fullscreen())
+        toolbar.append(full)
         self.append(toolbar)
 
         self._picture = Gtk.Picture(vexpand=True, hexpand=True, focusable=True, can_shrink=True)
@@ -96,8 +103,12 @@ class MirrorPage(Gtk.Box):
         self.append(self._view)
 
         # Live keyboard: every key goes straight into the phone's selected text box.
+        # Typing bar and clipboard strip live in a drawer that starts closed, so the phone gets the whole window.
+        extras = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        self._extras = Gtk.Revealer(child=extras, reveal_child=False,
+                                    transition_type=Gtk.RevealerTransitionType.SLIDE_UP)
         self._typer = LiveTypeBar(on_input)
-        self.append(self._typer)
+        extras.append(self._typer)
 
         # Cross-device clipboard (it also syncs automatically in the background).
         clip = Gtk.Box(spacing=8, css_classes=["clip-strip"])
@@ -114,7 +125,8 @@ class MirrorPage(Gtk.Box):
         to_pc = Gtk.Button(label="Copy to PC")
         to_pc.connect("clicked", lambda _b: self._clip_text and on_copy_to_pc(self._clip_text))
         clip.append(to_pc)
-        self.append(clip)
+        extras.append(clip)
+        self.append(self._extras)
         self._clip_text = ""
         self._pc_clipboard = pc_clipboard
 
@@ -279,6 +291,11 @@ class MirrorPage(Gtk.Box):
 
     # ---------------------------------------------------------------- clipboard
 
+    def _toggle_fullscreen(self) -> None:
+        win = self.get_root()
+        if win is not None:
+            win.unfullscreen() if win.is_fullscreen() else win.fullscreen()
+
     def set_clipboard(self, text: str, source: str) -> None:
         """Latest clipboard text from either device ("phone" or "pc")."""
         self._clip_text = text
@@ -331,6 +348,9 @@ class MirrorPage(Gtk.Box):
         return True
 
     def _on_key(self, _controller, keyval: int, _keycode: int, state: Gdk.ModifierType) -> bool:
+        if keyval == Gdk.KEY_F11:
+            self._toggle_fullscreen()
+            return True
         if not self._mirroring:
             return False
         if keyval == Gdk.KEY_Escape:
