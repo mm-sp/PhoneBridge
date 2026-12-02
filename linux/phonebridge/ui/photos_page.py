@@ -6,7 +6,7 @@ import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Gio, Gtk  # noqa: E402
+from gi.repository import Adw, Gio, Gtk  # noqa: E402
 
 from .loading import LoadingBar, LoadingMixin
 from .notifications_page import friendly_time, texture_from_b64
@@ -46,6 +46,9 @@ class PhotosPage(Gtk.Box, LoadingMixin):
                                  margin_start=16, margin_end=16, valign=Gtk.Align.START)
         self._scroll = Gtk.ScrolledWindow(vexpand=True)
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        self._empty = Adw.StatusPage(title="No photos yet", icon_name="image-x-generic-symbolic", vexpand=True,
+                                     description="Connect your phone to browse its photos here.")
+        box.append(self._empty)
         box.append(self._flow)
         self._more_btn = Gtk.Button(label=f"Load {PAGE_SIZE} more photos", halign=Gtk.Align.CENTER, visible=False, margin_bottom=16,
                                     css_classes=["pill"])
@@ -88,6 +91,8 @@ class PhotosPage(Gtk.Box, LoadingMixin):
     def _clear_tiles(self) -> None:
         while (child := self._flow.get_first_child()) is not None:
             self._flow.remove(child)
+        self._empty.set_visible(True)
+        self._empty.set_description("Connect your phone to browse its photos here.")
 
     def reload(self) -> None:
         self._clear_tiles()
@@ -132,9 +137,11 @@ class PhotosPage(Gtk.Box, LoadingMixin):
         for photo in payload.get("photos", []):
             self._flow.append(self._tile(photo))
             self._loaded += 1
+        self._empty.set_visible(self._flow.get_first_child() is None)
         self._count.set_label(f"Photos · {self._loaded} of {self._total}" if self._total else "Photos")
         self._more_btn.set_visible(self._loaded < self._total)
         if not self._total:
+            self._empty.set_description("Allow the Storage permission in PhoneBridge on the phone, then reload.")
             self._status_row.set_label("No photos found (allow the Storage permission in PhoneBridge on the phone)")
 
     def _tile(self, photo: dict) -> Gtk.Widget:

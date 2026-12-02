@@ -32,6 +32,11 @@ class MainActivity : Activity() {
     private lateinit var checklist: LinearLayout
     private lateinit var unpairBtn: Button
     private lateinit var connectBtn: Button
+    private lateinit var scanBtn: Button
+    private lateinit var pinBtn: Button
+    private lateinit var setupTitle: TextView
+    private val todoRows = mutableListOf<View>()
+    private val doneRows = mutableListOf<View>()
 
     private val runtimePermissions = arrayOf(
         Manifest.permission.READ_SMS, Manifest.permission.SEND_SMS, Manifest.permission.RECEIVE_SMS,
@@ -335,8 +340,10 @@ class MainActivity : Activity() {
             refresh()
         }
         card.addView(connectBtn)
-        card.addView(button("Scan QR code on PC", primary = true) { scanQr() })
-        card.addView(button("Pair with PIN instead") { pinDialog() })
+        scanBtn = button("Scan QR code on PC", primary = true) { scanQr() }
+        card.addView(scanBtn)
+        pinBtn = button("Pair with PIN instead") { pinDialog() }
+        card.addView(pinBtn)
         unpairBtn = button("Unpair") { confirmUnpair() }.also { Ui.styleButton(it, Ui.Kind.DANGER) }
         card.addView(unpairBtn)
         root.addView(card)
@@ -353,7 +360,8 @@ class MainActivity : Activity() {
         })
         root.addView(clipCard)
 
-        root.addView(section("Setup"))
+        setupTitle = section("Setup")
+        root.addView(setupTitle)
         checklist = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         root.addView(checklist)
 
@@ -368,9 +376,13 @@ class MainActivity : Activity() {
             ?: if (pc == null) "Open PhoneBridge on your PC, click \"Pair a device\" and scan its QR code." else "Not connected."
         unpairBtn.visibility = if (pc == null) View.GONE else View.VISIBLE
         connectBtn.visibility = if (pc != null && svc?.isConnected() != true) View.VISIBLE else View.GONE
+        // One filled button at a time: Connect once paired, otherwise the QR scan; re-pairing is the quieter choice.
+        Ui.styleButton(scanBtn, if (pc == null) Ui.Kind.PRIMARY else Ui.Kind.SECONDARY)
+        Ui.styleButton(pinBtn, if (pc == null) Ui.Kind.SECONDARY else Ui.Kind.GHOST)
         if (::headerChip.isInitialized) updateHeaderChip()
 
         checklist.removeAllViews()
+        todoRows.clear(); doneRows.clear()
         val missingRuntime = runtimePermissions.filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
         addCheck("Messages, calls, contacts, photos, files, camera", missingRuntime.isEmpty(),
             if (missingRuntime.isEmpty()) "All allowed" else "${missingRuntime.size} permission(s) still needed") {
@@ -407,6 +419,11 @@ class MainActivity : Activity() {
             @Suppress("BatteryLife")
             startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
         }
+        // Things still to do come first; finished ones shrink to a single line below.
+        todoRows.forEach { checklist.addView(it) }
+        doneRows.forEach { checklist.addView(it) }
+        val total = todoRows.size + doneRows.size
+        setupTitle.text = if (todoRows.isEmpty()) "SETUP · ALL DONE" else "SETUP · ${doneRows.size} OF $total DONE"
     }
 
     private fun notificationAccess(): Boolean {
@@ -417,16 +434,17 @@ class MainActivity : Activity() {
 
     private fun addCheck(title: String, ok: Boolean, detail: String, onAllow: () -> Unit) {
         val row = card()
+        if (ok) row.setPadding(dp(16), dp(8), dp(16), dp(8))
         val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         top.addView(Ui.chip(this, if (ok) "✓" else "!", if (ok) Ui.GREEN else Ui.WARN,
             Color.parseColor(if (ok) "#163327" else "#3A2E14")).apply { setPadding(dp(10), dp(4), dp(10), dp(4)) })
         val texts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), 0, dp(8), 0) }
-        texts.addView(Ui.text(this, title, 15f, bold = true, color = if (ok) Ui.TEXT else Ui.TEXT))
-        texts.addView(Ui.text(this, detail, 12f, color = Ui.MUTED))
+        texts.addView(Ui.text(this, title, 15f, bold = true, color = if (ok) Ui.TEXT2 else Ui.TEXT))
+        if (!ok) texts.addView(Ui.text(this, detail, 12f, color = Ui.MUTED))
         top.addView(texts, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         if (!ok) top.addView(Ui.button(this, "Allow", Ui.Kind.PRIMARY) { onAllow() })
         row.addView(top)
-        checklist.addView(row)
+        (if (ok) doneRows else todoRows).add(row)
     }
 
     // ------------------------------------------------------------------ pairing

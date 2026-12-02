@@ -127,7 +127,8 @@ class _DeviceCard:
         self._disconnect_btn = Gtk.Button(label="Disconnect", css_classes=["flat"], valign=Gtk.Align.CENTER,
                                           visible=False, tooltip_text="Let another paired phone connect")
         self._disconnect_btn.connect("clicked", lambda _b: on_disconnect(device.fingerprint))
-        forget = Gtk.Button(label="Forget", css_classes=["flat"], valign=Gtk.Align.CENTER)
+        forget = Gtk.Button(label="Forget", css_classes=["flat", "destructive-action"], valign=Gtk.Align.CENTER,
+                            halign=Gtk.Align.END, tooltip_text="Remove this phone's pairing from this PC")
         forget.connect("clicked", lambda _b: on_forget(device))
         self.connected = False
         self._link = "lan"
@@ -151,13 +152,14 @@ class _DeviceCard:
         self._chips = Gtk.Box(spacing=6, margin_top=6)
         text.append(self._chips)
         hero.append(text)
-        actions = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, valign=Gtk.Align.CENTER)
+        actions = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, valign=Gtk.Align.CENTER, halign=Gtk.Align.END)
         actions.append(self._disconnect_btn)
         self._pc_control = Gtk.CheckButton(label="Allow PC control", active=device.pc_control_active(),
                                            tooltip_text="Let this phone use this PC's files, screen view "
                                                         "and keyboard/mouse. Off by default; when ticking it you choose how "
                                                         "long: a set time, or forever until you untick it.")
         self._pc_control.connect("toggled", self._on_pc_control_toggled)
+        self._pc_control.set_halign(Gtk.Align.END)
         actions.append(self._pc_control)
         self._update_pc_control_label()
         GLib.timeout_add_seconds(15, self._update_pc_control_label)
@@ -248,6 +250,10 @@ class _DeviceCard:
         self._link = link
         self._address = address or ""
         self._disconnect_btn.set_visible(connected)
+        # Live readings only mean something while the phone is there; offline they'd be a column of "—".
+        for key, row in self._rows.items():
+            row.set_visible(connected or key == "link")
+        self._hotspot_row.set_sensitive(connected)
         self._status.set_label("● Connected" if connected else "○ Offline")
         self._status.set_css_classes(["status-pill", "online" if connected else "offline"])
         if connected:

@@ -61,8 +61,9 @@ class MessagesPage(Gtk.Box, LoadingMixin):
         self._thread_list = Gtk.ListBox(css_classes=["navigation-sidebar"])
         self._thread_list.set_filter_func(self._filter)
         self._thread_list.connect("row-activated", self._on_thread_activated)
-        self._thread_list.set_placeholder(Gtk.Label(label="No conversations loaded yet", margin_top=24,
-                                                    css_classes=["dim-label"]))
+        self._thread_list.set_placeholder(Adw.StatusPage(title="No conversations", icon_name="mail-unread-symbolic",
+                                                      description="Connect your phone to load its text messages.",
+                                                      css_classes=["compact"]))
         left_inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         left_inner.append(self._thread_list)
         self._more_threads_btn = Gtk.Button(label="Load more conversations", visible=False, margin_top=6,

@@ -202,7 +202,8 @@ class MainWindow(Adw.ApplicationWindow):
         sidebar_toolbar = Adw.ToolbarView()
         sidebar_header = Adw.HeaderBar(title_widget=Gtk.Label(label="PhoneBridge", css_classes=["heading"]))
         sidebar_toolbar.add_top_bar(sidebar_header)
-        sidebar_toolbar.set_content(sidebar_list)
+        sidebar_toolbar.set_content(Gtk.ScrolledWindow(child=sidebar_list, hscrollbar_policy=Gtk.PolicyType.NEVER,
+                                                       propagate_natural_height=False))
         bottom = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4, margin_bottom=10, margin_start=10,
                          margin_end=10)
         status_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2, css_classes=["status-card"])

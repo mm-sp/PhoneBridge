@@ -163,3 +163,12 @@ button.volume-btn {
   border-radius: 12px;
   padding: 6px 10px;
 }
+
+/* Hero card: "Forget" reads as the destructive action it is, without a filled button. */
+.hero-card button.flat.destructive-action {
+  background: none;
+  color: @error_color;
+}
+.hero-card button.flat.destructive-action:hover {
+  background-color: alpha(@error_color, 0.14);
+}
