@@ -31,6 +31,10 @@ object Transfer {
     /** Files the user picks on the phone: two at a time, the rest wait their turn. */
     val uploads: java.util.concurrent.ExecutorService = java.util.concurrent.Executors.newFixedThreadPool(2)
 
+    /** The PC takes two files from a phone at a time (its limit): files the user picked and files the PC asked for
+     *  share these two places, and the rest wait for one instead of being refused. */
+    private val sending = java.util.concurrent.Semaphore(2, true)
+
     /** Offers this phone made that still await file.accept / file.reject. */
     private val offers = PendingOffers<Connection, JSONObject>()
 
@@ -83,6 +87,21 @@ object Transfer {
     /** Sends one file to the PC; throws IOException if the PC rejects it or the transfer fails. */
     fun send(svc: BridgeService, input: InputStream, filename: String, size: Long, mime: String,
              extra: JSONObject? = null, mtime: Long = 0) {
+        try {
+            sending.acquire()
+        } catch (e: InterruptedException) {
+            input.close()
+            throw java.io.IOException("cancelled")
+        }
+        try {
+            offerAndSend(svc, input, filename, size, mime, extra, mtime)
+        } finally {
+            sending.release()
+        }
+    }
+
+    private fun offerAndSend(svc: BridgeService, input: InputStream, filename: String, size: Long, mime: String,
+                             extra: JSONObject?, mtime: Long) {
         val c = svc.connection()
         val pc = Store.load(svc)
         if (c == null || pc == null) { input.close(); throw java.io.IOException("not connected to the PC") }

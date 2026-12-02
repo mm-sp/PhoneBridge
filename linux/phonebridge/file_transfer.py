@@ -22,12 +22,15 @@ import logging
 import mimetypes
 import os
 import shutil
+import stat
+import time
+import unicodedata
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from .netutil import spawn
-from . import crypto, shared_files
+from . import crypto, shared_files, shared_layout
 from .transport import DeviceConnection
 
 log = logging.getLogger("phonebridge.file_transfer")
@@ -36,6 +39,13 @@ CHUNK_SIZE = 256 * 1024
 OFFER_TIMEOUT = 120  # seconds the receiver has to answer / connect
 STALL_TIMEOUT = 120  # a transfer in which the phone sends nothing, or takes nothing, for this long is over
 MAX_NAME_BYTES = 255  # the longest file name Linux file systems take
+# Limits for files coming from a phone (not configurable in this release).
+MAX_UPLOAD_BYTES = 2 * 1024 ** 3
+INCOMING_QUOTA_BYTES = 4 * 1024 ** 3
+MAX_UPLOADS_PER_DEVICE = 2
+MIN_FREE_BYTES = 1024 ** 3      # the free space kept on the volume is this or MIN_FREE_FRACTION of it, if larger
+MIN_FREE_FRACTION = 0.05
+RECHECK_BYTES = 64 << 20        # while receiving, quota and free space are counted again this often
 AUTH_PREFIX = b"PBFILE:"
 HASH_PREFIX = b"SHA256:"
 
@@ -78,28 +88,68 @@ _IN: dict[str, _Inbound] = {}
 
 def _open_part(path: Path):
     """Opens (creating if needed) a partial-download file readable by this user only (0600): half-received data must
-    not be visible to other local users or to apps that can read the download folder."""
-    fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
-    os.chmod(path, 0o600)
+    not be visible to other local users or to apps that can read the download folder. A link or anything but a plain,
+    singly linked file of ours is refused."""
+    fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1 or st.st_uid != os.getuid():
+            raise TransferError("the PC can't use the partial file")
+        os.fchmod(fd, 0o600)
+    except BaseException:
+        os.close(fd)
+        raise
     return os.fdopen(fd, "r+b")
 
 
-STALE_PARTIAL_SECONDS = 7 * 24 * 3600
+STALE_PARTIAL_SECONDS = 24 * 3600
 
 
 def purge_stale_partials(dest_dir: Path, max_age: float = STALE_PARTIAL_SECONDS) -> int:
     """Deletes abandoned partial downloads (.pb-*.part) older than `max_age`, so interrupted transfers don't linger."""
-    import time
-
     n = 0
+    in_use = {i.part_path for i in _IN.values() if not i.done.done()}
     for p in dest_dir.glob(".pb-*.part"):
         try:
-            if time.time() - p.stat().st_mtime > max_age:
+            if p not in in_use and time.time() - p.lstat().st_mtime > max_age:
                 p.unlink()
                 n += 1
         except OSError:
             pass
     return n
+
+
+def _partial_dir(dest_dir: Path) -> Path:
+    """Where partials for `dest_dir` are written: the shared folder keeps them out of Incoming, in Temporary."""
+    shared = shared_layout.layout()
+    return shared.temporary if dest_dir == shared.incoming else dest_dir
+
+
+def _files_size(folder: Path) -> int:
+    total = 0
+    for root, _dirs, names in os.walk(folder):
+        for name in names:
+            try:
+                st = os.lstat(os.path.join(root, name))
+            except OSError:
+                continue
+            if stat.S_ISREG(st.st_mode):
+                total += st.st_size
+    return total
+
+
+def _free_space_short(dest_dir: Path, needed: int) -> bool:
+    usage = shutil.disk_usage(dest_dir)
+    return usage.free - needed < max(MIN_FREE_BYTES, int(usage.total * MIN_FREE_FRACTION))
+
+
+def _quota_exceeded(dest_dir: Path, coming: int) -> bool:
+    """The quota covers the shared Incoming folder only (not requested photos or the mounted folder's cache)."""
+    return dest_dir == shared_layout.layout().incoming and _files_size(dest_dir) + coming > INCOMING_QUOTA_BYTES
+
+
+_QUOTA_REASON = "the PC's Incoming folder is full: move or delete files there"
+_SPACE_REASON = "not enough free space on the PC"
 
 
 async def cancel_transfer(conn, tid: str, notify: bool = True) -> bool:
@@ -160,15 +210,17 @@ def _safe_key(key: str) -> str:
     return "".join(ch for ch in key if ch.isalnum())[:40]
 
 
-def _claim_part(dest_dir: Path, key: str, tid: str, session_id: str | None, source_path) -> tuple[Path, bool]:
+def _claim_part(dest_dir: Path, device_fp: str, key: str, tid: str, session_id: str | None,
+                source_path) -> tuple[Path, bool]:
     """(partial file, may a later attempt resume it) for a new incoming transfer. Two transfers must never write one
     partial: each checks only the bytes it received, so the mix would be saved as a good file."""
-    part = dest_dir / f".pb-{key}.part"
+    stem = f".pb-{hashlib.sha256(device_fp.encode()).hexdigest()[:12]}-{key}"   # one phone can't resume another's
+    part = dest_dir / f"{stem}.part"
     for other in list(_IN.values()):
         if other.part_path != part or other.done.done():
             continue
         if other.session_id == session_id:   # the same file twice at once: the second gets a partial of its own
-            return dest_dir / f".pb-{key}-{_safe_key(tid)}.part", False
+            return dest_dir / f"{stem}-{_safe_key(tid)}.part", False
         # Left over from a link that has since been replaced: this is the retry, so end the old one and resume.
         other.cancelled = True
         other.replaced = bool(source_path) and other.payload.get("source_path") == source_path
@@ -295,14 +347,47 @@ def _numbered(name: str, n: int) -> str:
     return stem + mark + suffix
 
 
+def _safe_name(name: str) -> str:
+    """The name a received file is saved under: no path, no control characters, not hidden, at most 255 bytes."""
+    name = unicodedata.normalize("NFC", str(name).encode("utf-8", "replace").decode("utf-8"))
+    name = Path(name).name   # strip any path components the sender included
+    name = "".join("_" if unicodedata.category(c) == "Cc" or c == "/" else c for c in name)
+    bare = name.lstrip(".")
+    name = "_" * (len(name) - len(bare)) + bare
+    if not name:
+        return "file"
+    if len(name.encode("utf-8")) > MAX_NAME_BYTES:
+        suffix = Path(name).suffix
+        if len(suffix.encode("utf-8")) > MAX_NAME_BYTES // 2:
+            suffix = ""
+        stem = name[:len(name) - len(suffix)] if suffix else name
+        stem = stem.encode("utf-8")[:MAX_NAME_BYTES - len(suffix.encode("utf-8"))].decode("utf-8", "ignore")
+        name = stem + suffix
+    return name
+
+
 def _unique_dest(dest_dir: Path, name: str) -> Path:
-    safe = Path(name).name or "file"  # strip any path components the sender included
+    """A name that is free right now. `_store` is what guarantees nothing is overwritten."""
+    safe = _safe_name(name)
     dest = dest_dir / safe
     n = 1
-    while dest.exists():  # never overwrite an earlier download with the same name
+    while os.path.lexists(dest):
         dest = dest_dir / _numbered(safe, n)
         n += 1
     return dest
+
+
+def _store(part: Path, dest_dir: Path, name: str) -> Path:
+    for _ in range(1000):
+        dest = _unique_dest(dest_dir, name)
+        try:
+            shared_layout.move_no_replace(part, dest)
+            return dest
+        except FileExistsError:   # taken between looking and moving
+            continue
+        except OSError as exc:
+            raise TransferError(f"the PC can't save the file safely ({exc.strerror})") from exc
+    raise TransferError("the PC can't find a free name for the file")
 
 
 async def accept_offer(conn: DeviceConnection, envelope, dest_dir: Path, on_progress=None, on_done=None,
@@ -323,28 +408,47 @@ async def accept_offer(conn: DeviceConnection, envelope, dest_dir: Path, on_prog
         failed("unsupported transfer; update PhoneBridge")
         await conn.send("control", "file.reject", {"transfer_id": tid, "reason": "unsupported transfer; update PhoneBridge"})
         return
+    async def refuse(reason: str) -> None:
+        failed(reason)
+        await conn.send("control", "file.reject", {"transfer_id": tid, "reason": reason})
+
+    if size > MAX_UPLOAD_BYTES:
+        await refuse("the file is larger than 2 GiB")
+        return
     key = _safe_key(str(p.get("resume_key", ""))) or _safe_key(tid)
     session_id = getattr(conn, "session_id", None)
+    fingerprint = getattr(conn, "fingerprint", "")
     try:
-        dest_dir.mkdir(parents=True, exist_ok=True)
-        purge_stale_partials(dest_dir)
-        part, resumable = _claim_part(dest_dir, key, tid, session_id, p.get("source_path"))
-        offset = part.stat().st_size if part.exists() else 0
+        shared = shared_layout.layout()
+        if dest_dir == shared.incoming:
+            shared_layout.ensure_layout(shared.base)
+        else:
+            dest_dir.mkdir(parents=True, exist_ok=True)
+        part_dir = _partial_dir(dest_dir)
+        purge_stale_partials(part_dir)
+        part, resumable = _claim_part(part_dir, fingerprint, key, tid, session_id, p.get("source_path"))
+        # Transfers of an older link that this one replaces were ended by _claim_part and don't count.
+        running = [i for i in _IN.values() if not i.done.done()]
+        if sum(i.device_fp == fingerprint for i in running) >= MAX_UPLOADS_PER_DEVICE:
+            await refuse("too many files are being sent at once")
+            return
+        offset = part.lstat().st_size if os.path.lexists(part) else 0
         if offset >= size:  # stale/complete leftovers: start over
             part.unlink(missing_ok=True)
             offset = 0
-        free = shutil.disk_usage(dest_dir).free
-    except OSError as exc:
+        others = [i for i in running if i.dest_dir == dest_dir]
+        if _quota_exceeded(dest_dir, size + sum(int(i.payload["size"]) for i in others)):
+            await refuse(_QUOTA_REASON)
+            return
+        if _free_space_short(dest_dir, size - offset):
+            await refuse(_SPACE_REASON)
+            return
+    except (OSError, shared_files.PathRejected) as exc:
         # A download folder that can't be used (no permission, a file in its place, a read-only disk) refuses this file.
         # Left to propagate, it ended the whole connection to the phone. The reason leaves out this PC's paths.
         log.warning("can't receive into %s: %s", dest_dir, exc)
-        reason = f"the PC can't use its download folder ({exc.strerror or type(exc).__name__})"
-        failed(reason)
-        await conn.send("control", "file.reject", {"transfer_id": tid, "reason": reason})
-        return
-    if free < (size - offset) + (64 << 20):
-        failed("not enough free space on the PC")
-        await conn.send("control", "file.reject", {"transfer_id": tid, "reason": "not enough free space on the PC"})
+        reason = getattr(exc, "strerror", None) or type(exc).__name__
+        await refuse(f"the PC can't use its download folder ({reason})")
         return
     inb = _Inbound(payload=p, device_fp=conn.fingerprint, dest_dir=dest_dir, part_path=part, offset=offset,
                    on_progress=on_progress, session_id=session_id)
@@ -390,6 +494,14 @@ async def _stream_inbound(inb: _Inbound, reader, writer, cipher) -> None:
     digest = hashlib.sha256()
     loop = asyncio.get_running_loop()
     inb.dest_dir.mkdir(parents=True, exist_ok=True)
+    check_at = inb.offset + RECHECK_BYTES
+
+    def limits(received: int) -> None:
+        if _quota_exceeded(inb.dest_dir, received):
+            raise TransferError(_QUOTA_REASON)
+        if _free_space_short(inb.dest_dir, 0):
+            raise TransferError(_SPACE_REASON)
+
     with _open_part(inb.part_path) as f:
         f.truncate(inb.offset)
         f.seek(0)
@@ -411,14 +523,26 @@ async def _stream_inbound(inb: _Inbound, reader, writer, cipher) -> None:
             received += len(chunk)
             if inb.on_progress:
                 inb.on_progress(received, size)
+            if received >= check_at:
+                f.flush()
+                try:
+                    limits(received)
+                except TransferError:
+                    inb.part_path.unlink(missing_ok=True)
+                    raise
+                check_at = received + RECHECK_BYTES
         trailer = await _read_incoming(reader, cipher)
     ok = trailer == HASH_PREFIX + digest.hexdigest().encode()
     await _write_frame(writer, cipher, b"OK" if ok else b"BAD")
     if not ok:
         inb.part_path.unlink(missing_ok=True)  # corrupt: don't resume from garbage
         raise TransferError("checksum mismatch")
-    dest = _unique_dest(inb.dest_dir, str(inb.payload.get("filename", "file")))
-    os.replace(inb.part_path, dest)
+    try:
+        limits(size)   # other uploads may have filled the folder meanwhile
+        dest = _store(inb.part_path, inb.dest_dir, str(inb.payload.get("filename", "file")))
+    except TransferError:
+        inb.part_path.unlink(missing_ok=True)
+        raise
     log.info("received %s (%d bytes, sha256 ok)", dest.name, size)
     inb.done.set_result(dest)
 

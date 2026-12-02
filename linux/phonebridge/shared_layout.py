@@ -1,6 +1,8 @@
-"""The PC's shared folder, `~/PhoneBridge-Shared`: its layout and the rules a root must meet. Phone-supplied paths are never handled here: that is `shared_files.SafeRoot`."""
+"""The PC's shared folder, `~/PhoneBridge-Shared`: its layout, the rules a root must meet, and the move that never
+overwrites. Phone-supplied paths are never handled here: that is `shared_files.SafeRoot`."""
 from __future__ import annotations
 
+import ctypes
 import errno
 import os
 import stat
@@ -8,6 +10,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .shared_files import PathRejected
+
+_libc = ctypes.CDLL(None, use_errno=True)
 
 SHARED_NAME = "PhoneBridge-Shared"
 _PROTECTED = (".ssh", ".config", ".local/share/phonebridge")   # a root may not be, contain or sit inside these
@@ -71,3 +75,29 @@ def ensure_layout(base: Path | None = None) -> SharedLayout:
     if os.stat(result.incoming).st_dev != os.stat(result.temporary).st_dev:
         raise PathRejected("root", "Incoming and Temporary must be on the same file system")
     return result
+
+
+_RENAME_NOREPLACE = 1
+_AT_FDCWD = -100
+
+
+def _renameat2_noreplace(src: str, dst: str) -> None:
+    func = getattr(_libc, "renameat2", None)
+    if func is None:
+        raise OSError(errno.ENOSYS, os.strerror(errno.ENOSYS))
+    if func(_AT_FDCWD, os.fsencode(src), _AT_FDCWD, os.fsencode(dst), _RENAME_NOREPLACE) != 0:
+        err = ctypes.get_errno()
+        raise OSError(err, os.strerror(err), dst)
+
+
+def move_no_replace(src: Path, dst: Path) -> None:
+    """Moves `src` to `dst` without ever replacing something already there (FileExistsError). Where the file system has
+    no RENAME_NOREPLACE, link() + unlink() does the same; where neither works the move fails."""
+    try:
+        _renameat2_noreplace(str(src), str(dst))
+        return
+    except OSError as exc:
+        if exc.errno not in (errno.EINVAL, errno.ENOTSUP, errno.ENOSYS):
+            raise
+    os.link(src, dst, follow_symlinks=False)
+    os.unlink(src)

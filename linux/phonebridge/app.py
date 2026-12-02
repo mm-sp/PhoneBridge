@@ -107,12 +107,13 @@ class PhoneBridgeApp(Adw.Application):
             ledger.PERMISSION, dev.fingerprint, feature=feat, mode=mode))
         self.server.ask_callback = self._ask_permission
         self._prepare_shared_folder()
+        GLib.timeout_add_seconds(3600, self._prepare_shared_folder)
         GLib.timeout_add_seconds(15, self._usb_tick)
 
     def _prepare_shared_folder(self) -> bool:
-        """At start: the shared folder exists."""
+        """At start and hourly: the shared folder exists and abandoned partial uploads are gone."""
         try:
-            shared_layout.ensure_layout()
+            file_transfer.purge_stale_partials(shared_layout.ensure_layout().temporary)
         except (OSError, shared_files.PathRejected) as exc:
             logging.getLogger("phonebridge").warning("the shared folder can't be used: %s", exc)
         return True

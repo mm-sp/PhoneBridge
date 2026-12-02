@@ -111,6 +111,9 @@ async def phone_receives(phone: FakePhone, dest: Path, stop_after=None, reject=F
     return offer, got, ok
 
 
+TAG = hashlib.sha256(b"deadbeefcafef00d").hexdigest()[:12]   # partial names carry the phone's tag
+
+
 async def main_async() -> int:
     tmp_devices_dir = Path(tempfile.mkdtemp()) / "devices"
     pairing.DEVICES_DIR = tmp_devices_dir
@@ -263,7 +266,7 @@ async def main_async() -> int:
     w.close()
     await asyncio.sleep(0.3)
     check("PC answers BAD on a hash mismatch", verdict == b"BAD")
-    check("no file was kept", not (dest_pc / "bad.bin").exists() and not (dest_pc / ".pb-zzz.part").exists())
+    check("no file was kept", not (dest_pc / "bad.bin").exists() and not (dest_pc / f".pb-{TAG}-zzz.part").exists())
 
     print("7b. cancelling a PC -> phone transfer")
     big2 = work / "cancel-me.bin"
@@ -314,7 +317,7 @@ async def main_async() -> int:
     w.write(phone.frame(upc[:CHUNK]))
     await w.drain()
     await asyncio.sleep(0.4)
-    part = dest_pc / ".pb-cancelkey.part"
+    part = dest_pc / f".pb-{TAG}-cancelkey.part"
     check("a partial exists while the upload runs", part.exists())
     check("…and is readable by this user only (0600)", part.exists() and (part.stat().st_mode & 0o777) == 0o600)
     await phone.send("file.cancel", {"transfer_id": tid_u})
@@ -328,10 +331,10 @@ async def main_async() -> int:
     import time as _t
     old = dest_pc / ".pb-ancient.part"
     old.write_bytes(b"x")
-    os.utime(old, (_t.time() - 8 * 86400,) * 2)
+    os.utime(old, (_t.time() - 25 * 3600,) * 2)
     fresh = dest_pc / ".pb-recent.part"
     fresh.write_bytes(b"x")
-    check("only partials older than a week are purged", file_transfer.purge_stale_partials(dest_pc) == 1
+    check("only partials older than a day are purged", file_transfer.purge_stale_partials(dest_pc) == 1
           and not old.exists() and fresh.exists())
     for evil in ("../../escape.txt", "/etc/passwd", "..", ".", "a/../../b", "x\\..\\y"):
         dest = file_transfer._unique_dest(dest_pc, evil)  # noqa: SLF001
@@ -368,8 +371,12 @@ async def main_async() -> int:
         await asyncio.sleep(0.1)
         return [r for n, r in failures if n == name]
 
-    await offer_up("huge.bin", 1 << 62)
-    answer = await asyncio.wait_for(phone.recv(), 5)
+    reserve, file_transfer.MIN_FREE_BYTES = file_transfer.MIN_FREE_BYTES, 1 << 62   # no volume has this much to spare
+    try:
+        await offer_up("huge.bin", CHUNK)
+        answer = await asyncio.wait_for(phone.recv(), 5)
+    finally:
+        file_transfer.MIN_FREE_BYTES = reserve
     check("an upload refused for lack of space is reported", answer.type == "file.reject"
           and await reason_for("huge.bin") == ["not enough free space on the PC"])
 
@@ -470,11 +477,11 @@ async def main_async() -> int:
     r2, w2 = await phone.data_connection("z" * 32, 0)
     await upload(r2, w2, 0, CHUNK)
     await asyncio.sleep(0.4)
-    extra = list(dest_pc.glob(".pb-samekey-*.part"))
+    extra = list(dest_pc.glob(f".pb-{TAG}-samekey-*.part"))
     w2.close()
     await asyncio.sleep(0.4)
     check("a second transfer that fails leaves no partial nothing would resume", len(extra) == 1 and not extra[0].exists())
-    check("…while the first keeps its own", (dest_pc / ".pb-samekey.part").stat().st_size == CHUNK * 2)
+    check("…while the first keeps its own", (dest_pc / f".pb-{TAG}-samekey.part").stat().st_size == CHUNK * 2)
 
     # The link is replaced while the first still hangs: the retry takes over the partial and resumes it.
     await phone.w.drain()
