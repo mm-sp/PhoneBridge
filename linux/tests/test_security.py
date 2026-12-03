@@ -312,8 +312,13 @@ async def server_tests(tmp):
     ph = Phone(port, dev.fingerprint, key, ph_ident, tls_fp)
     await ph.connect()
     await ph.send("clipboard.update", {"text": "hi"})
+    refused = await ph.recv()
+    check("default policy: setting the clipboard asks, and with nobody to ask it is refused",
+          refused.type == "permission.denied" and got == [])
+    P.set_mode(pairing.PairedDevice.load(dev.fingerprint), "clipboard", P.ALLOW)
+    await ph.send("clipboard.update", {"text": "hi"})
     await asyncio.sleep(0.3)
-    check("default policy: clipboard allowed", got == ["clipboard.update"])
+    check("allowed by the owner: delivered", got == ["clipboard.update"])
 
     P.set_mode(pairing.PairedDevice.load(dev.fingerprint), "sms", P.DENY)
     await ph.send("sms.new", {"body": "x"})

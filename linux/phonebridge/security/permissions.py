@@ -28,7 +28,9 @@ FEATURES = {
     "apps": "Application integration",
     "remote": "Connect from other networks (through your relay)",
 }
-DEFAULTS = {f: ALLOW for f in FEATURES} | {c: DENY for c in PC_CAPS}
+# What a phone may write to this PC (a file, its clipboard) is asked about until the owner chooses otherwise.
+ASK_BY_DEFAULT = ("files", "clipboard")
+DEFAULTS = {f: ASK if f in ASK_BY_DEFAULT else ALLOW for f in FEATURES} | {c: DENY for c in PC_CAPS}
 FEATURES |= {cap: name for cap, (name, _) in PC_CAPS.items()}
 # Not a feature: the name under which set_mode switches every capability at once ("Revoke now") and under which the
 # transport leaves pc.* messages to PcControl.

@@ -74,6 +74,22 @@ class DeviceConnection:
         # "ask" feature -> monotonic time before which it is not asked again (infinite after the user said no)
         self.ask_not_before: dict[str, float] = {}
         self.link = "lan"                    # "usb" | "lan" | "relay": how the phone reached the PC (see handle_stream)
+        # What this PC asked the phone for on this connection and hasn't had yet: each is answered once without a prompt.
+        self._asked_files: list[str] = []
+        self._asked_listings = 0
+
+    ASKED_MAX = 256
+
+    def take_asked_for(self, envelope: Envelope) -> bool:
+        """True if `envelope` answers a files.get / files.list sent over this connection, which it then uses up."""
+        if envelope.type == "files.list_result" and self._asked_listings:
+            self._asked_listings -= 1
+            return True
+        path = envelope.payload.get("source_path")
+        if envelope.type == "file.offer" and isinstance(path, str) and path in self._asked_files:
+            self._asked_files.remove(path)
+            return True
+        return False
 
     SEQ_WINDOW = 256
 
@@ -97,6 +113,10 @@ class DeviceConnection:
         if self.session is not None:
             self.session.frames_sent += 1
         envelope = Envelope(ch=ch, type=type_, seq=self._seq.next(), payload=payload)
+        if type_ == "files.get" and isinstance(payload.get("path"), str):
+            self._asked_files = [*self._asked_files, payload["path"]][-self.ASKED_MAX:]
+        elif type_ == "files.list":
+            self._asked_listings = min(self._asked_listings + 1, self.ASKED_MAX)
         blob = self._cipher.encrypt(envelope.to_json())
         self._writer.write(crypto.pack_frame(blob))
         await self._writer.drain()
@@ -408,6 +428,8 @@ class ControlChannelServer:
 
         device = PairedDevice.load(conn.fingerprint)
         mode = perms.mode_of(device, feature) if device else perms.DENY
+        if mode == perms.ASK and feature == "files" and conn.take_asked_for(envelope):
+            return True   # the answer to something this PC's owner asked the phone for
         if mode == perms.ASK and feature not in conn.granted and self.ask_callback is not None \
                 and time.monotonic() >= conn.ask_not_before.get(feature, 0.0):
             try:

@@ -124,6 +124,7 @@ async def main_async() -> int:
     ident = new_identity()
     device = pairing.PairedDevice(fingerprint="deadbeefcafef00d", name="Pixel 9", session_key=session_key,
                                   identity_pub=ident.public_b64)
+    device.permissions = {"files": "allow"}   # this file tests transfers, not the prompt (test_safe_defaults)
     device.save()
 
     print("1. server up, fake phone connected")

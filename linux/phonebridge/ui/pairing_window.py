@@ -200,8 +200,8 @@ class PairingWindow(Adw.Window):
                 dialog = Adw.MessageDialog(
                     transient_for=self, heading=f"Allow {phone_name} to pair?",
                     body=(f"Check that your phone shows the same code:\n\n{code[:3]} {code[3:]}\n\n"
-                          "A paired phone can send files here and share notifications, messages and the clipboard with "
-                          "this PC. Browsing this PC's files, seeing its screen or controlling it stays off until you "
+                          "A paired phone can share notifications, messages and calls with this PC and receive its "
+                          "clipboard. Sending files here or setting this PC's clipboard asks you first. Browsing this PC's files, seeing its screen or controlling it stays off until you "
                           "allow it. "
                           "Only allow it if the codes match and it is your phone."),
                 )
