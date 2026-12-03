@@ -19,7 +19,7 @@ _EVENT_LABELS = {
     L.PAIRED: "Device paired", L.REVOKED: "Device revoked", L.AUTH_OK: "Authenticated", L.AUTH_FAIL: "Authentication FAILED",
     L.AUTH_THROTTLED: "Address locked out", L.SESSION_START: "Session started", L.SESSION_END: "Session ended",
     L.DISCONNECT_ALL: "All devices disconnected", L.PERMISSION: "Permission changed", L.FILE_TRANSFER: "File transfer",
-    L.SECURITY_ERROR: "Security error", L.DENIED: "Access denied",
+    L.SECURITY_ERROR: "Security error", L.DENIED: "Access denied", L.CLIPBOARD_READ: "Phone asked for the clipboard",
 }
 _MODE_LABELS = ["Allow", "Ask", "Deny"]
 _MODES = [P.ALLOW, P.ASK, P.DENY]

@@ -292,6 +292,11 @@ class PcControl:
             message = (f"“{name}” needs approval. Waiting for the PC's owner to approve on the PC…" if asking else
                        f"“{name}” is turned off for this phone. It can only be switched on at the PC "
                        "(Device page → PC permissions, or approve the prompt a request raises).")
+            if env.type == "pc.clipboard_get":   # answered to the request, so the phone can end it
+                self._server.audit(sec_ledger.DENIED, conn.fingerprint, feature=needed, message=env.type, mode="deny")
+                await conn.send("control", "pc.clipboard", {"id": self._clipboard_request_id(env.payload) or "",
+                                                            "state": "pending" if asking else "denied"})
+                return
             if needed in ("pc.mouse", "pc.keyboard"):
                 # Not "denied": the phone would also end a screen view that is allowed.
                 key, now = (conn.fingerprint, needed), time.monotonic()
@@ -450,11 +455,46 @@ class PcControl:
 
         spawn(go())
 
-    async def _on_clipboard_get(self, conn: DeviceConnection, _env) -> None:
+    CLIPBOARD_MAX_BYTES = 256 * 1024   # a phone's clipboard doesn't take much more; nothing is cut off silently
+    CLIPBOARD_MIN_GAP = 2.0
+    _clipboard_next: dict = {}   # fingerprint -> earliest next fetch; replaced, never mutated
+
+    @staticmethod
+    def _clipboard_request_id(payload: dict) -> str | None:
+        rid = payload.get("id")
+        return rid if isinstance(rid, str) and 16 <= len(rid) <= 64 and rid.isascii() and rid.isalnum() else None
+
+    async def _on_clipboard_get(self, conn: DeviceConnection, env) -> None:
+        """One fetch of the clipboard's text, answered only to this request (`id`). Contents are never logged."""
+        rid = self._clipboard_request_id(env.payload)
+        fp = conn.fingerprint
+        if rid is None:
+            self._server.audit(sec_ledger.DENIED, fp, feature="pc.clipboard.read", message=env.type, mode="deny")
+            return
+        now = time.monotonic()
+        if now < self._clipboard_next.get(fp, 0.0):
+            await conn.send("control", "pc.clipboard", {"id": rid, "state": "busy"})
+            return
+        self._clipboard_next = {**self._clipboard_next, fp: now + self.CLIPBOARD_MIN_GAP}
+
+        async def answer(text: str | None) -> None:
+            # Checked here, right before sending: the owner may have revoked it since the request arrived.
+            if not self._still_wanted(conn, "pc.clipboard.read"):
+                reply = {"state": "denied"}
+            elif text is None:
+                reply = {"state": "unsupported"}
+            elif not text:
+                reply = {"state": "empty"}
+            elif len(text) > self.CLIPBOARD_MAX_BYTES or len(text.encode("utf-8", "replace")) > self.CLIPBOARD_MAX_BYTES:
+                reply = {"state": "too_large"}
+            else:
+                reply = {"state": "ok", "text": text}
+            self._server.audit(sec_ledger.CLIPBOARD_READ, fp, result=reply["state"])
+            await conn.send("control", "pc.clipboard", {"id": rid, **reply})
+
         def read() -> bool:
-            if not self._allowed(conn.fingerprint, "pc.clipboard.read"):
-                return False
-            self._send_from_gtk(conn, "clipboard.update", {"text": self._clipboard_text() or "", "requested": True})
+            text = self._clipboard_text() if self._allowed(fp, "pc.clipboard.read") else None
+            asyncio.run_coroutine_threadsafe(answer(text), self._loop)
             return False
 
         GLib.idle_add(read)

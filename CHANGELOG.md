@@ -4,6 +4,8 @@
 - **Changed, security:** a phone sending a file to the PC, or setting the PC's clipboard, now asks at the PC (the answer
   lasts for that connection). This applies to existing pairings too unless you had chosen Allow or Deny. Files and
   folder listings you request from the PC don't ask.
+- **New:** "Get PC clipboard" on the phone's Home tab. Needs the "Read this PC's clipboard" permission, copies text up
+  to 256 KiB, and records the request (never the text) in both audit logs.
 - **Fixed, security:** pairing a phone again no longer resets what you had set to Deny or Ask on the PC back to Allow. Allows and PC permissions are not carried over. Phones are matched by name, as before.
 - **Fixed (relay server):** a parked connection pushed out by the per-room limit was never released and stayed counted against its address, which could in time get that address refused until the relay restarted. Update the relay.
 - The pairing dialog on the PC no longer says a paired phone can see this PC's files and screen and control it: those are separate permissions, off until you allow them.

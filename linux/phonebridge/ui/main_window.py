@@ -1011,8 +1011,11 @@ class MainWindow(Adw.ApplicationWindow):
     # ---------------------------------------------------------------- clipboard
 
     def current_clipboard_text(self) -> str | None:
-        """Last text seen on the PC clipboard (for the phone's "Get PC clipboard")."""
-        return self._last_clip_text
+        """For the phone's "Get PC clipboard": the text last seen on this clipboard, "" if there is none, None if the
+        clipboard holds something that isn't handed out (a picture, files, a password)."""
+        if self._last_clip_text:
+            return self._last_clip_text
+        return None if self._last_clip_image or self._clip_other else ""
 
     def copy_to_pc(self, text: str) -> None:
         self._last_clip_text, self._last_clip_image = text, None
@@ -1034,6 +1037,7 @@ class MainWindow(Adw.ApplicationWindow):
             self.toast("Sent to phone clipboard")
 
     _last_clip_image: str | None = None
+    _clip_other = False   # something without readable text was last put on the clipboard
 
     def _on_local_image_changed(self, b64: str) -> None:
         """An image was copied on the PC: send it to the phone when clipboard sync is on."""
@@ -1050,11 +1054,12 @@ class MainWindow(Adw.ApplicationWindow):
         """Something that isn't reported as text took the clipboard (a password, a picture, files), or the phone's text
         expired: don't hand out the old text any more, and treat a new copy of it as new."""
         self._last_clip_text = self._last_clip_image = None
+        self._clip_other = True
 
     def _on_local_clipboard_changed(self, text: str) -> None:
         if not text or text == self._last_clip_text:
             return
-        self._last_clip_text, self._last_clip_image = text, None
+        self._last_clip_text, self._last_clip_image, self._clip_other = text, None, False
         self._clipboard_page.add(text, "pc")
         self._mirror_page.set_clipboard(text, "pc")
         fp = self._fingerprint()

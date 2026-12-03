@@ -464,7 +464,7 @@ prompt keeps the PC from reading, it sends an unsolicited `pong` every 20 s.
 | `pc.app_launch` | phone→pc | `{id}` — answered with `pc.status {message}` |
 | `pcfiles.list` → `pc.files` | | `{path}` relative to `~/PhoneBridge-Shared/Outgoing` on the PC (nothing outside it, no hidden names or links) → `{path, entries:[{name, is_dir, size, mtime}], truncated, free, total, error?}` (`size` is 0 for folders) |
 | `pcfiles.get` | phone→pc | `{path}` — answered with `file.offer`(+chunks, `from_pc: true`); the phone saves to Download/PhoneBridge |
-| `pc.clipboard_get` | phone→pc | `{}` — answered with `clipboard.update {text, requested: true}` |
+| `pc.clipboard_get` | phone→pc | `{id}` — answered with `pc.clipboard {id, state, text?}` (see "Fetching the PC's clipboard") |
 | `pc.input` | phone→pc | `{kind: move {dx,dy} \| click {button: left\|right\|middle} \| button {button, down} \| scroll {dy, dx?} \| tap_abs {x, y in [0,1] of the viewed window, button?} \| abs {x, y, down?} (drag) \| text {text} \| key {key (X keysym name or one char), mods: [Control_L, Alt_L, Shift_L, Super_L]}}` |
 | `pc.screen_start` / `pc.screen_stop` | phone→pc | `{}` — shares the whole screen. PC answers `pc.screen_started {index, count, kind, width, height}` then streams `pc.screen_frame {size}` envelopes, each immediately followed by one raw frame holding a JPEG (≈8 fps, ≤1280 px wide; frames are dropped, never queued, if the phone falls behind) |
 | `pc.term_open` / `pc.term_input` / `pc.term_resize` / `pc.term_close` | phone→pc | **Unavailable.** The PC never reads the payload and answers each with `pc.status {denied: true, message: "The terminal is not available"}`, whether or not PC control is allowed and without an approval prompt; each is recorded as `access.denied` |
@@ -594,3 +594,12 @@ do: app sync off refuses `START_MIRRORING`; Smart Screen Mode "disabled" or auto
 `DISPLAY_OFF` unless the owner asked on the phone within 15 s. `STOP_MIRRORING`, `DISPLAY_ON`, `mirror.stop` and
 `webcam.stop` need no permission, and the first two no matching session label. A PC authorised for USB debugging can
 still blank the screen itself. Full description: `docs/SCREEN_SYNC.md`.
+
+### Fetching the PC's clipboard
+
+`pc.clipboard_get {id}` (phone to PC; `id` is 16 to 64 ASCII letters and digits, fresh for every request) needs the
+`pc.clipboard.read` permission. The PC answers `pc.clipboard {id, state, text?}` with `state` one of `ok` (with
+`text`, at most 256 KiB), `empty`, `unsupported`, `too_large`, `busy` (asked again within 2 s), `pending` (waiting for
+the owner's approval) or `denied`. The permission is checked again right before `text` is sent. The phone acts only on
+the first reply that names its outstanding request, on the same connection, within 30 s.
+

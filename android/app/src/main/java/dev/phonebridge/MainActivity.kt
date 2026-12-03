@@ -310,7 +310,7 @@ class MainActivity : Activity() {
         // Clipboard history and file-saved notices are kept even when their tab isn't open.
         if (type == "pc.file_saved" && current !== filesPanel) filesPanel.onMessage(type, p)
         if (type == "pc.status" && p.optBoolean("denied")) {
-            current?.onDenied(p.optString("message"))
+            current?.onDenied(p.optString("message")) ?: toast(p.optString("message"))
             return
         }
         if (type == "pc.status" && p.optBoolean("approved")) {
@@ -354,6 +354,9 @@ class MainActivity : Activity() {
             "to the PC when you tap Copy/Cut or an app says \"Copied\" (needs \"Control phone from PC\" and " +
             "\"Open apps & screen mirror\" allowed below). This button sends it by hand.",
             13f, color = Ui.TEXT2))
+        clipCard.addView(button("Get PC clipboard") {
+            toast(BridgeService.instance?.requestPcClipboard() ?: "Not connected")
+        })
         clipCard.addView(button("Send clipboard to PC now") {
             val sent = Clipboard.sendIfNew(this)
             toast(if (BridgeService.instance?.isConnected() != true) "Not connected" else if (sent) "Sent" else "Already sent or empty")

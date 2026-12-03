@@ -113,7 +113,8 @@ async def main() -> int:
             wrong.append((type_, payload, "refused with its capability"))
         only(*(c for c in PC_CAPS if c != needed))
         conn, through = await request(type_, payload)
-        refused = conn.sent and conn.sent[0][0] == ("pc.remote_status" if needed in ("pc.mouse", "pc.keyboard") else "pc.status")
+        answer = {"pc.mouse": "pc.remote_status", "pc.keyboard": "pc.remote_status", "pc.clipboard.read": "pc.clipboard"}
+        refused = conn.sent and conn.sent[0][0] == answer.get(needed, "pc.status")
         if through or not refused:
             wrong.append((type_, payload, "not refused with every other capability"))
     check(f"all {len(NEEDS)} requests: allowed by exactly that grant, refused with all the others", not wrong)

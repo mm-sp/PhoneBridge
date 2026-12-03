@@ -9,3 +9,4 @@ Revocations.kt
 RelayAuth.kt
 RelayApproval.kt
 HotspotPolicy.kt
+ClipRequest.kt

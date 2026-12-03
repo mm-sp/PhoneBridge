@@ -597,6 +597,7 @@ class BridgeService : Service() {
                 val listener = pcFrameListener ?: return
                 android.graphics.BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size)?.let { bmp -> main.post { listener(bmp) } }
             }
+            "pc.clipboard" -> onPcClipboard(c, p)
             // What this phone may do on that PC, as the PC says; kept with the connection it came over.
             "pc.permissions" -> {
                 pcPermissions = c to (p.optJSONArray("permissions") ?: org.json.JSONArray())
@@ -695,6 +696,48 @@ class BridgeService : Service() {
         } catch (e: Exception) {
             Log.w(TAG, "handler failed", e)
             report(e.message ?: e.toString())
+        }
+    }
+
+    private val clipRequest = ClipRequest(
+        { java.util.UUID.randomUUID().toString().replace("-", "") }, { android.os.SystemClock.elapsedRealtime() })
+
+    /** "Get PC clipboard", from the person's own tap only. Returns what to tell them. */
+    fun requestPcClipboard(): String {
+        val link = connection() ?: return "Not connected to the PC"
+        if (!isConnected()) return "Not connected to the PC"
+        val id = clipRequest.begin(link) ?: return "Still waiting for the PC's answer"
+        PhoneAudit.log(this, "clipboard.requested")
+        send("pc.clipboard_get", JSONObject().put("id", id))
+        return "Asking the PC…"
+    }
+
+    private fun onPcClipboard(c: Connection, p: JSONObject) {
+        if (!clipRequest.take(p.optString("id"), c)) return   // not asked for, late or repeated: nothing happens
+        val state = p.optString("state")
+        val text = p.optString("text")
+        PhoneAudit.log(this, "clipboard.answered", "result" to state.take(20))
+        main.post {
+            var shown = when (state) {
+                "ok" -> "PC clipboard copied to this phone"
+                "empty" -> "The PC's clipboard has no text"
+                "unsupported" -> "The PC's clipboard holds something that can't be sent"
+                "too_large" -> "The PC's clipboard is too large to send"
+                "busy" -> "Asked too soon: try again in a moment"
+                "pending" -> "Waiting for approval on the PC, then tap again"
+                else -> "Reading the PC's clipboard isn't allowed"
+            }
+            if (state == "ok") {
+                val set = text.isNotEmpty() && text.length <= ClipRequest.MAX_CHARS && runCatching {
+                    (getSystemService(CLIPBOARD_SERVICE) as ClipboardManager)
+                        .setPrimaryClip(ClipData.newPlainText(Clipboard.SYNCED_LABEL, text))
+                }.isSuccess
+                if (set) {
+                    lastClipText = text   // so it isn't sent straight back
+                    Clipboard.scheduleClear(this)
+                } else shown = "The phone's clipboard didn't take that text"
+            }
+            android.widget.Toast.makeText(this, shown, android.widget.Toast.LENGTH_SHORT).show()
         }
     }
 

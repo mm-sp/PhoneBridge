@@ -38,6 +38,7 @@ SESSION_START, SESSION_END, DISCONNECT_ALL = "session.start", "session.end", "se
 REKEY = "session.rekey"
 IDENTITY_ROTATED = "identity.rotated"
 PERMISSION, FILE_TRANSFER, SECURITY_ERROR, DENIED = "permission.changed", "file.transfer", "security.error", "access.denied"
+CLIPBOARD_READ = "clipboard.read"   # a phone fetched this PC's clipboard; never what was on it
 
 
 @dataclass
