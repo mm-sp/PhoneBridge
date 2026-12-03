@@ -25,15 +25,16 @@ object PcAccess {
         "sms" to "Messages (read)", "sms_send" to "Sending messages", "calls" to "Calls and contacts",
         "call_dial" to "Placing calls", "clipboard" to "Clipboard sync",
         "screen" to "Screen mirroring and camera", "remote_control" to "Remote control of this phone", "apps" to "Apps",
+        "hotspot" to "Hotspot: start it and give the PC its password",
     )
 
     /** Sensitive features ask by default; the rest keep working as before. */
     private val DEFAULTS = mapOf("sms" to Mode.ASK, "sms_send" to Mode.ASK, "calls" to Mode.ASK, "call_dial" to Mode.ASK,
-        "remote_control" to Mode.ASK)
+        "remote_control" to Mode.ASK, "hotspot" to Mode.ASK)
 
     /** Features where "Ask" means ask for EVERY request (with what is being requested), not once per connection:
      *  sending a message or placing a call costs money and can't be undone. */
-    val ASK_EVERY_TIME = setOf("sms_send", "call_dial")
+    val ASK_EVERY_TIME = setOf("sms_send", "call_dial", "hotspot")
 
     /** Which feature a PC->phone message belongs to (null = housekeeping or a reply, needs no permission). */
     fun featureFor(type: String): String? = when {
@@ -47,8 +48,9 @@ object PcAccess {
         type == "clipboard.update" -> "clipboard"
         // Stopping a stream only takes access away, so it is never blocked and never prompts.
         type == "mirror.stop" || type == "webcam.stop" -> null
+        type == "hotspot.request" -> "hotspot"
         type == "mirror.start" || type.startsWith("webcam.") -> "screen"
-        type == "mirror.input" || type == "hotspot.request" || type == "screen.state_request" ||
+        type == "mirror.input" || type == "screen.state_request" ||
             type in setOf("wake", "unlock", "lock", "volume_up", "volume_down", "volume_mute", "copy") -> "remote_control"
         type.startsWith("apps.") -> "apps"
         else -> null
@@ -69,8 +71,15 @@ object PcAccess {
 
     private fun prefs(ctx: Context) = ctx.applicationContext.getSharedPreferences("pc_access", Context.MODE_PRIVATE)
 
-    fun mode(ctx: Context, feature: String): Mode =
-        prefs(ctx).getString(feature, null)?.let { runCatching { Mode.valueOf(it) }.getOrNull() } ?: DEFAULTS[feature] ?: Mode.ALLOW
+    fun mode(ctx: Context, feature: String): Mode {
+        stored(ctx, feature)?.let { return it }
+        // The hotspot was part of remote control until 1.5.0: a Deny there stays a Deny.
+        if (feature == "hotspot" && stored(ctx, "remote_control") == Mode.DENY) return Mode.DENY
+        return DEFAULTS[feature] ?: Mode.ALLOW
+    }
+
+    private fun stored(ctx: Context, feature: String): Mode? =
+        prefs(ctx).getString(feature, null)?.let { runCatching { Mode.valueOf(it) }.getOrNull() }
 
     fun setMode(ctx: Context, feature: String, mode: Mode) {
         prefs(ctx).edit().putString(feature, mode.name).apply()

@@ -490,8 +490,8 @@ layer below it never changes — every later phase is additive.
 | `file.accept` / `file.reject` | receiver->sender | `{transfer_id, offset}` / `{transfer_id, reason}` — now used |
 | `clipboard.update` (extended) | both | image form: `{image: base64 PNG, mime}` (max 4 MiB); the text form is unchanged |
 | `sms.thread_messages` (extended) | phone->pc | MMS rows are merged by time: `{mms: true, text, attachments:[{mime, name, thumb(base64 jpeg)}]}`; `sms_count` = SMS rows in the page (the PC pages by SMS rows only) |
-| `hotspot.request` | pc->phone | `{action: start_local \| stop_local \| open_settings}` |
-| `hotspot.state` | phone->pc | `{on, kind: local_only \| tether, ssid?, password?, tether_on?, error?, message?}` — local-only hotspot = private Wi-Fi with no internet; `open_settings` shows a notification that opens the phone's hotspot screen |
+| `hotspot.request` | pc->phone | `{action: start_local \| stop_local \| open_settings}`. The phone's "Hotspot" permission asks every time (Deny by default if remote control was already denied); stopping needs no permission. Any other action does nothing and is answered `error: unsupported_action` |
+| `hotspot.state` | phone->pc | `{on, kind: local_only \| tether, ssid?, password?, tether_on?, error?, message?}`. `ssid`/`password` are sent only as the answer to `start_local`, to the connection that asked, if still allowed then; the PC accepts them only for a start it asked for within 180 s — local-only hotspot = private Wi-Fi with no internet; `open_settings` shows a notification that opens the phone's hotspot screen |
 | `pc.status` (extended) | pc->phone | `{denied: true, message}` when the request needs a capability the phone doesn't hold; `{ok: true, approved: true, message}` once the PC's owner grants it (the phone reloads the open tab) |
 
 ### PC capabilities

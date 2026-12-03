@@ -104,7 +104,7 @@ def main():
         print("2. permission mapping")
         expect = {"file.offer": "files", "files.get": "files", "photos.list": "photos", "sms.send": "sms", "sms.list_threads": "sms",
                   "call.dial": "calls", "contacts.list_request": "calls", "mirror.start": "screen", "webcam.start": "screen",
-                  "mirror.input": "remote_control", "hotspot.request": "remote_control", "lock": "remote_control",
+                  "mirror.input": "remote_control", "hotspot.request": "hotspot", "lock": "remote_control",
                   "apps.launch": "apps", "clipboard.update": "clipboard", "notifications.sync": "notifications"}
         expect.update({"sms.send": "sms_send", "sms.send_mms": "sms_send", "call.dial": "call_dial", "call.action": "calls",
                        "sms.get_thread": "sms"})

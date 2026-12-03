@@ -98,6 +98,7 @@ class BridgeService : Service() {
                 // Tell the PC to forget us too, so neither side keeps a dead pairing.
                 PhoneAudit.log(this, "device.unpaired")
                 Transfer.revocations.withdraw()
+                main.post { Hotspot.stopLocal() }
                 conn?.let { c -> runCatching { c.send("device.unpair") }; c.endSession("unpaired") }
                 wake()
             }
@@ -429,7 +430,10 @@ class BridgeService : Service() {
     private fun dispatch(c: Connection, env: JSONObject) {
         val type = env.optString("type")
         val p = env.optJSONObject("payload") ?: JSONObject()
-        val feature = PcAccess.featureFor(type)
+        // A hotspot request that is nothing known, or only stops it, is handled without asking.
+        val free = type == "hotspot.request" &&
+            (HotspotPolicy.action(p.opt("action")) == null || !HotspotPolicy.needsPermission(p.opt("action")))
+        val feature = if (free) null else PcAccess.featureFor(type)
         if (feature == null) { dispatchAllowed(c, env); return }
         when (PcAccess.mode(this, feature)) {
             PcAccess.Mode.ALLOW -> dispatchAllowed(c, env)
@@ -510,6 +514,7 @@ class BridgeService : Service() {
             if (n > 0) PhoneAudit.log(this, "access.revoked", "feature" to feature, "transfers" to n)
         }
         if (feature == "screen") main.post { video.stopAll() }
+        if (feature == "hotspot") main.post { Hotspot.stopLocal() }
     }
 
     /** Emergency stop from the Security tab: end the session now and stay off until the user taps Connect again. */
@@ -517,6 +522,7 @@ class BridgeService : Service() {
         PhoneAudit.log(this, "session.disconnect_all")
         Store.setPaused(this, true)
         Transfer.pool.execute { Transfer.revocations.withdraw() }
+        main.post { Hotspot.stopLocal() }
         worker.execute { conn?.endSession("emergency") }
         wake()
     }
@@ -533,7 +539,7 @@ class BridgeService : Service() {
             "file.offer" -> Transfer.pool.execute {
                 runCatching { Files.receive(this, p) }.onFailure { Log.w(TAG, "file receive failed", it) }
             }
-            "hotspot.request" -> main.post { runCatching { Hotspot.handle(this, p) } }
+            "hotspot.request" -> main.post { runCatching { Hotspot.handle(this, c, p) } }
             "file.cancel" -> Transfer.cancel(p.optString("transfer_id"))
             "file.accept" -> Transfer.onAnswer(p, rejected = false)
             "file.reject" -> Transfer.onAnswer(p, rejected = true)

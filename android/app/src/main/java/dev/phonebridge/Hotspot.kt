@@ -26,21 +26,36 @@ object Hotspot {
     private var reservation: WifiManager.LocalOnlyHotspotReservation? = null
 
     @SuppressLint("MissingPermission")
-    fun handle(svc: BridgeService, p: JSONObject) {
-        when (p.optString("action")) {
-            "start_local" -> startLocal(svc)
+    /** [from] is the connection the request came over: only it may be sent the network name and password. */
+    fun handle(svc: BridgeService, from: Connection, p: JSONObject) {
+        val action = HotspotPolicy.action(p.opt("action"))
+        if (action != null) PhoneAudit.log(svc, "hotspot.request", "action" to action)
+        when (action) {
+            "start_local" -> startLocal(svc, from)
             "stop_local" -> { stopLocal(); svc.send("hotspot.state", JSONObject().put("on", false).put("kind", "local_only")) }
             "open_settings" -> openSettings(svc)
-            else -> svc.send("hotspot.state", state(svc))
+            else -> svc.send("hotspot.state", state(svc).put("error", "unsupported_action"))
         }
     }
 
-    fun state(svc: BridgeService): JSONObject {
-        val r = reservation
-        val o = JSONObject().put("kind", "local_only").put("tether_on", Net.hotspotOn(svc))
-        if (r == null) return o.put("on", false)
-        return credentials(r, o).put("on", true)
+    /** Answers a start: the state, with the credentials only if the one asking may still have them. */
+    private fun share(svc: BridgeService, from: Connection) {
+        val r = reservation ?: return
+        val denied = PcAccess.mode(svc, "hotspot") == PcAccess.Mode.DENY
+        if (!HotspotPolicy.mayShare(from, svc.connection(), denied)) {
+            // Whoever asked is gone or was refused meanwhile: nobody is meant to be on this network.
+            stopLocal()
+            PhoneAudit.log(svc, "hotspot.withheld", "reason" to if (denied) "denied" else "session_ended")
+            svc.send("hotspot.state", state(svc))
+            return
+        }
+        PhoneAudit.log(svc, "hotspot.shared")
+        svc.send("hotspot.state", credentials(r, state(svc)))
     }
+
+    /** Status only: never the network name or password. */
+    fun state(svc: BridgeService): JSONObject =
+        JSONObject().put("kind", "local_only").put("tether_on", Net.hotspotOn(svc)).put("on", reservation != null)
 
     @Suppress("DEPRECATION")
     private fun credentials(r: WifiManager.LocalOnlyHotspotReservation, o: JSONObject): JSONObject {
@@ -56,14 +71,14 @@ object Hotspot {
     }
 
     @SuppressLint("MissingPermission")
-    private fun startLocal(svc: BridgeService) {
-        if (reservation != null) { svc.send("hotspot.state", state(svc)); return }
+    private fun startLocal(svc: BridgeService, from: Connection) {
+        if (reservation != null) { share(svc, from); return }
         val wifi = svc.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
         try {
             wifi.startLocalOnlyHotspot(object : WifiManager.LocalOnlyHotspotCallback() {
                 override fun onStarted(res: WifiManager.LocalOnlyHotspotReservation) {
                     reservation = res
-                    svc.send("hotspot.state", state(svc))
+                    share(svc, from)
                 }
                 override fun onStopped() {
                     reservation = null

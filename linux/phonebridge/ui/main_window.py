@@ -54,7 +54,7 @@ PHONE_PERMISSIONS = {
     "files": "Files", "photos": "Photos and videos", "notifications": "Notifications", "sms": "Messages (read)",
     "sms_send": "Sending messages", "calls": "Calls and contacts", "call_dial": "Placing calls",
     "clipboard": "Clipboard sync", "screen": "Screen mirroring and camera",
-    "remote_control": "Remote control of this phone", "apps": "Apps",
+    "remote_control": "Remote control of this phone", "apps": "Apps", "hotspot": "Hotspot",
 }
 # Refused requests the PC makes on its own: nothing to tell the user.
 _BACKGROUND_REQUESTS = {"screen.state_request"}
@@ -109,7 +109,7 @@ class MainWindow(Adw.ApplicationWindow):
         self._device_page = DevicePage(on_pair=self._open_pairing, on_forget=self._forget_device,
                                        on_control=self._set_active_phone,
                                        on_disconnect=lambda fp: self._disconnect_phone(fp),
-                                       on_hotspot=lambda action: self._send("hotspot.request", {"action": action}),
+                                       on_hotspot=self._request_hotspot,
                                        on_mount=self._mount_phone, on_relay=self._configure_relay)
         self._mounts: dict[str, object] = {}
         self._notifications_page = NotificationsPage(
@@ -610,14 +610,36 @@ class MainWindow(Adw.ApplicationWindow):
         if payload.get("state") == "failed":
             self.toast(payload.get("message") or "The picture message couldn't be sent")
 
+    HOTSPOT_ANSWER_SECONDS = 180   # the phone's owner has to approve first
+    _hotspot_asked: tuple[str, float] | None = None
+
+    def _request_hotspot(self, action: str) -> None:
+        fp = self._fingerprint()
+        self._hotspot_asked = (fp, time.monotonic()) if action == "start_local" and fp else None
+        if self._send("hotspot.request", {"action": action}):
+            self._server.audit("privacy.changed", fp, setting="hotspot.request", value=action)
+
+    def _hotspot_credentials(self, fp: str, payload: dict) -> tuple[str, str] | None:
+        """The network name and password, only as the one answer to a start asked for here, by that phone."""
+        asked, ssid, password = self._hotspot_asked, payload.get("ssid"), payload.get("password")
+        if (asked is None or asked[0] != fp or time.monotonic() - asked[1] > self.HOTSPOT_ANSWER_SECONDS
+                or not isinstance(ssid, str) or not isinstance(password, str)
+                or not 0 < len(ssid.encode()) <= 32 or not 8 <= len(password) <= 63):
+            return None
+        self._hotspot_asked = None
+        return ssid, password
+
     def _msg_hotspot_state(self, payload: dict) -> None:
         fp = self._fingerprint() or ""
         if payload.get("error"):
             self._device_page.set_hotspot_text(fp, payload["error"])
             self.toast(payload["error"])
         elif payload.get("on"):
-            ssid, password = payload.get("ssid", ""), payload.get("password", "")
-            self._device_page.set_hotspot_text(fp, f"On — {ssid}  /  {password}")
+            self._device_page.set_hotspot_text(fp, "On")   # never the password outside the dialog it was asked for
+            shared = self._hotspot_credentials(fp, payload)
+            if shared is None:
+                return
+            ssid, password = shared
             dialog = Adw.MessageDialog(
                 transient_for=self, heading="Phone hotspot is on",
                 body=f"Network: {ssid}\nPassword: {password}\n\nThis is a private network with no internet. "
