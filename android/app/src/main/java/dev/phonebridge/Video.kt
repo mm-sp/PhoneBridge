@@ -235,8 +235,11 @@ class VideoManager(private val svc: BridgeService) {
                 .put("message", "Tap \"Start now\" on your phone to allow screen sharing"))
         } else {
             svc.alert(3000, "Screen mirroring requested", "Tap to allow your PC to see this screen", intent)
-            svc.send("mirror.status", JSONObject().put("state", "waiting_consent")
-                .put("message", "Tap the PhoneBridge notification on your phone to allow screen sharing"))
+            // With notifications off there is nothing to tap: say how to get one instead.
+            val shown = svc.getSystemService(android.app.NotificationManager::class.java).areNotificationsEnabled()
+            svc.send("mirror.status", JSONObject().put("state", "waiting_consent").put("message",
+                if (shown) "Tap the PhoneBridge notification on your phone to allow screen sharing"
+                else "PhoneBridge notifications are off on the phone. Turn them on (Home tab, Setup), then try again"))
         }
     }
 

@@ -42,6 +42,13 @@ fun main() {
     check("a home-network name needs the private choice",
           r.proposal()!!.privateName && !r.approve(r.proposal()!!, false) && r.approve(r.proposal()!!, true)
           && r.active("pc1")?.allowPrivate == true)
+    for (private in listOf("10.74.71.58", "192.168.1.5", "100.100.1.1", "fd00::1")) {
+        r.propose(private, 28200, "pc1")
+        check("a private address ($private) can't be allowed without the private choice",
+              r.proposal()!!.privateName && !r.approve(r.proposal()!!, false))
+    }
+    r.propose("8.8.8.8", 28200, "pc1")
+    check("a public address needs no such choice", !r.proposal()!!.privateName)
     t += RelayApproval.IDLE_EXPIRY_MS - 10
     r.used("pc1")
     t += RelayApproval.IDLE_EXPIRY_MS - 10

@@ -29,7 +29,7 @@ with tempfile.TemporaryDirectory() as tmp:
     print("\n".join(lines))
     if not (result and result.ok):
         print((result or built).stderr[-1500:])
-    check("every approval case holds", len(lines) == 22 and all(line.startswith("  ok") for line in lines)
+    check("every approval case holds", len(lines) == 27 and all(line.startswith("  ok") for line in lines)
           and bool(result and result.ok))
 
 src = {p.name: p.read_text() for p in K.ANDROID_SRC.glob("*.kt")}

@@ -1,6 +1,8 @@
 # Changelog
 
 ## 1.5.0 - unreleased
+- **Fixed:** a relay given as a private-network address (such as `10.x` or `192.168.x`) could be approved with plain "Allow", which then never connected; the phone now offers only the private-network choice. The Security tab no longer keeps showing a connection after the link is lost.
+- Android: a screen mirroring request with notifications switched off now tells the PC so, instead of asking for a tap on a notification that was never shown.
 - **Fixed:** the PC app's audit log and its signing key now follow `$HOME` like the pairings. A run with a different HOME used to write into the account's real audit log, which then failed verification.
 - Phone Security tab says why the last relay attempt failed. A video connection left over from an ended session no longer counts against the address's failed-attempt limit.
 - **Fixed:** a file the PC asked a phone for (mounted phone folder) is matched to that phone, not only to the path, so another phone can't answer or cancel it.

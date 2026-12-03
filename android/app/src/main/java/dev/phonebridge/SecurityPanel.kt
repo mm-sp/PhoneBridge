@@ -15,6 +15,9 @@ class SecurityPanel(act: Activity) : PcPanel(act) {
 
     override fun onShow() = render()
 
+    /** The connection line must not go on saying how a link that is gone was connected. */
+    override fun onLinkLost() = render()
+
     private fun toggle(label: String, hint: String, on: Boolean, set: (Boolean) -> Unit) {
         val c = card()
         val r = row()

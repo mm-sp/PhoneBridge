@@ -14,8 +14,13 @@ class RelayApproval(private val store: Store, private val now: () -> Long = Syst
     }
 
     data class Proposal(val host: String, val port: Int, val pc: String) {
-        /** Names that only exist on a private network need the owner to say so. */
-        val privateName get() = RelayAddressPolicy.hostProblem(host) != null
+        /** Names and addresses that only exist on a private network need the owner to say so: without that choice the
+         *  dialer refuses them, so a plain "Allow" would approve a relay that can never be used. */
+        val privateName: Boolean get() {
+            if (RelayAddressPolicy.hostProblem(host) != null) return true
+            val literal = RelayAddressPolicy.ipv4(host) ?: RelayAddressPolicy.ipv6(host) ?: return false
+            return RelayAddressPolicy.classify(literal) != RelayAddressPolicy.AddressClass.PUBLIC
+        }
     }
 
     data class Approval(val host: String, val port: Int, val pc: String, val allowPrivate: Boolean)

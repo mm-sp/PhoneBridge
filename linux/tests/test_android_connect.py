@@ -556,6 +556,8 @@ def main():
           and "removeView(" in kotlin_function("DisplayPower.kt", "private fun removeDimOverlay(")
           and "Looper.getMainLooper()" in (ANDROID / "DisplayPower.kt").read_text(encoding="utf-8"))
 
+    check("with notifications off, the mirror request doesn't tell the PC to tap one",
+          "areNotificationsEnabled()" in video and "PhoneBridge notifications are off on the phone" in video)
     pairing = (ANDROID / "Pairing.kt").read_text(encoding="utf-8")
     saved = pairing.find("Store.save(ctx, pc)")
     check("a new pairing forgets the relay an earlier one named (the new PC sends its own)",
