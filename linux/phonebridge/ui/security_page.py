@@ -71,7 +71,7 @@ class SecurityPage(Gtk.ScrolledWindow):
 
     def _status_group(self) -> Adw.PreferencesGroup:
         g = Adw.PreferencesGroup(title="Security status")
-        ks = keystore.for_config_dir(keystore.DEFAULT_CONFIG_DIR)
+        ks = keystore.for_config_dir(pairing.DEVICES_DIR.parent)
         if ks.protected:
             g.add(self._row("Secret storage", f"Keys are held by the {ks.backend.replace('-', ' ')}", "security-high-symbolic"))
         else:

@@ -12,7 +12,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk  # noqa: E402
 
-from . import ble_wake, file_transfer, shared_files, shared_layout, tls_identity
+from . import ble_wake, file_transfer, pairing, shared_files, shared_layout, tls_identity
 from .net_thread import NetThread
 from .pc_control import PcControl
 from .transport import ControlChannelServer, DeviceConnection
@@ -96,7 +96,9 @@ class PhoneBridgeApp(Adw.Application):
         from .security import keystore, ledger, permissions
 
         try:
-            cfg = keystore.DEFAULT_CONFIG_DIR
+            # The same directory as the pairings: it follows $HOME, so a run pointed elsewhere never writes into the
+            # account's real audit log (the desktop keyring is still used only for the real one).
+            cfg = pairing.DEVICES_DIR.parent
             local = ledger.LocalLedger(cfg / "audit.jsonl", keystore.for_config_dir(cfg))
             self.server.ledger = self._maybe_anchor(local, cfg)
             # On a thread of its own: an anchor service that doesn't answer must not hold up the window.

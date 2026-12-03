@@ -1,6 +1,7 @@
 # Changelog
 
 ## 1.5.0 - unreleased
+- **Fixed:** the PC app's audit log and its signing key now follow `$HOME` like the pairings. A run with a different HOME used to write into the account's real audit log, which then failed verification.
 - Phone Security tab says why the last relay attempt failed. A video connection left over from an ended session no longer counts against the address's failed-attempt limit.
 - **Fixed:** a file the PC asked a phone for (mounted phone folder) is matched to that phone, not only to the path, so another phone can't answer or cancel it.
 - **Fixed, security (screen sync):** the phone no longer lets the PC override "Smart Screen Mode: disabled" or app sync by claiming a command came from the user, and the "Automatic screen-off" switch now has an effect. Stop and screen-on are always accepted, also when screen access is denied.
