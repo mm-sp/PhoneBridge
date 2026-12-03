@@ -131,6 +131,20 @@ object SyncWire {
     }
 }
 
+/** What the PC's sync commands may do against the phone owner's settings. The sender's `origin` field is not an input. */
+object ScreenPolicy {
+    /** Commands that only give something back: accepted whatever session label they carry. */
+    val SAFETY = setOf(Cmd.STOP_MIRRORING, Cmd.DISPLAY_ON)
+
+    fun mayStart(autoAppSync: Boolean) = autoAppSync
+
+    /** [askedHere]: the owner pressed "screen off" on this phone just now. */
+    fun mayBlank(smartMode: String, autoScreenOff: Boolean, askedHere: Boolean) =
+        askedHere || (smartMode != "disabled" && autoScreenOff)
+
+    const val LOCAL_INTENT_MS = 15_000L
+}
+
 /** One per connection. Never throws on hostile input. */
 class SyncValidator(private val nowMs: () -> Long = System::currentTimeMillis, private val mono: () -> Long = System::currentTimeMillis) {
     private val seen = object : LinkedHashMap<String, Long>(256, 0.75f, false) {
@@ -158,7 +172,7 @@ class SyncValidator(private val nowMs: () -> Long = System::currentTimeMillis, p
             SyncWire.checkArgs(cmd, args)?.let { return Verdict(null, Reject.BAD_ARGS, it) }
             if (Math.abs(nowMs() - ts) > SyncWire.MAX_SKEW_MS) return Verdict(null, Reject.STALE, "timestamp outside freshness window")
             if (seen(cid)) return Verdict(null, Reject.DUPLICATE, cid)
-            if (cmd !in SyncWire.SESSION_STARTERS && cmd != Cmd.CONNECTION_STATUS && sid != currentSession) return Verdict(null, Reject.WRONG_SESSION, "no such active session")
+            if (cmd !in SyncWire.SESSION_STARTERS && cmd != Cmd.CONNECTION_STATUS && cmd !in ScreenPolicy.SAFETY && sid != currentSession) return Verdict(null, Reject.WRONG_SESSION, "no such active session")
             seen[cid] = mono()
             return Verdict(SyncCommand(cmd, sid, cid, ts, origin, args), null)
         } catch (e: Exception) {

@@ -430,9 +430,9 @@ class BridgeService : Service() {
     private fun dispatch(c: Connection, env: JSONObject) {
         val type = env.optString("type")
         val p = env.optJSONObject("payload") ?: JSONObject()
-        // A hotspot request that is nothing known, or only stops it, is handled without asking.
-        val free = type == "hotspot.request" &&
-            (HotspotPolicy.action(p.opt("action")) == null || !HotspotPolicy.needsPermission(p.opt("action")))
+        // Stopping a stream, and a hotspot request that is nothing known or only stops it, are handled without asking.
+        val free = type == "mirror.stop" || type == "webcam.stop" || (type == "hotspot.request" &&
+            (HotspotPolicy.action(p.opt("action")) == null || !HotspotPolicy.needsPermission(p.opt("action"))))
         val feature = if (free) null else PcAccess.featureFor(type)
         if (feature == null) { dispatchAllowed(c, env); return }
         when (PcAccess.mode(this, feature)) {

@@ -53,6 +53,8 @@ class ScreenSync(private val svc: BridgeService) {
     })
     @Volatile private var pendingUserLaunch = false
     @Volatile private var lastStatusAt = 0L
+    /** When the owner asked on this phone for the screen to go off (monotonic ms), 0 = not asked. */
+    @Volatile private var askedOffAt = 0L
 
     val launch = AppLaunchSyncManager(
         send = { sendCmd(it) },
@@ -78,6 +80,7 @@ class ScreenSync(private val svc: BridgeService) {
 
     /** Connection lost (Wi-Fi change, PC closed, process death on the PC...): the PC may be unable to turn the screen back on. */
     fun onLinkDown() {
+        askedOffAt = 0L
         display.restore("connection to the PC was lost")
         if (sm.state in SyncStateMachine.MIRRORING) sm.transition(SyncState.RECONNECTING, "connection lost")
         latencyMs = null
@@ -142,10 +145,12 @@ class ScreenSync(private val svc: BridgeService) {
 
     fun requestDisplay(on: Boolean) {
         if (on) {
+            askedOffAt = 0L
             display.restore("user turned the screen on")
             if (sessionId.isNotEmpty()) sendCmd(SyncWire.make(Cmd.DISPLAY_ON, sessionId, Origin.USER))
             if (sm.state == SyncState.DISPLAY_OFF) sm.transition(SyncState.MIRROR_ACTIVE, "screen on")
         } else if (sessionId.isNotEmpty() && sm.state in setOf(SyncState.MIRROR_ACTIVE, SyncState.DISPLAY_OFF)) {
+            askedOffAt = System.nanoTime() / 1_000_000
             sendCmd(SyncWire.make(Cmd.DISPLAY_OFF, sessionId, Origin.USER, JSONObject().put("performed", false)))
         }
         changed()
@@ -174,7 +179,7 @@ class ScreenSync(private val svc: BridgeService) {
             Cmd.OPEN_PHONE_BRIDGE -> return launch.onRemoteCommand(c)
             Cmd.START_MIRRORING -> {
                 if (sessionId.isEmpty() || sm.state == SyncState.DISCONNECTED || sm.state == SyncState.ERROR) sessionId = c.sessionId
-                if (!prefs.autoAppSync && c.origin != Origin.USER) return true to "sync_disabled"
+                if (!ScreenPolicy.mayStart(prefs.autoAppSync)) return true to "sync_disabled"
                 if (sm.state in SyncStateMachine.MIRRORING) return true to "already_active"
                 // The "screen" permission applies to this route too. With "Ask", the mirror.start the PC sends alongside
                 // raises the prompt and starts the capture once allowed.
@@ -200,7 +205,10 @@ class ScreenSync(private val svc: BridgeService) {
             Cmd.DISPLAY_OFF -> {
                 val performed = c.args.optBoolean("performed", false)
                 if (sm.state != SyncState.MIRROR_ACTIVE && sm.state != SyncState.DISPLAY_OFF) return false to "not_mirroring"
-                if (prefs.smartMode == "disabled" && c.origin != Origin.USER) {
+                val askedHere = askedOffAt != 0L && System.nanoTime() / 1_000_000 - askedOffAt <= ScreenPolicy.LOCAL_INTENT_MS
+                askedOffAt = 0L
+                val denied = PcAccess.mode(svc, "screen") == PcAccess.Mode.DENY
+                if (denied || !ScreenPolicy.mayBlank(prefs.smartMode, prefs.autoScreenOff, askedHere)) {
                     // Phone owner said "keep my display on": undo what the PC just did, or refuse.
                     if (performed) sendCmd(SyncWire.make(Cmd.DISPLAY_ON, sessionId, Origin.AUTO))
                     return true to "refused_by_phone_setting"

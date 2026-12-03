@@ -38,8 +38,8 @@ def vectors(now):
     return [
         v("valid stop", base(command_id=cid(1)), "ok"),
         v("replayed id", base(command_id=cid(1)), "duplicate"),
-        v("other session", base(command_id=cid(2), session_id="b" * 16), "wrong_session"),
-        v("no active session", base(command_id=cid(3)), "wrong_session", session=None),
+        v("other session", base(command_id=cid(2), session_id="b" * 16, cmd="MIRROR_READY"), "wrong_session"),
+        v("no active session", base(command_id=cid(3), cmd="DISPLAY_OFF"), "wrong_session", session=None),
         v("open phone bridge (session starter)", base(command_id=cid(4), cmd="OPEN_PHONE_BRIDGE"), "ok", session=None),
         v("viewer cmd not accepted by phone", base(command_id=cid(5), cmd="OPEN_PHONE_BRIDGE_VIEWER"), "not_allowed_here"),
         v("unknown cmd", base(command_id=cid(6), cmd="WIPE"), "unknown_command"),
@@ -98,6 +98,11 @@ def main():
             elif line.startswith(" FAIL"):
                 fk += 1
         check("Kotlin unit + Python-vector checks all pass", p.returncode == 0 and fk == 0 and kp >= 40)
+        screen = (ANDROID / "ScreenSync.kt").read_text(encoding="utf-8")
+        service = (ANDROID / "BridgeService.kt").read_text(encoding="utf-8")
+        check("no decision in ScreenSync reads the sender's origin", "c.origin" not in screen and "ScreenPolicy.mayBlank(" in screen
+              and "ScreenPolicy.mayStart(" in screen)
+        check("a denied PC can still stop a stream", 'type == "mirror.stop" || type == "webcam.stop"' in service)
         # Kotlin -> Python
         v = C.CommandValidator("pc", clock_ms=lambda: now)
         made = json.loads(out.read_text())
