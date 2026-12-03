@@ -86,7 +86,7 @@ sequenceDiagram
 ```
 
 ## Remote control of the PC (phone controls the PC)
-Messages `pc.*` / `pcfiles.*` are handled in `pc_control.py` only if the phone's "Allow PC control" is on **and not expired** (the time is chosen on the PC: custom, up to 30 days, or until revoked; `PHONEBRIDGE_PC_CONTROL_MINUTES` sets the pre-filled default, 60). It provides: system info, ports, services/Docker start-stop, app launch, files in `~/PhoneBridge-Shared/Outgoing` only (resolved with `openat2`; no hidden names, links or mount points), clipboard, and mouse/keyboard and screen view via the RemoteDesktop portal (`pc_remote.py`). The terminal is unavailable: `pc.term_*` messages are always refused, outside that permission check, and `terminal.py` is not imported.
+Messages `pc.*` / `pcfiles.*` are handled in `pc_control.py` only with the matching capability (`security/capabilities.py`) granted **and not expired** (the time is chosen on the PC: custom, up to 30 days, or until revoked; `PHONEBRIDGE_PC_CONTROL_MINUTES` sets the pre-filled default, 60). It provides: system info, ports, services/Docker start-stop, app launch, files in `~/PhoneBridge-Shared/Outgoing` only (resolved with `openat2`; no hidden names, links or mount points), clipboard, and mouse/keyboard and screen view via the RemoteDesktop portal (`pc_remote.py`). The terminal is unavailable: `pc.term_*` messages are always refused, outside that permission check, and `terminal.py` is not imported.
 
 ## Storage
 PC: `~/.config/phonebridge/` (device JSON files, `audit.jsonl`, certs, settings); secrets in the desktop keyring or a 0600 file store. Phone: app-private storage, Android-Keystore-wrapped keys. No database. Details: `docs/SECURITY.md`.

@@ -424,17 +424,20 @@ async def server_tests(tmp):
     check("a refused offer is named, so the phone can end that upload", d3.payload.get("transfer_id") == "t")
     check("other refusals repeat nothing from the request", set(d_after.payload) == {"feature", "type"})
 
-    check("remote_control mirrors the legacy allow_pc_control flag",
-          P.mode_of(pairing.PairedDevice.load(dev.fingerprint), "remote_control") == P.DENY)
-    P.set_mode(pairing.PairedDevice.load(dev.fingerprint), "remote_control", P.ALLOW)
-    check("turning it on sets allow_pc_control", pairing.PairedDevice.load(dev.fingerprint).allow_pc_control is True)
-    _d = pairing.PairedDevice.load(dev.fingerprint)
-    check("...with a deadline about an hour away", _d.pc_control_until is not None and 3000 < _d.pc_control_until - time.time() <= 3600
-          and _d.pc_control_active())
-    check("mode_of is DENY once the deadline has passed", (setattr(_d, "pc_control_until", time.time() - 1) or P.mode_of(_d, "remote_control")) == P.DENY)
-    P.set_mode(pairing.PairedDevice.load(dev.fingerprint), "remote_control", P.DENY)
-    check("turning it off clears the deadline", pairing.PairedDevice.load(dev.fingerprint).pc_control_until is None)
-    check("remote_control can't be 'ask'", _fails(lambda: P.set_mode(pairing.PairedDevice.load(dev.fingerprint), "remote_control", P.ASK)))
+    def stored():
+        return pairing.PairedDevice.load(dev.fingerprint)
+
+    check("nothing on this PC is granted by pairing", stored().pc_grants == {} and P.mode_of(stored(), "pc.mouse") == P.DENY)
+    P.set_mode(stored(), "pc.mouse", P.ALLOW)
+    _d = stored()
+    check("one capability is granted for about an hour, and only it",
+          list(_d.pc_grants) == ["pc.mouse"] and 3000 < _d.pc_grants["pc.mouse"] - time.time() <= 3600
+          and P.mode_of(_d, "pc.keyboard") == P.DENY)
+    _d.pc_grants["pc.mouse"] = time.time() - 1
+    check("mode_of is DENY once the deadline has passed", P.mode_of(_d, "pc.mouse") == P.DENY)
+    P.set_mode(stored(), "pc.mouse", P.DENY)
+    check("turning it off removes the grant", stored().pc_grants == {})
+    check("a PC capability can't be 'ask'", _fails(lambda: P.set_mode(stored(), "pc.mouse", P.ASK)))
 
     # unauthorized device / bad key
     stranger = Phone(port, "ffff999988887777", os.urandom(32))

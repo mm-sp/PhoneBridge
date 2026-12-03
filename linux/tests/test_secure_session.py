@@ -396,7 +396,7 @@ async def network_tests(tmp):
     # concurrent updates of a device record never lose a change
     import threading
     feats = list(__import__("phonebridge.security.permissions", fromlist=["x"]).FEATURES)
-    feats.remove("remote_control")
+    feats = [f for f in feats if not f.startswith("pc.")]
     from phonebridge.security import permissions as P
     def toggle(f):
         P.set_mode(pairing.PairedDevice.load(fp), f, P.DENY)

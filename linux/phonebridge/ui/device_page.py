@@ -10,6 +10,7 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, GLib, Gtk  # noqa: E402
 
 from .. import pairing
+from ..security.capabilities import PC_CAPS
 from . import pc_control_dialog
 
 
@@ -55,69 +56,51 @@ class _DeviceCard:
     _chooser = None   # the open "how long?" dialog
 
     def sync_pc_control(self, stored: pairing.PairedDevice) -> None:
-        """Shows the stored state, which also changes elsewhere (the banner's "Revoke now", the Security page, a phone's
-        request approved in a dialog). Showing it records nothing."""
-        self.device.allow_pc_control, self.device.pc_control_until = stored.allow_pc_control, stored.pc_control_until
-        active = self.device.pc_control_active()
-        # A grant that has merely run out is left to _update_pc_control_label, which records the switch-off.
-        if self._pc_control.get_active() != active and (active or not stored.allow_pc_control):
-            self._syncing = True
-            try:
-                self._pc_control.set_active(active)
-            finally:
-                self._syncing = False
+        """Shows the stored grants, which also change elsewhere (the banner's "Revoke now", the Security page, a phone's
+        request approved in a dialog, expiry). Showing them records nothing."""
+        self.device.pc_grants = dict(stored.pc_grants)
         self._update_pc_control_label()
 
-    def _on_pc_control_toggled(self, button: Gtk.CheckButton) -> None:
-        from ..security import permissions
-
-        if self._syncing:
-            return
-        if button.get_active():   # nothing is switched on until a time has been chosen
-            self._syncing = True
-            try:
-                button.set_active(False)
-            finally:
-                self._syncing = False
-            if self._chooser is None:
-                self._chooser = pc_control_dialog.ask_how_long(button.get_root(), self.device, self._grant_pc_control,
-                                                               lambda: setattr(self, "_chooser", None))
-            else:
-                self._chooser.present()
+    def _on_pc_permissions(self, button) -> None:
+        if self._chooser is not None:
+            self._chooser.present()
             return
         fresh = pairing.PairedDevice.load(self.device.fingerprint) or self.device
-        permissions.set_mode(fresh, "remote_control", permissions.DENY)
-        self.device.allow_pc_control, self.device.pc_control_until = fresh.allow_pc_control, fresh.pc_control_until
-        self._update_pc_control_label()
+        self._chooser = pc_control_dialog.choose(button.get_root(), fresh, self._apply_pc_grants,
+                                                 lambda: setattr(self, "_chooser", None))
 
-    def _grant_pc_control(self, minutes: int) -> None:
+    def _apply_pc_grants(self, chosen: set, minutes: int) -> None:
+        """Unticked capabilities are revoked; newly ticked ones start only when a time was chosen. One that stays
+        ticked keeps its own deadline."""
         from ..security import permissions
 
         fresh = pairing.PairedDevice.load(self.device.fingerprint)
         if fresh is None:   # forgotten while the dialog was open: don't bring its record back
             return
-        forever = minutes == pairing.PC_CONTROL_FOREVER
-        permissions.set_mode(fresh, "remote_control", permissions.ALLOW,
-                             duration=pairing.PC_CONTROL_FOREVER if forever else minutes * 60)
+        held = set(fresh.pc_active_caps())
+        for cap in held - chosen:
+            permissions.set_mode(fresh, cap, permissions.DENY)
+        if minutes:
+            forever = minutes == pairing.PC_CONTROL_FOREVER
+            for cap in sorted(chosen - held):
+                permissions.set_mode(fresh, cap, permissions.ALLOW,
+                                     duration=pairing.PC_CONTROL_FOREVER if forever else minutes * 60)
         self.sync_pc_control(fresh)
 
-    def _update_pc_control_label(self) -> None:
-        """Shows how long remote control stays on, and unticks the box once it has timed out."""
+    def _update_pc_control_label(self) -> bool:
+        """How many capabilities the phone holds right now; the tooltip says which and for how long."""
         import time
 
         d = self.device
-        if d.pc_control_active():
-            if d.pc_control_until >= pairing.PC_CONTROL_NO_DEADLINE:
-                self._pc_control.set_label("Allow PC control (until revoked)")
-            else:
-                left = pc_control_dialog.time_left(d.pc_control_until, time.time())
-                self._pc_control.set_label(f"Allow PC control ({left} left)")
-        else:
-            self._pc_control.set_label("Allow PC control")
-            if self._pc_control.get_active():
-                self._pc_control.set_active(False)   # toggled handler records the switch-off
-        widget = getattr(self, "widget", None)
-        return widget is None or widget.get_root() is not None   # stop the timer once the card has been removed
+        lines = []
+        for cap in d.pc_active_caps():
+            until = d.pc_grants[cap]
+            left = ("until revoked" if until >= pairing.PC_CONTROL_NO_DEADLINE
+                    else f"{pc_control_dialog.time_left(until, time.time())} left")
+            lines.append(f"{PC_CAPS[cap][0]}: {left}")
+        self._pc_control.set_label(f"PC permissions ({len(lines)} on)" if lines else "PC permissions (none)")
+        self._pc_control.set_tooltip_text("\n".join(lines) or "This phone can do nothing on this PC.")
+        return True
 
     def __init__(self, device: pairing.PairedDevice, on_forget, on_control, on_disconnect, on_hotspot=None, on_mount=None) -> None:
         self.device = device
@@ -154,11 +137,8 @@ class _DeviceCard:
         hero.append(text)
         actions = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, valign=Gtk.Align.CENTER, halign=Gtk.Align.END)
         actions.append(self._disconnect_btn)
-        self._pc_control = Gtk.CheckButton(label="Allow PC control", active=device.pc_control_active(),
-                                           tooltip_text="Let this phone use this PC's files, screen view "
-                                                        "and keyboard/mouse. Off by default; when ticking it you choose how "
-                                                        "long: a set time, or forever until you untick it.")
-        self._pc_control.connect("toggled", self._on_pc_control_toggled)
+        self._pc_control = Gtk.Button(label="PC permissions")
+        self._pc_control.connect("clicked", self._on_pc_permissions)
         self._pc_control.set_halign(Gtk.Align.END)
         actions.append(self._pc_control)
         self._update_pc_control_label()

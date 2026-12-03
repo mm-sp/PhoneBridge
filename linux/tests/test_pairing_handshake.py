@@ -178,7 +178,7 @@ def main() -> int:
     reloaded = pairing.PairedDevice.load(dev.fingerprint) if dev else None
     check("the stored identity key survives a reload", reloaded is not None and reloaded.identity_pub == view["identity"].public_b64)
     check("pairing persisted (PC control off by default)",
-          reloaded is not None and reloaded.session_key == dev.session_key and reloaded.allow_pc_control is False)
+          reloaded is not None and reloaded.session_key == dev.session_key and reloaded.pc_grants == {})
 
     print("1b. identity key is mandatory")
     confirm_wait, bt.PHONE_CONFIRM_DEADLINE = bt.PHONE_CONFIRM_DEADLINE, 2   # the real wait covers the phone's user (4d)

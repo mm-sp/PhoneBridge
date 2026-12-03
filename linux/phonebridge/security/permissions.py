@@ -2,31 +2,36 @@
 
 These gate what a paired phone may push to or do on this PC. A device being paired never implies any of them
 (zero-trust): every incoming message is mapped to a feature and checked against the device's policy before a
-handler runs. Remote control (shell, PC files, input, screen view) is denied until the user turns it on — that
-setting is the `allow_pc_control` flag plus a deadline (`pc_control_until`): it switches itself off after the time
-chosen at the PC (default PHONEBRIDGE_PC_CONTROL_MINUTES, 60), unless "forever" was chosen there.
+handler runs. What a phone may do ON this PC is split into capabilities (capabilities.py), each off until granted
+here and each ending by itself unless "forever" was chosen.
 
 "ask" means: the PC raises a prompt (the GUI registers `ask_callback`) the first time a feature is used in a
 connection; the answer lasts for that connection only. With no prompt available, "ask" behaves as "deny".
 """
 from __future__ import annotations
 
+from .capabilities import PC_CAPS
+
 ALLOW, DENY, ASK = "allow", "deny", "ask"
 MODES = (ALLOW, DENY, ASK)
 
 FEATURES = {
-    "files": "File transfer",
+    "files": "File transfer (uploads from this phone)",
     "photos": "Photo access",
     "videos": "Video access",
     "notifications": "Notification sync",
     "sms": "SMS / messages",
     "calls": "Call management",
-    "clipboard": "Clipboard sync",
+    "clipboard": "Phone may set this PC's clipboard",
+    "clipboard_out": "Send this PC's clipboard to the phone",
     "screen": "Screen mirroring and camera",
-    "remote_control": "Remote control of this PC",
     "apps": "Application integration",
 }
-DEFAULTS = {f: ALLOW for f in FEATURES} | {"remote_control": DENY}
+DEFAULTS = {f: ALLOW for f in FEATURES} | {c: DENY for c in PC_CAPS}
+FEATURES |= {cap: name for cap, (name, _) in PC_CAPS.items()}
+# Not a feature: the name under which set_mode switches every capability at once ("Revoke now") and under which the
+# transport leaves pc.* messages to PcControl.
+ALL_PC = "remote_control"
 
 # Message types that need no permission (connection housekeeping and status the user must always see).
 EXEMPT = {"ping", "pong", "device.info", "device.unpair", "error", "load.progress", "file.accept", "file.reject", "file.cancel", "identity.rotate", "identity.rotated", "session.end",
@@ -60,7 +65,9 @@ def feature_for(msg_type: str, payload: dict | None = None) -> str | None:
 
 
 def mode_of(device, feature: str) -> str:
-    if feature == "remote_control":
+    if feature in PC_CAPS:
+        return ALLOW if device.pc_active(feature) else DENY
+    if feature == ALL_PC:
         return ALLOW if device.pc_control_active() else DENY
     return device.permissions.get(feature, DEFAULTS[feature])
 
@@ -70,31 +77,47 @@ on_change: list = []
 
 
 def set_mode(device, feature: str, mode: str, duration: int | None = None) -> None:
-    if feature not in FEATURES:
+    if feature not in FEATURES and feature != ALL_PC:
         raise ValueError(f"unknown feature {feature!r}")
     if mode not in MODES:
         raise ValueError(f"mode must be one of {MODES}")
     from ..pairing import PairedDevice
 
-    if feature == "remote_control":
+    if feature in PC_CAPS or feature == ALL_PC:
         if mode == ASK:
-            raise ValueError("remote control is either on or off")
+            raise ValueError("a PC capability is either on or off")
         import time
 
         from ..pairing import PC_CONTROL_FOREVER, PC_CONTROL_MAX_SECONDS, PC_CONTROL_NO_DEADLINE, pc_control_ttl_seconds
 
-        on = mode == ALLOW
-        if not on:
+        caps = list(PC_CAPS) if feature == ALL_PC else [feature]
+        if mode == DENY:
             until = None
         elif duration == PC_CONTROL_FOREVER:
             until = PC_CONTROL_NO_DEADLINE
         else:
             until = time.time() + min(duration if duration else pc_control_ttl_seconds(), PC_CONTROL_MAX_SECONDS)
-        updated = PairedDevice.update(device.fingerprint, allow_pc_control=on, pc_control_until=until)
-        device.allow_pc_control, device.pc_control_until = on, until
+
+        def change(d) -> None:
+            rest = {k: v for k, v in d.pc_grants.items() if k not in caps}
+            d.pc_grants = rest if until is None else rest | {c: until for c in caps}
+
+        updated = PairedDevice.mutate(device.fingerprint, change)
+        if updated is None:
+            change(device)
+        else:
+            device.pc_grants = dict(updated.pc_grants)
     else:
-        updated = PairedDevice.mutate(device.fingerprint, lambda d: d.permissions.__setitem__(feature, mode))
-        device.permissions[feature] = mode
+        def change(d) -> None:
+            if feature == "clipboard":   # the other direction keeps what it was (see pairing._clipboard_split)
+                d.permissions.setdefault("clipboard_out", ALLOW)
+            d.permissions[feature] = mode
+
+        updated = PairedDevice.mutate(device.fingerprint, change)
+        if updated is None:
+            change(device)
+        else:
+            device.permissions = dict(updated.permissions)
     if updated is None:   # an unsaved/foreign object (tests, a record deleted meanwhile): fall back to saving it
         device.save()
     for hook in on_change:

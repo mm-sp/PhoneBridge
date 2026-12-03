@@ -1,5 +1,5 @@
-"""The "how long may this phone control this PC?" choices, shared by the approval prompt, the Device page's checkbox and
-the Security page."""
+"""What a phone may do on this PC, and for how long: the approval prompt, the Device page's permissions window and the
+Security page."""
 from __future__ import annotations
 
 from collections.abc import Callable
@@ -11,6 +11,7 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, Gtk  # noqa: E402
 
 from .. import pairing
+from ..security.capabilities import PC_CAPS
 
 _UNITS = (("minutes", 1), ("hours", 60), ("days", 24 * 60))
 
@@ -49,18 +50,66 @@ def add_choices(dialog: Adw.MessageDialog, refuse_id: str, refuse_label: str) ->
     return minutes_for
 
 
-def ask_how_long(parent, device, on_granted: Callable[[int], None], on_closed: Callable[[], None]) -> Adw.MessageDialog:
-    """For the person switching control on by hand: calls on_granted(minutes) unless they cancel, then on_closed()."""
-    dialog = Adw.MessageDialog(
-        transient_for=parent, heading="How long should this phone control your PC?",
-        body=f"“{device.name}” will get your files, mouse and keyboard, and a view of the screen. \"Forever\" lasts, "
-             "also after restarts, until you revoke it.")
+def request_text(device, cap: str) -> tuple[str, str]:
+    """Heading and body of the prompt for a phone's request: one capability, said in full."""
+    name, text = PC_CAPS[cap]
+    return (f"Allow: {name}?",
+            f"“{device.name}” is asking to: {text}\n\nOnly this is granted. Allow it only if you just asked for it on "
+            "the phone. A timed approval switches itself off; \"forever\" lasts, also after restarts, until you revoke "
+            "it.")
+
+
+def _ask(dialog: Adw.MessageDialog, on_granted: Callable[[int], None], on_closed: Callable[[], None]) -> Adw.MessageDialog:
     minutes_for = add_choices(dialog, "cancel", "Cancel")
 
     def done(_dialog, response: str) -> None:
         minutes = minutes_for(response)
         if minutes:
             on_granted(minutes)
+        on_closed()
+
+    dialog.connect("response", done)
+    dialog.present()
+    return dialog
+
+
+def ask_how_long(parent, device, cap: str, on_granted: Callable[[int], None],
+                 on_closed: Callable[[], None]) -> Adw.MessageDialog:
+    """For the person switching one capability on by hand: calls on_granted(minutes) unless they cancel, then
+    on_closed()."""
+    name, text = PC_CAPS[cap]
+    return _ask(Adw.MessageDialog(
+        transient_for=parent, heading=f"How long: {name}?",
+        body=f"“{device.name}” will be able to: {text} \"Forever\" lasts, also after restarts, until you revoke it."),
+        on_granted, on_closed)
+
+
+def choose(parent, device, on_apply: Callable[[set, int], None], on_closed: Callable[[], None]) -> Adw.MessageDialog:
+    """Every capability with its own switch, showing what is on now. Applying calls on_apply(chosen, minutes): minutes
+    is for the newly ticked ones (0 if none were ticked); unticked ones are to be revoked."""
+    dialog = Adw.MessageDialog(
+        transient_for=parent, heading="PC permissions",
+        body=f"What may “{device.name}” do on this PC? Each is separate. The time applies to newly ticked ones.")
+    minutes_for = add_choices(dialog, "cancel", "Cancel")
+    time_row = dialog.get_extra_child()
+    dialog.set_extra_child(None)
+    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+    rows = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+    dialog.checks = {}
+    for cap, (name, text) in PC_CAPS.items():
+        check = Gtk.CheckButton(label=name, active=device.pc_active(cap), tooltip_text=text)
+        rows.append(check)
+        rows.append(Gtk.Label(label=text, xalign=0, wrap=True, margin_start=28, css_classes=["dim-label", "caption"]))
+        dialog.checks[cap] = check
+    box.append(Gtk.ScrolledWindow(child=rows, min_content_height=300, hscrollbar_policy=Gtk.PolicyType.NEVER))
+    box.append(time_row)
+    dialog.set_extra_child(box)
+    dialog.add_response("apply", "Apply removals only")
+
+    def done(_dialog, response: str) -> None:
+        if response != "cancel":
+            chosen = {cap for cap, check in dialog.checks.items() if check.get_active()}
+            on_apply(chosen, 0 if response == "apply" else minutes_for(response))
         on_closed()
 
     dialog.connect("response", done)

@@ -19,6 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from phonebridge import crypto, pairing, pc_info, shared_layout, tls_identity, transport  # noqa: E402
 from phonebridge.pc_control import PcControl  # noqa: E402
+from phonebridge.security.capabilities import PC_CAPS  # noqa: E402
 from phonebridge.protocol import Envelope  # noqa: E402
 
 PASS = 0
@@ -53,7 +54,7 @@ async def main_async() -> int:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from _phone import new_identity, phone_connect
     ident = new_identity()
-    phone = pairing.PairedDevice("cafe", "Test Phone", os.urandom(32), allow_pc_control=True, pc_control_until=time.time() + 3600, identity_pub=ident.public_b64)
+    phone = pairing.PairedDevice("cafe", "Test Phone", os.urandom(32), pc_grants=dict.fromkeys(PC_CAPS, time.time() + 3600), identity_pub=ident.public_b64)
     phone.save()
 
     server = transport.ControlChannelServer(port=PORT)
@@ -82,43 +83,43 @@ async def main_async() -> int:
         return cipher.decrypt(await reader.readexactly(n))
 
     async def recv() -> Envelope:
-        return Envelope.from_json(await asyncio.wait_for(recv_raw(), 20))
+        while True:
+            env = Envelope.from_json(await asyncio.wait_for(recv_raw(), 20))
+            if env.type not in ("pc.permissions", "file.cancel"):   # revocation notices: test_pc_capabilities, test_revoke_transfers
+                return env
 
     print("0. PC control is refused while it is switched off for the phone")
-    phone.allow_pc_control = False
-    phone.save()
+    def grant_all(until):
+        phone.pc_grants = {} if until is None else dict.fromkeys(PC_CAPS, until)
+        phone.save()
+
+    grant_all(None)
     denied = await ask("pc.info_request")
-    check("denied with a pc.status message when allow_pc_control is off",
+    check("denied with a pc.status message when nothing is granted",
           denied.type == "pc.status" and denied.payload.get("denied") is True)
-    phone.allow_pc_control = True
-    phone.pc_control_until = None
-    phone.save()
+    record = pairing.DEVICES_DIR / "cafe.json"
+    old = record.read_text()
+    record.write_text(old.replace('"allow_pc_control": false', '"allow_pc_control": true')
+                      .replace('"pc_control_until": null', '"pc_control_until": 4000000000.0'))
     denied = await ask("pc.info_request")
-    check("a grant without a deadline (older versions) is treated as expired",
-          denied.type == "pc.status" and denied.payload.get("denied") is True)
-    phone.pc_control_until = time.time() + 3600
-    phone.save()
-    phone.pc_control_until = time.time() - 1
-    phone.save()
+    check("the single switch of older versions grants nothing", denied.payload.get("denied") is True)
+    grant_all(time.time() - 1)
     denied = await ask("pc.info_request")
     check("an expired grant is refused on the very next message",
           denied.type == "pc.status" and denied.payload.get("denied") is True)
     check("pc_control_active() is False after the deadline", not phone.pc_control_active())
 
     # A change that leaves the file's size and modification time as they were (two writes within one timestamp tick)
-    phone.pc_control_until = 4000000000.0
-    phone.save()
-    record = pairing.DEVICES_DIR / "cafe.json"
+    grant_all(4000000000.0)
     before = record.stat()
-    allowed_before = pc._pc_control_allowed("cafe")
+    allowed_before = pc._allowed("cafe", "pc.system")
     record.write_bytes(record.read_bytes().replace(b"4000000000.0", b"1000000000.0"))
     os.utime(record, ns=(before.st_atime_ns, before.st_mtime_ns))
     after = record.stat()
     check("a change is seen even when the file's size and time are unchanged",
           allowed_before and (after.st_size, after.st_mtime_ns) == (before.st_size, before.st_mtime_ns)
-          and not pc._pc_control_allowed("cafe"))
-    phone.pc_control_until = time.time() + 3600
-    phone.save()
+          and not pc._allowed("cafe", "pc.system"))
+    grant_all(time.time() + 3600)
 
     print("1. device info")
     info = await ask("pc.info_request")
@@ -185,12 +186,10 @@ async def main_async() -> int:
     real_audit, real_idle = server.audit, pcmod.GLib.idle_add
     server.audit = lambda event, device=None, **meta: events.append((event, device, meta))
     pcmod.GLib.idle_add = lambda fn, *a: stops.append(fn)
-    other = pairing.PairedDevice("beef", "Other Phone", os.urandom(32), allow_pc_control=True,
-                                 pc_control_until=time.time() + 3600, identity_pub=ident.public_b64)
+    other = pairing.PairedDevice("beef", "Other Phone", os.urandom(32),
+                                 pc_grants={"pc.screen": time.time() + 3600}, identity_pub=ident.public_b64)
     other.save()
-    phone.allow_pc_control, phone.pc_control_until = True, time.time() + 1
-    phone.save()
-    phone.pc_control_until = time.time() - 1
+    phone.pc_grants = {"pc.screen": time.time() - 1}
     phone.save()
     told: list = []
 
@@ -210,9 +209,9 @@ async def main_async() -> int:
           told == [("cafe", "pc.status", {"denied": True, "message": PcControl.CONTROL_ENDED})])
     stored = pairing.PairedDevice.load("cafe")
     expired_events = [e for e in events if e[0] == "permission.changed" and e[2].get("action") == "pc_control.expired"]
-    parts = {"switch cleared": stored.allow_pc_control is False and stored.pc_control_until is None,
+    parts = {"grant cleared": stored.pc_grants == {},
              "one expired record": len(expired_events) == 1 and expired_events[0][1] == "cafe",
-             "gate cache no longer allows the phone": not pc._pc_control_allowed("cafe"),
+             "gate cache no longer allows the phone": not pc._allowed("cafe", "pc.screen"),
              "screen view of the expired phone stopped once": stops == [pc._stop_screen],
              "running that stop clears the view": [fn() for fn in stops] == [False] and pc._stream_conn is None,
              "other phone's view not stopped": other_untouched}
@@ -241,7 +240,7 @@ async def main_async() -> int:
             pass
 
     await drain()
-    phone.allow_pc_control, phone.pc_control_until = False, None
+    phone.pc_grants = {}
     phone.save()
     pc._gate_cache.clear()
     pc._approval_cooldown.clear()
@@ -251,7 +250,7 @@ async def main_async() -> int:
     prompts = []
 
     async def grant(minutes):
-        async def cb(device):
+        async def cb(device, cap):
             prompts.append(device.name)
             return minutes
         return cb
@@ -263,7 +262,7 @@ async def main_async() -> int:
     check("approval on the PC enables control", done.payload.get("ok") is True and prompts == ["Test Phone"])
     check("…and the phone is told it is an approval, so it can load what it was refused",
           done.payload.get("approved") is True and "denied" not in done.payload)
-    left = pairing.PairedDevice.load("cafe").pc_control_until - time.time()
+    left = pairing.PairedDevice.load("cafe").pc_grants["pc.system"] - time.time()
     check("granted for the chosen 15 minutes", 14 * 60 < left <= 15 * 60 + 5)
     check("requests now work", (await ask("pc.info_request")).type == "pc.info")
 
@@ -276,7 +275,7 @@ async def main_async() -> int:
     pc.approval_callback = await grant(9999)
     await ask("pc.info_request")
     await next_status()
-    left = pairing.PairedDevice.load("cafe").pc_control_until - time.time()
+    left = pairing.PairedDevice.load("cafe").pc_grants["pc.system"] - time.time()
     check("an absurd request is clamped to the longest timed grant (30 days)",
           9998 * 60 < left <= pairing.PC_CONTROL_MAX_SECONDS + 5)
     P.set_mode(pairing.PairedDevice.load("cafe"), "remote_control", P.DENY)
@@ -285,7 +284,7 @@ async def main_async() -> int:
     pc.approval_callback = await grant(10 ** 9)
     await ask("pc.info_request")
     await next_status()
-    left = pairing.PairedDevice.load("cafe").pc_control_until - time.time()
+    left = pairing.PairedDevice.load("cafe").pc_grants["pc.system"] - time.time()
     check("…and a huge number never turns into forever", left <= pairing.PC_CONTROL_MAX_SECONDS + 5)
     P.set_mode(pairing.PairedDevice.load("cafe"), "remote_control", P.DENY)
     await drain()
@@ -296,7 +295,7 @@ async def main_async() -> int:
     approved = await next_status()
     stored = pairing.PairedDevice.load("cafe")
     check("\"forever\" is stored with the no-deadline value and said so to the phone",
-          stored.pc_control_until == pairing.PC_CONTROL_NO_DEADLINE and "until revoked" in approved.payload["message"])
+          stored.pc_grants == {"pc.system": pairing.PC_CONTROL_NO_DEADLINE} and "until revoked" in approved.payload["message"])
     pc._sweep_expired()
     check("…the expiry sweep leaves it on", pairing.PairedDevice.load("cafe").pc_control_active()
           and (await ask("pc.info_request")).type == "pc.info")
@@ -335,7 +334,7 @@ async def main_async() -> int:
     P.set_mode(pairing.PairedDevice.load("cafe"), "remote_control", P.ALLOW)
     pc._stream_conn = server.get_connection("cafe")   # the real phone, viewing
     check("a gate answer is cached before the revoke, so there is something to drop",
-          pc._pc_control_allowed("cafe") and "cafe" in pc._gate_cache)
+          pc._allowed("cafe", "pc.system") and "cafe" in pc._gate_cache)
     events.clear()
     pc._approval_cooldown.clear()
     P.set_mode(pairing.PairedDevice.load("cafe"), "remote_control", P.DENY)
@@ -345,8 +344,8 @@ async def main_async() -> int:
     await asyncio.sleep(0.3)
     revoked = [e for e in events if e[0] == "permission.changed" and e[2].get("action") == "pc_control.revoked"]
     parts = {"one revoked record": len(revoked) == 1 and revoked[0][1] == "cafe",
-             "cooldown set": pc._approval_cooldown.get("cafe", 0) > time.monotonic() + 100,
-             "gate cache dropped": "cafe" not in pc._gate_cache,
+             "cooldown set": pc._approval_cooldown.get(("cafe", "pc.screen"), 0) > time.monotonic() + 100,
+             "no cached grant left": pc._gate_cache.get("cafe", (b"", {}))[1] == {},
              "screen view stopped once": stops == [pc._stop_screen],
              "running that stop clears the view": [fn() for fn in stops] == [False] and pc._stream_conn is None,
              "other phone's view not stopped": other_untouched}
@@ -383,7 +382,7 @@ async def main_async() -> int:
     pc.approval_callback = None
     pcmod.GLib.idle_add = lambda fn, *a: None
     pc._stream_conn = server.get_connection("cafe")
-    first = await ask("pc.input", {"kind": "click"})
+    first = await ask("pc.screen_start")
     try:
         second = await asyncio.wait_for(recv(), 0.7)
     except asyncio.TimeoutError:

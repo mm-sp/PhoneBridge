@@ -13,5 +13,7 @@
 - The Android main screen is landscape-only.
 - The Terminal tab is unavailable.
 - Relays with private-network, VPN or Tailscale addresses are refused.
-- One PC-control approval covers files, input, screen view, clipboard, Docker and apps together.
+- PC permissions: any of them can be granted "forever", keyboard and screen included. Docker listing is part of "system
+  details". Not yet tried with a real phone.
 - Revoking does not yet end video or webcam connections by itself, or work started under the phone's own permissions.
+- No screenshots in the README yet.

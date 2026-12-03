@@ -187,8 +187,7 @@ data connection isn't taken within 120 s.
 The `<fingerprint>\n` line is not a secret. The PC therefore waits (15 s) for **one frame that decrypts with
 the session key** before it replaces an existing connection, remembers the phone's address or tells the UI.
 Phone-controlling-PC features (`pc.*`, `pcfiles.*`: files, remote input, screen view, clipboard read; the `pc.term_*` messages are always refused, see 4c)
-are refused with `pc.status {denied:true}` unless the user enabled **Allow PC control** for that phone on the
-PC (off by default; the one exception is `pc.screen_stop`, see 4c). The phone pings every 30 s; the idle timeout is 100 s (PC) / 90 s (phone).
+each need their own capability, granted on the PC (section 4c, "PC capabilities"; all off by default). The phone pings every 30 s; the idle timeout is 100 s (PC) / 90 s (phone).
 
 ## 1h. Protocol v4: device identities, forward secrecy, key rotation
 
@@ -477,7 +476,40 @@ layer below it never changes — every later phase is additive.
 | `sms.thread_messages` (extended) | phone->pc | MMS rows are merged by time: `{mms: true, text, attachments:[{mime, name, thumb(base64 jpeg)}]}`; `sms_count` = SMS rows in the page (the PC pages by SMS rows only) |
 | `hotspot.request` | pc->phone | `{action: start_local \| stop_local \| open_settings}` |
 | `hotspot.state` | phone->pc | `{on, kind: local_only \| tether, ssid?, password?, tether_on?, error?, message?}` — local-only hotspot = private Wi-Fi with no internet; `open_settings` shows a notification that opens the phone's hotspot screen |
-| `pc.status` (extended) | pc->phone | `{denied: true, message}` when "Allow PC control" is off for this phone (the phone shows `message` in the open tab); `{ok: true, approved: true, message}` once the PC's owner allows it (the phone reloads the open tab) |
+| `pc.status` (extended) | pc->phone | `{denied: true, message}` when the request needs a capability the phone doesn't hold; `{ok: true, approved: true, message}` once the PC's owner grants it (the phone reloads the open tab) |
+
+### PC capabilities
+
+Every `pc.*` / `pcfiles.*` request needs exactly one capability that the PC's owner granted to that phone. None implies
+another, each has its own deadline (or none, "forever"), and only the PC can grant.
+
+| Capability | Messages |
+|---|---|
+| `pc.system` | `pc.info_request`, `pc.ports_request`, `pc.servers_request` |
+| `pc.files` | `pcfiles.list`, `pcfiles.get` |
+| `pc.screen` | `pc.screen_start` |
+| `pc.mouse` | `pc.input` of kind `move`, `click`, `button`, `scroll`, `tap_abs`, `abs` |
+| `pc.keyboard` | `pc.input` of kind `text`, `key` |
+| `pc.clipboard.read` | `pc.clipboard_get` |
+| `pc.apps` | `pc.apps_request`, `pc.app_launch` |
+| `pc.docker` | `pc.server_action` |
+
+An unknown `pc.input` kind is refused. A refused mouse or keyboard request is answered with
+`pc.remote_status {state: "no_input", message}` (not `denied`, so an allowed screen view goes on), at most once in five
+seconds. `pc.screen_stop` needs nothing.
+
+* `pc.permissions` (PC to phone, on connect and on every change):
+  `{permissions: [{id, name, description, granted, until}]}`; `until` is Unix seconds, 0 for "off" or "until revoked"
+  (`granted` tells them apart).
+* `pc.permissions_drop` (phone to PC): `{ids: [...]}`. The phone gives capabilities up; this can never grant.
+
+Uploads from the phone (`file.offer`) and the clipboard are not `pc.*` requests: they are the per-phone settings
+"File transfer", "Phone may set this PC's clipboard" and "Send this PC's clipboard to the phone".
+
+**Compatibility.** The protocol version is unchanged: enforcement is entirely on the PC and the two messages are
+additions. An older phone app is held to the same capabilities and doesn't show the list. An older PC never sends it,
+and the newer app says so. The single "Allow PC control" grant of older PC versions is not carried over, and a newer PC
+leaves that old switch off in its records, so going back to an older version grants nothing.
 
 ### 4e. Sending MMS
 

@@ -551,6 +551,11 @@ class BridgeService : Service() {
                 val listener = pcFrameListener ?: return
                 android.graphics.BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size)?.let { bmp -> main.post { listener(bmp) } }
             }
+            // What this phone may do on that PC, as the PC says; kept with the connection it came over.
+            "pc.permissions" -> {
+                pcPermissions = c to (p.optJSONArray("permissions") ?: org.json.JSONArray())
+                main.post { pcListener?.invoke(type, p) }
+            }
             "pc.info", "pc.ports", "pc.servers", "pc.apps", "pc.files", "pc.status", "pc.remote_status", "pc.screen_started",
             "pc.term_output", "pc.term_exit" ->
                 main.post { pcListener?.invoke(type, p) }
@@ -811,6 +816,7 @@ class BridgeService : Service() {
         @Volatile var instance: BridgeService? = null
         /** The phone app's PC-control tabs listen here (main thread). */
         @Volatile var pcListener: ((String, JSONObject) -> Unit)? = null
+        @Volatile var pcPermissions: Pair<Connection, org.json.JSONArray>? = null
         @Volatile var pcFrameListener: ((android.graphics.Bitmap) -> Unit)? = null
         /** Why the service last stopped itself, shown on the main screen. */
         @Volatile var lastStopReason: String? = null

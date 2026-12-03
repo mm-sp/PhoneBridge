@@ -191,7 +191,7 @@ async def main() -> None:
 
     permissions.set_mode(device, "remote_control", permissions.ALLOW, duration=600)
     _conn, _wire, fetching = await download(PHONE, "pc_control")
-    pairing.PairedDevice.update(PHONE, pc_control_until=1.0)
+    pairing.PairedDevice.update(PHONE, pc_grants={"pc.files": 1.0})
     pc._sweep_expired()
     check("PC control running out stops the fetch at the next sweep", await ended_revoked(fetching))
 

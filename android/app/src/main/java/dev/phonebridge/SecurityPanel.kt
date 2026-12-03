@@ -68,6 +68,45 @@ class SecurityPanel(act: Activity) : PcPanel(act) {
         list.addView(c)
     }
 
+    override fun onMessage(type: String, p: org.json.JSONObject) {
+        if (type == "pc.permissions") render()
+    }
+
+    /** What the PC says this phone may do there. Only the PC can grant; the phone can look and give up. */
+    private fun renderPcPermissions() {
+        list.addView(section("What this phone may do on the PC"))
+        val link = BridgeService.instance?.connection()
+        val stored = BridgeService.pcPermissions?.takeIf { link != null && it.first === link }?.second
+        if (stored == null) {
+            list.addView(text(if (link == null) "Connect to see this." else "This PC doesn't report it. Update PhoneBridge on the PC.",
+                12f, color = Ui.MUTED))
+            return
+        }
+        list.addView(text("Each is switched on only at the PC. Giving one up here takes effect at once.", 12f, color = Ui.MUTED))
+        val until = SimpleDateFormat("d MMM HH:mm", Locale.getDefault())
+        for (i in 0 until stored.length()) {
+            val item = stored.optJSONObject(i) ?: continue
+            val granted = item.optBoolean("granted")
+            val ends = item.optLong("until")
+            val state = if (!granted) "Off" else if (ends == 0L) "On until revoked" else "On until ${until.format(Date(ends * 1000))}"
+            val c = card()
+            val r = row()
+            val col = column(0)
+            col.addView(text(item.optString("name"), 14f, bold = true))
+            col.addView(text(item.optString("description"), 11f, color = Ui.MUTED))
+            col.addView(text(state, 12f, color = if (granted) Ui.GREEN else Ui.MUTED))
+            r.addView(weighted(col))
+            if (granted) r.addView(Ui.button(act, "Give up", Ui.Kind.SECONDARY) {
+                val ids = org.json.JSONArray().put(item.optString("id"))
+                if (BridgeService.instance?.isConnected() == true) {
+                    BridgeService.instance?.send("pc.permissions_drop", org.json.JSONObject().put("ids", ids))
+                } else toast("Not connected")
+            })
+            c.addView(r)
+            list.addView(c)
+        }
+    }
+
     private fun pretty(fp: String) = fp.chunked(4).joinToString(" ")
 
     private fun render() {
@@ -115,6 +154,8 @@ class SecurityPanel(act: Activity) : PcPanel(act) {
         })
         emergency.addView(r)
         list.addView(emergency)
+
+        renderPcPermissions()
 
         list.addView(section("What the PC may do on this phone"))
         list.addView(text("Pairing grants nothing by itself. “Ask” shows a notification; your answer lasts until the PC disconnects.",

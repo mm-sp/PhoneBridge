@@ -101,15 +101,15 @@ def main():
         check("…and is recorded in the ledger via the app's hook",
               any(r["type"] == L.PERMISSION and r["meta"] == {"feature": "sms", "mode": "deny"} for r in server.ledger.records()))
 
-        allow = type("Combo", (), {"get_selected": lambda self: 0})()   # "Allow" picked for remote control
+        allow = type("Combo", (), {"get_selected": lambda self: 0})()   # "Allow" picked for a PC capability
         for answer, label in (("cancel", "cancel leaves it off"), ("forever", "forever is granted")):
-            page._on_mode_changed(allow, None, dev.fingerprint, "remote_control")
-            check("Allow for PC control asks how long before switching on",
+            page._on_mode_changed(allow, None, dev.fingerprint, "pc.screen")
+            check("Allow for a PC capability asks how long before switching on",
                   not pairing.PairedDevice.load(dev.fingerprint).pc_control_active())
             page._chooser.response(answer)
             stored = pairing.PairedDevice.load(dev.fingerprint)
-            check(label, stored.pc_control_until == (pairing.PC_CONTROL_NO_DEADLINE if answer == "forever" else None))
-        P.set_mode(stored, "remote_control", P.DENY)
+            check(label, stored.pc_grants == ({"pc.screen": pairing.PC_CONTROL_NO_DEADLINE} if answer == "forever" else {}))
+        P.set_mode(stored, "pc.screen", P.DENY)
 
         class Offline(anchor.AnchorBackend):
             def blocks(self, _pub):

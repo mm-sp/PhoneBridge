@@ -15,6 +15,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from phonebridge import pairing, pc_control as pcmod, pc_remote  # noqa: E402
+from phonebridge.security.capabilities import PC_CAPS  # noqa: E402
 
 PASS = 0
 FAIL = 0
@@ -196,8 +197,8 @@ def pc_control_tests(tmp: Path) -> None:
             pass
 
     loop = types.SimpleNamespace(call_soon_threadsafe=lambda *a: None, call_later=lambda *a: None)
-    device = pairing.PairedDevice("cafe", "Test Phone", os.urandom(32), allow_pc_control=True,
-                                  pc_control_until=time.time() + 3600)
+    device = pairing.PairedDevice("cafe", "Test Phone", os.urandom(32),
+                                  pc_grants=dict.fromkeys(PC_CAPS, time.time() + 3600))
 
     def run(coro):
         """Drives a handler that never actually suspends."""
@@ -209,7 +210,7 @@ def pc_control_tests(tmp: Path) -> None:
 
     def setup():
         streams.clear()
-        device.allow_pc_control, device.pc_control_until = True, time.time() + 3600
+        device.pc_grants = dict.fromkeys(PC_CAPS, time.time() + 3600)
         device.save()
         bus = FakeBus()
         new_remote(bus)
@@ -246,7 +247,7 @@ def pc_control_tests(tmp: Path) -> None:
         return pc, server, conn, bus, sent
 
     pc, server, conn, bus, sent = pending_screen()
-    device.allow_pc_control, device.pc_control_until = False, None
+    device.pc_grants = {}
     device.save()
     bus.approve()
     check("revoked while the dialog was open: approving it starts no stream",
@@ -255,14 +256,14 @@ def pc_control_tests(tmp: Path) -> None:
     check("…and the phone is told, so it stops waiting", sent.count(ended) == 1)
 
     pc, server, conn, bus, sent = pending_screen()
-    device.pc_control_until = time.time() - 1
+    device.pc_grants = dict.fromkeys(PC_CAPS, time.time() - 1)
     device.save()
     bus.approve()
     check("expired while the dialog was open: no stream", not streams and pc._stream_conn is None)
 
     pc, server, conn, bus, sent = pending_screen()
     server.current = None
-    device.allow_pc_control, device.pc_control_until = False, None
+    device.pc_grants = {}
     device.save()
     bus.approve()
     check("phone disconnected while the dialog was open: no stream", not streams and pc._stream_conn is None)
@@ -317,7 +318,7 @@ def pc_control_tests(tmp: Path) -> None:
     pc, server, conn, bus, sent, applied = setup()
     send_input(pc, conn, "x")
     bus.walk_to_start()
-    device.allow_pc_control, device.pc_control_until = False, None
+    device.pc_grants = {}
     device.save()
     bus.approve()
     check("revoked while the dialog was open: queued input is not injected", applied == [])

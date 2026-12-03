@@ -258,20 +258,22 @@ class MainWindow(Adw.ApplicationWindow):
             page.sync_pc_control(devices)   # the cards' checkboxes follow the same stored state as the banner
         active = [d for d in devices if d.pc_control_active()]
         if active:
-            until = max(d.pc_control_until for d in active)
+            until = max(d.pc_grants[c] for d in active for c in d.pc_active_caps())
             ends = ("until you revoke it" if until >= pairing.PC_CONTROL_NO_DEADLINE
                     else f"switches off in {pc_control_dialog.time_left(until, time.time())}")
             names = ", ".join(f"“{d.name}”" for d in active)
-            self._control_banner.set_title(f"{names} can control this PC — {ends}")
+            count = len({c for d in active for c in d.pc_active_caps()})
+            self._control_banner.set_title(f"{names}: {count} PC permission{'s' if count != 1 else ''} on — "
+                                           f"the last one {ends}")
         self._control_banner.set_revealed(bool(active))
         return True
 
     def _revoke_pc_control(self) -> None:
         for d in pairing.PairedDevice.list_all():
-            if d.allow_pc_control:
+            if d.pc_grants:
                 permissions.set_mode(d, "remote_control", permissions.DENY)
         self._refresh_control_banner()
-        self.toast("Remote control revoked")
+        self.toast("All PC permissions revoked")
 
     # ---------------------------------------------------------------- navigation
 
@@ -960,12 +962,12 @@ class MainWindow(Adw.ApplicationWindow):
     def _clipboard_off(fingerprint: str) -> bool:
         """"Clipboard sync" set to Deny for this phone stops both directions, as the phone's own setting does."""
         device = pairing.PairedDevice.load(fingerprint)
-        return device is not None and permissions.mode_of(device, "clipboard") == permissions.DENY
+        return device is not None and permissions.mode_of(device, "clipboard_out") == permissions.DENY
 
     def _send_clipboard_to_phone(self, text: str) -> None:
         fp = self._fingerprint()
         if fp is not None and self._clipboard_off(fp):
-            self.toast("“Clipboard sync” is turned off for this phone on this PC (Security tab)")
+            self.toast("“Send this PC's clipboard to the phone” is off for this phone (Security tab)")
             return
         if self._send("clipboard.update", {"text": text}):
             self.toast("Sent to phone clipboard")

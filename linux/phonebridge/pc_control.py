@@ -19,6 +19,7 @@ from .netutil import spawn
 from . import file_transfer, pc_info, shared_files, shared_layout
 from .pc_remote import BTN_LEFT, BTN_MIDDLE, BTN_RIGHT, KEYSYMS, RemoteDesktop, ScreenStreamer
 from . import pairing
+from .security.capabilities import PC_CAPS
 from .security import ledger as sec_ledger, permissions
 from .pairing import PairedDevice
 from .transport import ControlChannelServer, DeviceConnection
@@ -28,8 +29,20 @@ log = logging.getLogger("phonebridge.pc_control")
 _BUTTONS = {"left": BTN_LEFT, "right": BTN_RIGHT, "middle": BTN_MIDDLE}
 
 
+_MOUSE_INPUT = ("move", "click", "button", "scroll", "tap_abs", "abs")
+
+
+def _input_cap(payload: dict) -> str | None:
+    """The capability one pc.input needs; None (never granted) for a kind this PC doesn't know."""
+    kind = payload.get("kind")
+    if kind in ("text", "key"):
+        return "pc.keyboard"
+    return "pc.mouse" if kind in _MOUSE_INPUT else None
+
+
 class PcControl:
-    _control_ended: dict = {}   # fingerprint -> times its control was ended; replaced, never changed in place
+    _control_ended: dict = {}   # (fingerprint, capability) -> times it was ended; replaced, never changed in place
+    _held: frozenset = frozenset()   # pointer buttons a phone is holding down; replaced, never changed in place
 
     def __init__(self, server: ControlChannelServer, loop: asyncio.AbstractEventLoop, clipboard_text) -> None:
         """`clipboard_text()` returns the PC's current clipboard text (GTK thread)."""
@@ -43,29 +56,32 @@ class PcControl:
         self._needs_reask = False
         self._screen_request = 0  # only the newest screen request may start a stream; "stop" cancels a pending one
         self._portal_refused_at = float("-inf")
-        self._gate_cache: dict[str, tuple[bytes, float | None]] = {}
-        # PC-side approval: an async callable (device) -> minutes granted (0 = refused,
+        self._gate_cache: dict[str, tuple[bytes, dict]] = {}
+        # PC-side approval: an async callable (device, capability) -> minutes granted (0 = refused,
         # pairing.PC_CONTROL_FOREVER = until revoked). The GUI shows the prompt.
         # Without one (tests, headless) a phone's request simply stays refused.
         self.approval_callback = None
-        self._approval_pending: set[str] = set()
-        self._approval_cooldown: dict[str, float] = {}   # fingerprint -> time before which no new prompt is raised
+        self._approval_pending: dict[str, str] = {}   # fingerprint -> the capability its open prompt is about
+        # (fingerprint, capability) -> time before which no new prompt is raised
+        self._approval_cooldown: dict[tuple[str, str], float] = {}
         permissions.on_change.append(self._on_permission_change)
 
-        for type_, handler in {
-            "pc.info_request": self._on_info,
-            "pc.ports_request": self._on_ports,
-            "pc.servers_request": self._on_servers,
-            "pc.server_action": self._on_server_action,
-            "pc.apps_request": self._on_apps,
-            "pc.app_launch": self._on_app_launch,
-            "pcfiles.list": self._on_files_list,
-            "pcfiles.get": self._on_files_get,
-            "pc.clipboard_get": self._on_clipboard_get,
-            "pc.input": self._on_input,
-            "pc.screen_start": self._on_screen_start,
-        }.items():
-            server.on(type_, self._gated(handler))
+        for type_, handler, cap in (
+            ("pc.info_request", self._on_info, "pc.system"),
+            ("pc.ports_request", self._on_ports, "pc.system"),
+            ("pc.servers_request", self._on_servers, "pc.system"),
+            ("pc.server_action", self._on_server_action, "pc.docker"),
+            ("pc.apps_request", self._on_apps, "pc.apps"),
+            ("pc.app_launch", self._on_app_launch, "pc.apps"),
+            ("pcfiles.list", self._on_files_list, "pc.files"),
+            ("pcfiles.get", self._on_files_get, "pc.files"),
+            ("pc.clipboard_get", self._on_clipboard_get, "pc.clipboard.read"),
+            ("pc.input", self._on_input, _input_cap),
+            ("pc.screen_start", self._on_screen_start, "pc.screen"),
+        ):
+            server.on(type_, self._gated(handler, cap))
+        # Giving access up, like stopping, needs none.
+        server.on("pc.permissions_drop", self._on_permissions_drop)
         # Stopping only takes access away, so it needs none. Gated, a "Stop" sent after control had ended raised a
         # prompt on the PC asking to allow control.
         server.on("pc.screen_stop", self._on_screen_stop)
@@ -78,22 +94,26 @@ class PcControl:
 
     # ------------------------------------------------------------- helpers
 
-    def _pc_control_allowed(self, fingerprint: str) -> bool:
-        """The per-phone switch, parsed again only when the device file's contents changed (one small read per message
-        instead of a read + JSON parse + key unwrap), so turning it off takes effect on the very next message.
+    def _grants(self, fingerprint: str) -> dict:
+        """The phone's grants, parsed again only when the device file's contents changed (one small read per message
+        instead of a read + JSON parse + key unwrap), so revoking takes effect on the very next message.
         The contents are compared, not the file's time and size: two writes within one filesystem timestamp tick can
         leave both identical."""
         try:
             stamp = (pairing.DEVICES_DIR / f"{fingerprint}.json").read_bytes()
         except OSError:
             self._gate_cache.pop(fingerprint, None)
-            return False
+            return {}
         hit = self._gate_cache.get(fingerprint)
         if hit and hit[0] == stamp:
-            return hit[1] is not None and time.time() < hit[1]
+            return hit[1]
         device = PairedDevice.load(fingerprint)
-        until = device.pc_control_until if device and device.allow_pc_control else None
-        self._gate_cache[fingerprint] = (stamp, until)
+        grants = dict(device.pc_grants) if device else {}
+        self._gate_cache[fingerprint] = (stamp, grants)
+        return grants
+
+    def _allowed(self, fingerprint: str, cap: str | None) -> bool:
+        until = self._grants(fingerprint).get(cap)
         return until is not None and time.time() < until
 
     # ------------------------------------------------------------- approval on the PC
@@ -101,62 +121,102 @@ class PcControl:
     APPROVAL_TIMEOUT = 60       # an unanswered prompt counts as "refused"
     APPROVAL_COOLDOWN = 120     # after a refusal/timeout the same phone cannot raise another prompt for this long
 
-    def _maybe_request_approval(self, conn: DeviceConnection) -> bool:
-        """A phone asked for something while PC control is off: raise ONE prompt on the PC (if a GUI is attached).
-        The phone can never switch control on itself; only the answer given on the PC does."""
+    def _maybe_request_approval(self, conn: DeviceConnection, cap: str) -> bool:
+        """A phone asked for something it isn't granted: raise ONE prompt on the PC for that one capability (if a GUI is
+        attached). True while the prompt for it is open. Only the answer given on the PC ever grants anything."""
         fp = conn.fingerprint
-        if self.approval_callback is None or fp in self._approval_pending:
-            return fp in self._approval_pending
-        if time.monotonic() < self._approval_cooldown.get(fp, 0.0):
+        if fp in self._approval_pending:
+            return self._approval_pending[fp] == cap
+        if self.approval_callback is None or time.monotonic() < self._approval_cooldown.get((fp, cap), 0.0):
             return False
-        self._approval_pending.add(fp)
-        self._server.audit(sec_ledger.PERMISSION, fp, feature="remote_control", action="pc_control.requested")
-        spawn(self._run_approval(conn))
+        self._approval_pending[fp] = cap
+        self._server.audit(sec_ledger.PERMISSION, fp, feature=cap, action="pc_control.requested")
+        spawn(self._run_approval(conn, cap))
         return True
 
-    async def _run_approval(self, conn: DeviceConnection) -> None:
+    async def _run_approval(self, conn: DeviceConnection, cap: str) -> None:
         fp = conn.fingerprint
         minutes = 0
         try:
             device = PairedDevice.load(fp)
             if device is not None:
-                minutes = int(await asyncio.wait_for(self.approval_callback(device), self.APPROVAL_TIMEOUT) or 0)
+                minutes = int(await asyncio.wait_for(self.approval_callback(device, cap), self.APPROVAL_TIMEOUT) or 0)
         except Exception:  # noqa: BLE001 - timeout, dialog failure, bad answer: all mean "refused"
             minutes = 0
         finally:
-            self._approval_pending.discard(fp)
+            self._approval_pending.pop(fp, None)
         forever = minutes == pairing.PC_CONTROL_FOREVER
         if not forever:
             minutes = max(0, min(minutes, pairing.PC_CONTROL_MAX_SECONDS // 60))
         device = PairedDevice.load(fp)
+        name = PC_CAPS[cap][0]
         if minutes and device is not None:
-            permissions.set_mode(device, "remote_control", permissions.ALLOW, 
+            permissions.set_mode(device, cap, permissions.ALLOW,
                                  duration=pairing.PC_CONTROL_FOREVER if forever else minutes * 60)
             self._gate_cache.pop(fp, None)
-            self._server.audit(sec_ledger.PERMISSION, fp, feature="remote_control", action="pc_control.approved",
+            self._server.audit(sec_ledger.PERMISSION, fp, feature=cap, action="pc_control.approved",
                                minutes="forever" if forever else minutes)
             length = "until revoked" if forever else f"for {minutes} min"
-            message = {"message": f"PC control approved on the PC {length}", "ok": True, "approved": True}
+            message = {"message": f"“{name}” approved on the PC {length}", "ok": True, "approved": True}
         else:
-            self._approval_cooldown[fp] = time.monotonic() + self.APPROVAL_COOLDOWN
-            self._server.audit(sec_ledger.PERMISSION, fp, feature="remote_control", action="pc_control.refused")
-            message = {"denied": True, "message": "PC control was not approved on the PC"}
+            self._approval_cooldown[(fp, cap)] = time.monotonic() + self.APPROVAL_COOLDOWN
+            self._server.audit(sec_ledger.PERMISSION, fp, feature=cap, action="pc_control.refused")
+            message = {"message": f"“{name}” was not approved on the PC"}
+            if cap not in ("pc.mouse", "pc.keyboard"):   # "denied" would also end a screen view that is allowed
+                message["denied"] = True
         try:
             await conn.send("control", "pc.status", message)
         except Exception:  # noqa: BLE001 - the phone may have gone away
             pass
 
+    # ------------------------------------------------------------- what the phone is told it holds
+
+    def _permissions_payload(self, fingerprint: str) -> dict:
+        grants = self._grants(fingerprint)
+        return {"permissions": [
+            {"id": cap, "name": name, "description": text, "granted": self._allowed(fingerprint, cap),
+             "until": 0 if grants.get(cap, 0) >= pairing.PC_CONTROL_NO_DEADLINE else int(grants.get(cap, 0))}
+            for cap, (name, text) in PC_CAPS.items()]}
+
+    def _send_permissions(self, fingerprint: str) -> None:
+        conn = self._server.get_connection(fingerprint)
+        if conn is None:
+            return
+
+        async def send() -> None:
+            try:
+                await conn.send("control", "pc.permissions", self._permissions_payload(fingerprint))
+            except Exception:  # noqa: BLE001 - the phone may have gone away
+                pass
+
+        spawn(send())
+
+    async def _on_permissions_drop(self, conn: DeviceConnection, env) -> None:
+        """The phone gives up capabilities it holds. It can only ever take away."""
+        asked = env.payload.get("ids")
+        device = PairedDevice.load(conn.fingerprint)
+        if device is None or not isinstance(asked, list):
+            return
+        for cap in [c for c in PC_CAPS if c in asked and c in device.pc_grants]:
+            permissions.set_mode(device, cap, permissions.DENY)
+
     def _on_permission_change(self, device, feature: str, mode: str) -> None:
-        """Turning remote control off (Device page, Security page, the banner's Revoke) ends live sessions at once;
-        so does denying "files" or "photos" for what the phone is sending."""
+        """Revoking a capability (Device page, Security page, the banner's "Revoke", the phone giving it up) ends what
+        it was being used for at once; so does denying "files" or "photos" for what the phone is sending."""
+        fp = device.fingerprint
         if feature in ("files", "photos") and mode == permissions.DENY:
-            self._loop.call_soon_threadsafe(self._cancel_transfers, device.fingerprint, feature)
-        if feature == "remote_control" and mode == permissions.DENY:
-            self._gate_cache.pop(device.fingerprint, None)
-            # The owner just switched it off: the phone may not immediately raise a new prompt.
-            self._approval_cooldown[device.fingerprint] = time.monotonic() + self.APPROVAL_COOLDOWN
-            self._server.audit(sec_ledger.PERMISSION, device.fingerprint, feature="remote_control", action="pc_control.revoked")
-            self._loop.call_soon_threadsafe(self._revoke_live_sessions, device.fingerprint)
+            self._loop.call_soon_threadsafe(self._cancel_transfers, fp, feature)
+        caps = tuple(PC_CAPS) if feature == permissions.ALL_PC else (feature,) if feature in PC_CAPS else ()
+        if not caps:
+            return
+        self._gate_cache.pop(fp, None)
+        if mode == permissions.DENY:
+            for cap in caps:
+                # The owner just switched it off: the phone may not immediately raise a new prompt.
+                self._approval_cooldown[(fp, cap)] = time.monotonic() + self.APPROVAL_COOLDOWN
+            self._server.audit(sec_ledger.PERMISSION, fp, feature=feature, action="pc_control.revoked")
+            self._loop.call_soon_threadsafe(self._revoke_live_sessions, fp, True, caps)
+        self._loop.call_soon_threadsafe(self._send_permissions, fp)
 
     CONTROL_ENDED = "PC control was switched off or timed out on the PC, so its screen is no longer shown"
 
@@ -167,13 +227,17 @@ class PcControl:
             for tid in stopped:
                 spawn(conn.send("control", "file.cancel", {"transfer_id": tid}))
 
-    def _revoke_live_sessions(self, fingerprint: str, tell_phone: bool = True) -> None:
-        """Control was switched off or timed out: end the screen view now, and say so (the phone would otherwise stay on
-        a frozen picture of the PC). Files it is fetching from this PC stop too."""
-        self._control_ended = {**self._control_ended, fingerprint: self._control_ended.get(fingerprint, 0) + 1}
-        self._cancel_transfers(fingerprint, "pc_control")
+    def _revoke_live_sessions(self, fingerprint: str, tell_phone: bool = True, caps: tuple = tuple(PC_CAPS)) -> None:
+        """These capabilities were revoked or ran out: end what is running under them now. A screen view says so (the
+        phone would otherwise stay on a frozen picture of the PC); files it is fetching from this PC stop."""
+        self._control_ended = {**self._control_ended,
+                               **{(fingerprint, c): self._control_ended.get((fingerprint, c), 0) + 1 for c in caps}}
+        if "pc.mouse" in caps and self._held:
+            GLib.idle_add(self._release_buttons)
+        if "pc.files" in caps:
+            self._cancel_transfers(fingerprint, "pc_control")
         conn = self._stream_conn
-        if conn is not None and conn.fingerprint == fingerprint:
+        if "pc.screen" in caps and conn is not None and conn.fingerprint == fingerprint:
             if tell_phone:
                 self._send_control_ended(conn)
             GLib.idle_add(self._stop_screen)
@@ -183,38 +247,57 @@ class PcControl:
         self._send_from_gtk(conn, "pc.status", {"denied": True, "message": self.CONTROL_ENDED})
 
     def _sweep_expired(self) -> None:
-        """Every few seconds: (1) any phone whose time limit ran out gets its switch cleared and an `expired` audit record,
+        """Every few seconds: (1) every grant whose time ran out is removed, with an `expired` audit record,
         (2) screen views of phones that are no longer allowed are closed, even if the phone is silent."""
         try:
             for d in PairedDevice.list_all():
-                if d.allow_pc_control and not d.pc_control_active():
-                    PairedDevice.update(d.fingerprint, allow_pc_control=False, pc_control_until=None)
-                    self._gate_cache.pop(d.fingerprint, None)
-                    self._server.audit(sec_ledger.PERMISSION, d.fingerprint, feature="remote_control", action="pc_control.expired")
-                    self._revoke_live_sessions(d.fingerprint)
+                over = tuple(c for c in d.pc_grants if not d.pc_active(c))
+                if not over:
+                    continue
+                PairedDevice.mutate(d.fingerprint, lambda x: setattr(
+                    x, "pc_grants", {c: t for c, t in x.pc_grants.items() if x.pc_active(c)}))
+                self._gate_cache.pop(d.fingerprint, None)
+                for cap in over:
+                    self._server.audit(sec_ledger.PERMISSION, d.fingerprint, feature=cap, action="pc_control.expired")
+                self._revoke_live_sessions(d.fingerprint, True, over)
+                self._send_permissions(d.fingerprint)
         except Exception:  # noqa: BLE001 - housekeeping must never stop the sweep
             log.exception("expiry sweep failed")
         live = [self._stream_conn.fingerprint] if self._stream_conn else []
         for fp in live:
-            if not self._pc_control_allowed(fp):
-                self._revoke_live_sessions(fp)
+            if not self._allowed(fp, "pc.screen"):
+                self._revoke_live_sessions(fp, True, ("pc.screen",))
         self._loop.call_later(5.0, self._sweep_expired)
 
-    def _gated(self, handler):
-        """Files, input and screen view of this PC are off until the user enables
-        "Allow this phone to control this PC" on the phone's card in the Device page."""
+    INPUT_REFUSAL_EVERY = 5.0   # a drag sends many messages: answer the refusal once in this time
+    _refusal_said: dict = {}    # replaced, never mutated
+
+    def _gated(self, handler, cap):
+        """Nothing of this PC is reachable without the capability for it. `cap` is its name, or a function of the
+        payload for messages that need different ones."""
 
         async def wrapper(conn: DeviceConnection, env) -> None:
-            if not self._pc_control_allowed(conn.fingerprint):
-                self._revoke_live_sessions(conn.fingerprint, tell_phone=False)   # the refusal below tells it
-                asking = self._maybe_request_approval(conn)
-                await conn.send("control", "pc.status", {
-                    "denied": True,
-                    "message": ("PC control needs approval. Waiting for the PC's owner to approve on the PC…" if asking else
-                                "PC control is turned off for this phone. It can only be enabled on the PC "
-                                "(Device page → Allow PC control, or approve the prompt a request raises).")})
+            needed = cap(env.payload) if callable(cap) else cap
+            if needed is None:
+                self._server.audit(sec_ledger.DENIED, conn.fingerprint, feature="pc.unknown", message=env.type, mode="deny")
                 return
-            await handler(conn, env)
+            if self._allowed(conn.fingerprint, needed):
+                await handler(conn, env)
+                return
+            self._revoke_live_sessions(conn.fingerprint, False, (needed,))   # the refusal below tells it
+            asking = self._maybe_request_approval(conn, needed)
+            name = PC_CAPS[needed][0]
+            message = (f"“{name}” needs approval. Waiting for the PC's owner to approve on the PC…" if asking else
+                       f"“{name}” is turned off for this phone. It can only be switched on at the PC "
+                       "(Device page → PC permissions, or approve the prompt a request raises).")
+            if needed in ("pc.mouse", "pc.keyboard"):
+                # Not "denied": the phone would also end a screen view that is allowed.
+                key, now = (conn.fingerprint, needed), time.monotonic()
+                if now >= self._refusal_said.get(key, 0.0):
+                    self._refusal_said = {**self._refusal_said, key: now + self.INPUT_REFUSAL_EVERY}
+                    await conn.send("control", "pc.remote_status", {"state": "no_input", "message": message})
+                return
+            await conn.send("control", "pc.status", {"denied": True, "message": message})
 
         return wrapper
 
@@ -225,6 +308,8 @@ class PcControl:
         asyncio.run_coroutine_threadsafe(conn.send("control", type_, payload), self._loop)
 
     def _on_connection_change(self, conn: DeviceConnection, connected: bool) -> None:
+        if connected:
+            self._loop.call_soon_threadsafe(self._send_permissions, conn.fingerprint)
         # A phone that reconnects before the PC noticed the old link was dead is only announced as "connected": the
         # screen capture feeding the old link must end then too.
         if not connected or (self._stream_conn is not None and self._stream_conn is not conn):
@@ -244,15 +329,20 @@ class PcControl:
     # ------------------------------------------------------------- info / ports / apps / files
 
     async def _on_info(self, conn: DeviceConnection, _env) -> None:
-        await conn.send("control", "pc.info", await self._off_thread(pc_info.pc_info))
+        await self._reply(conn, "pc.system", "pc.info", await self._off_thread(pc_info.pc_info))
 
     async def _on_ports(self, conn: DeviceConnection, _env) -> None:
         ports, ifaces = await asyncio.gather(self._off_thread(pc_info.listening_ports),
                                              self._off_thread(pc_info.interfaces))
-        await conn.send("control", "pc.ports", {"ports": ports, "interfaces": ifaces})
+        await self._reply(conn, "pc.system", "pc.ports", {"ports": ports, "interfaces": ifaces})
 
     async def _on_servers(self, conn: DeviceConnection, _env) -> None:
-        await conn.send("control", "pc.servers", await self._off_thread(pc_info.servers))
+        await self._reply(conn, "pc.system", "pc.servers", await self._off_thread(pc_info.servers))
+
+    async def _reply(self, conn: DeviceConnection, cap: str, type_: str, payload: dict) -> None:
+        """For answers that took a while to put together: nothing goes out if the capability ended meanwhile."""
+        if self._allowed(conn.fingerprint, cap):
+            await conn.send("control", type_, payload)
 
     async def _on_server_action(self, conn: DeviceConnection, env) -> None:
         p = env.payload
@@ -261,16 +351,19 @@ class PcControl:
             return
         ok, message = await self._off_thread(pc_info.docker_action, str(p.get("id", "")), str(p.get("action", "")))
         await conn.send("control", "pc.status", {"message": message, "ok": ok})
-        await conn.send("control", "pc.servers", await self._off_thread(pc_info.servers))
+        if self._allowed(conn.fingerprint, "pc.system"):   # the listing is more than managing Docker needs
+            await self._on_servers(conn, env)
 
     async def _on_apps(self, conn: DeviceConnection, _env) -> None:
         apps = await self._off_thread(pc_info.list_apps)
-        await conn.send("control", "pc.apps", {"apps": apps})
+        await self._reply(conn, "pc.apps", "pc.apps", {"apps": apps})
 
     async def _on_app_launch(self, conn: DeviceConnection, env) -> None:
         path = pc_info.desktop_file_path(str(env.payload.get("id", "")))
 
         def launch() -> bool:
+            if not self._allowed(conn.fingerprint, "pc.apps"):
+                return False
             info = None
             try:
                 # TypeError: an entry GLib won't load (its program is gone, it isn't a valid application entry)
@@ -320,7 +413,7 @@ class PcControl:
             listing = await self._off_thread(self._list_shared, rel)
         except (OSError, ValueError) as exc:
             listing = {"path": "/", "entries": [], "error": self._files_unavailable(conn, exc)}
-        await conn.send("control", "pc.files", listing)
+        await self._reply(conn, "pc.files", "pc.files", listing)
 
     def _open_shared(self, rel: str) -> shared_files.OpenedFile:
         with self._shared_root() as root:
@@ -328,7 +421,8 @@ class PcControl:
 
     async def _on_files_get(self, conn: DeviceConnection, env) -> None:
         rel = str(env.payload.get("path", "")).lstrip("/")
-        ended_before = self._control_ended.get(conn.fingerprint, 0)
+        ended_key = (conn.fingerprint, "pc.files")
+        ended_before = self._control_ended.get(ended_key, 0)
         try:
             opened = await self._off_thread(self._open_shared, rel)
         except (OSError, ValueError) as exc:
@@ -343,7 +437,7 @@ class PcControl:
             try:
                 # Control may have ended while the file was being opened. Nothing awaits between this and the transfer
                 # being registered, after which ending control stops it.
-                if self._control_ended.get(conn.fingerprint, 0) != ended_before:
+                if self._control_ended.get(ended_key, 0) != ended_before:
                     raise file_transfer.TransferError(file_transfer.REVOKED_REASON)
                 await file_transfer.send_file(conn, path, extra_offer_fields={"from_pc": True}, opened=opened,
                                               grant="pc_control")
@@ -356,6 +450,8 @@ class PcControl:
 
     async def _on_clipboard_get(self, conn: DeviceConnection, _env) -> None:
         def read() -> bool:
+            if not self._allowed(conn.fingerprint, "pc.clipboard.read"):
+                return False
             self._send_from_gtk(conn, "clipboard.update", {"text": self._clipboard_text() or "", "requested": True})
             return False
 
@@ -366,12 +462,12 @@ class PcControl:
     INPUT_MAX_AGE = 5.0         # input that waited longer than this for the PC's dialog is dropped, never replayed
     INPUT_REASK_COOLDOWN = 30   # after the dialog is refused, touch/typing alone cannot raise it again this soon
 
-    def _still_wanted(self, conn: DeviceConnection) -> bool:
+    def _still_wanted(self, conn: DeviceConnection, cap: str) -> bool:
         """The PC's dialog can stay open for minutes: by the time it is answered the phone may have disconnected, or
         PC control may have been revoked or have expired."""
-        return self._server.get_connection(conn.fingerprint) is conn and self._pc_control_allowed(conn.fingerprint)
+        return self._server.get_connection(conn.fingerprint) is conn and self._allowed(conn.fingerprint, cap)
 
-    def _with_remote(self, conn: DeviceConnection, then, from_input: bool = False) -> None:
+    def _with_remote(self, conn: DeviceConnection, then, cap: str, from_input: bool = False) -> None:
         """Runs then(remote) on the GTK thread once the portal session is ready, if the phone is still allowed then."""
         def go() -> bool:
             if self._remote is None:
@@ -390,8 +486,8 @@ class PcControl:
                     if not quiet:
                         self._send_from_gtk(conn, "pc.remote_status", {"state": "denied", "message": error})
                     return
-                if not self._still_wanted(conn):
-                    if not quiet and self._server.get_connection(conn.fingerprint) is conn:
+                if not self._still_wanted(conn, cap):
+                    if cap == "pc.screen" and self._server.get_connection(conn.fingerprint) is conn:
                         self._send_control_ended(conn)   # or the phone waits for ever for the dialog it was told about
                     return
                 if quiet:
@@ -417,8 +513,9 @@ class PcControl:
     async def _on_input(self, conn: DeviceConnection, env) -> None:
         p = env.payload
         kind = p.get("kind")
+        cap = _input_cap(p)
         if self._remote is not None and self._remote.ready:
-            GLib.idle_add(self._apply_input, self._remote, kind, p)
+            GLib.idle_add(self._apply_allowed_input, conn.fingerprint, self._remote, kind, p)
             return
         asked = time.monotonic()
         if asked - self._portal_refused_at < self.INPUT_REASK_COOLDOWN:
@@ -426,9 +523,27 @@ class PcControl:
 
         def apply_if_fresh(remote) -> None:
             if time.monotonic() - asked <= self.INPUT_MAX_AGE:
-                self._apply_input(remote, kind, p)
+                self._apply_allowed_input(conn.fingerprint, remote, kind, p)
 
-        self._with_remote(conn, apply_if_fresh, from_input=True)
+        self._with_remote(conn, apply_if_fresh, cap, from_input=True)
+
+    def _apply_allowed_input(self, fingerprint: str, remote: RemoteDesktop, kind: str, p: dict) -> bool:
+        """GTK thread: checked here too, so input already queued is dropped once its capability is revoked."""
+        if not self._allowed(fingerprint, _input_cap(p)):
+            return False
+        self._apply_input(remote, kind, p)
+        if kind in ("button", "abs") and "down" in p:
+            code = _BUTTONS.get(p.get("button", "left"), BTN_LEFT) if kind == "button" else BTN_LEFT
+            self._held = self._held | {code} if p.get("down") else self._held - {code}
+        return False
+
+    def _release_buttons(self) -> bool:
+        """A button held by a phone that lost the mouse would otherwise stay down on this PC."""
+        held, self._held = self._held, frozenset()
+        if self._remote is not None and self._remote.ready:
+            for code in held:
+                self._remote.button(code, False)
+        return False
 
     @staticmethod
     def _apply_input(remote: RemoteDesktop, kind: str, p: dict) -> bool:
@@ -475,7 +590,7 @@ class PcControl:
                 if request == self._screen_request:
                     self._show_stream(conn, remote, 0)
 
-            self._with_remote(conn, show)
+            self._with_remote(conn, show, "pc.screen")
             return False
 
         GLib.idle_add(go)
@@ -541,6 +656,8 @@ class PcControl:
 
         async def send() -> None:
             try:
+                if not self._allowed(conn.fingerprint, "pc.screen"):
+                    return   # revoked since this frame was captured: it is not sent
                 async with conn.write_lock:
                     await conn.send_unlocked("control", "pc.screen_frame", {"size": len(jpeg)})
                     await conn.send_raw(jpeg)

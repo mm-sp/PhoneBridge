@@ -17,6 +17,8 @@ from pathlib import Path
 from . import crypto, spake2
 
 PAIRING_TTL_SECONDS = 60   # a QR code / PIN is valid for one minute; the dialog shows a fresh one automatically
+from .security.capabilities import PC_CAPS
+
 PROTOCOL_VERSION = 4   # v4: the PIN is verified with SPAKE2 (a PAKE) instead of an offline-testable HMAC proof
 # Wrong PINs allowed per pairing dialog; after that the PIN is burned and a new dialog is
 # needed, so a 6-digit PIN can't be guessed online while the dialog sits open.
@@ -117,6 +119,13 @@ def _keystore():
     return keystore.for_config_dir(DEVICES_DIR.parent)
 
 
+def _clipboard_split(stored: dict) -> dict:
+    """"clipboard" used to cover both directions: whoever switched it off must not find the PC sending again."""
+    if stored.get("clipboard") == "deny":
+        stored.setdefault("clipboard_out", "deny")
+    return stored
+
+
 @dataclass
 class PairedDevice:
     fingerprint: str
@@ -126,12 +135,9 @@ class PairedDevice:
     last_lan_ip: str | None = None
     last_lan_port: int | None = None
     cert_fingerprint: str | None = None
-    # Shell / PC files / remote input / screen view from the phone. Off until the user
-    # turns it on for this phone on the PC (device card toggle).
-    allow_pc_control: bool = False
-    # Remote control is time-limited: it counts as on only until this Unix time (set when the user turns it on).
-    # A stored "on" with no deadline (older versions) is treated as expired - fail closed.
-    pc_control_until: float | None = None
+    # What the phone may do on this PC (security/capabilities.py): capability -> Unix time its grant ends. Absent = off.
+    # The single "PC control" switch of older versions is not carried over: it never said which of these was meant.
+    pc_grants: dict = field(default_factory=dict)
     # "android" or "ios" (sent in the phone's pairing hello). iPhones lack SMS, calls,
     # notification access, screen capture and file browsing, so the UI hides those tabs.
     platform: str = "android"
@@ -146,12 +152,19 @@ class PairedDevice:
     # feature -> "allow" | "deny" | "ask" (security/permissions.py); missing features use the defaults.
     permissions: dict = field(default_factory=dict)
 
-    def pc_control_active(self, now: float | None = None) -> bool:
-        """True only while remote control is switched on AND its time limit has not run out."""
+    def pc_active(self, cap: str, now: float | None = None) -> bool:
+        """True only while this capability is granted AND its time limit has not run out."""
         import time
 
-        return bool(self.allow_pc_control and self.pc_control_until is not None
-                    and (time.time() if now is None else now) < self.pc_control_until)
+        until = self.pc_grants.get(cap)
+        return until is not None and (time.time() if now is None else now) < until
+
+    def pc_active_caps(self, now: float | None = None) -> list[str]:
+        return [cap for cap in PC_CAPS if self.pc_active(cap, now)]
+
+    def pc_control_active(self, now: float | None = None) -> bool:
+        """True while the phone holds at least one capability on this PC."""
+        return bool(self.pc_active_caps(now))
 
     def save(self) -> Path:
         DEVICES_DIR.mkdir(parents=True, exist_ok=True)
@@ -170,8 +183,10 @@ class PairedDevice:
                     "last_lan_ip": self.last_lan_ip,
                     "last_lan_port": self.last_lan_port,
                     "cert_fingerprint": self.cert_fingerprint,
-                    "allow_pc_control": self.allow_pc_control,
-                    "pc_control_until": self.pc_control_until,
+                    # Always off: an older version reading this record must not turn a narrower grant into all of them.
+                    "allow_pc_control": False,
+                    "pc_control_until": None,
+                    "pc_grants": self.pc_grants,
                     "platform": self.platform,
                     "identity_pub": self.identity_pub,
                     "identity_pub_prev": self.identity_pub_prev,
@@ -239,13 +254,14 @@ class PairedDevice:
             identity_pub_prev=obj.get("identity_pub_prev"),
             identity_prev_at=obj.get("identity_prev_at"),
             pc_pub_acked=obj.get("pc_pub_acked"),
-            permissions={k: v for k, v in (obj.get("permissions") or {}).items() if v in ("allow", "deny", "ask")},
+            permissions=_clipboard_split(
+                {k: v for k, v in (obj.get("permissions") or {}).items() if v in ("allow", "deny", "ask")}),
             bt_addr=obj.get("bt_addr"),
             last_lan_ip=obj.get("last_lan_ip"),
             last_lan_port=obj.get("last_lan_port"),
             cert_fingerprint=obj.get("cert_fingerprint"),
-            allow_pc_control=bool(obj.get("allow_pc_control", False)),
-            pc_control_until=obj["pc_control_until"] if isinstance(obj.get("pc_control_until"), (int, float)) else None,
+            pc_grants={k: v for k, v in obj["pc_grants"].items() if k in PC_CAPS and type(v) in (int, float)}
+            if isinstance(obj.get("pc_grants"), dict) else {},
             platform=obj.get("platform") if obj.get("platform") in PLATFORMS else "android",
         )
 

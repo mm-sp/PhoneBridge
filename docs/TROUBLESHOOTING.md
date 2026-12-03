@@ -9,7 +9,7 @@
 | Pairing fails: wrong PIN | The code lives 60 s and burns after 3 wrong tries; start a new pairing. |
 | Screen mirroring never starts | The phone must be unlocked; Android asks for consent every time (tap "Start now"). |
 | Remote control from the PC does nothing | Enable the PhoneBridge accessibility service on the phone. Note: `adb shell am force-stop dev.phonebridge` disables it. |
-| Phone says PC control is off | "Allow PC control" on the PC's Device page is off or timed out; tick it again and choose how long (a custom time, or forever). |
+| Phone says something is turned off for it | That PC permission is off or timed out. On the PC: Device page, "PC permissions", tick it and choose how long. After updating from 1.4.0 all of them start off. |
 | Phone->PC clipboard not syncing | Android 10+ only allows the focused app to read the clipboard; open PhoneBridge on the phone. |
 | App crashes at start with `ValueError: Namespace Gst not available` | The GStreamer GObject bindings are missing: install `gir1.2-gstreamer-1.0 gir1.2-gst-plugins-base-1.0` (and the plugin packages listed in `docs/INSTALLATION.md`). |
 | Webcam not listed | Load `v4l2loopback` (see `packaging/setup-webcam.sh`). |

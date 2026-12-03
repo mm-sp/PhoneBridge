@@ -1,6 +1,7 @@
 # Changelog
 
 ## 1.5.0 - unreleased
+- **Changed, security:** "Allow PC control" is replaced by eight separate permissions (shared files, screen view, mouse, keyboard, clipboard reading, applications, Docker, system details), each granted, timed and revoked on its own; revoking one ends what runs under it. The old approval is not carried over. "Clipboard sync" is split into "phone may set this PC's clipboard" and "send this PC's clipboard to the phone". The phone's Security tab lists what it holds and can give permissions up (needs the updated phone app).
 - A file offer with a missing or mistyped field (such as no size) is refused on its own. One without a size could make the next upload fail and drop the connection; an offer repeating the id of a running transfer is ignored.
 - A shared-folder request the PC refuses is now recorded in the audit log as `access.denied`, with the rule that refused it and without the file name.
 - **Changed, security (phone app):** the relay's address is checked before the phone connects: public addresses only, port 443 or 1024-65535, one 15-second limit up to the end of the handshake. **A relay on a home-network, VPN or Tailscale address no longer works.**

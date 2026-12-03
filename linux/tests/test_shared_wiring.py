@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """The shared folder as the application uses it: layout (COMMIT-A2) and browse/download from Outgoing only (COMMIT-A3).
 Run directly: `python3 tests/test_shared_wiring.py`"""
+import time
 import os.path as _p, sys as _s; _s.path.insert(0, _p.dirname(_p.abspath(__file__))); import _home  # noqa: E401,E402,F401  (first: isolates HOME)
 import asyncio
 import os
@@ -14,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 _HOME = Path(tempfile.mkdtemp()).resolve()
 os.environ["HOME"] = str(_HOME)   # before the import: some modules read the home folder when loaded
 
-from phonebridge import file_transfer, pc_control, pc_info, shared_files as sf, shared_layout  # noqa: E402
+from phonebridge import pairing, file_transfer, pc_control, pc_info, shared_files as sf, shared_layout  # noqa: E402
 
 PASS = FAIL = 0
 
@@ -90,6 +91,8 @@ def _control():
         return fn(*args)
 
     control._off_thread = off_thread
+    control._gate_cache = {}
+    pairing.PairedDevice("cafe", "Test Phone", os.urandom(32), pc_grants={"pc.files": time.time() + 600}).save()
     return control
 
 

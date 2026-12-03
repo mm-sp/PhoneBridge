@@ -53,9 +53,9 @@ async def main_async() -> int:
         name = "Test Phone"
 
     prompts = (("permission", lambda: app._ask_permission(Device(), "files"), "allow", True),  # noqa: SLF001
-               ("PC control", lambda: app._ask_pc_control(Device()), "15", 15),  # noqa: SLF001
-               ("PC control, custom time", lambda: app._ask_pc_control(Device()), "custom", 60),  # noqa: SLF001
-               ("PC control, forever", lambda: app._ask_pc_control(Device()), "forever", -1))  # noqa: SLF001
+               ("PC control", lambda: app._ask_pc_control(Device(), "pc.mouse"), "15", 15),  # noqa: SLF001
+               ("PC control, custom time", lambda: app._ask_pc_control(Device(), "pc.mouse"), "custom", 60),  # noqa: SLF001
+               ("PC control, forever", lambda: app._ask_pc_control(Device(), "pc.mouse"), "forever", -1))  # noqa: SLF001
     for name, ask, response, expected in prompts:
         shown.clear()
         task = asyncio.ensure_future(ask())

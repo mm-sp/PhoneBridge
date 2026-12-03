@@ -12,6 +12,7 @@ from gi.repository import Adw, GLib, Gtk  # noqa: E402
 
 from .. import pairing, privacy, secure_session
 from ..security import keystore, ledger as L, permissions as P
+from ..security.capabilities import PC_CAPS
 from . import pc_control_dialog
 
 _EVENT_LABELS = {
@@ -221,9 +222,10 @@ class SecurityPage(Gtk.ScrolledWindow):
                 exp.add_row(self._row("Active session", f"{conn.session_id[:12]}…  ·  encrypted", "network-transmit-receive-symbolic"))
             for feature, label in P.FEATURES.items():
                 combo = Adw.ComboRow(title=label, model=Gtk.StringList.new(
-                    _MODE_LABELS if feature != "remote_control" else ["Allow", "Deny"]))
+                    _MODE_LABELS if feature not in PC_CAPS else ["Allow", "Deny"]))
                 mode = P.mode_of(dev, feature)
-                if feature == "remote_control":
+                if feature in PC_CAPS:
+                    combo.set_tooltip_text(PC_CAPS[feature][1])
                     combo.set_selected(0 if mode == P.ALLOW else 1)
                 else:
                     combo.set_selected(_MODES.index(mode))
@@ -282,19 +284,20 @@ class SecurityPage(Gtk.ScrolledWindow):
         if dev is None:
             return
         idx = combo.get_selected()
-        mode = (P.ALLOW if idx == 0 else P.DENY) if feature == "remote_control" else _MODES[idx]
-        if feature == "remote_control" and mode == P.ALLOW:   # nothing is switched on until a time has been chosen
+        mode = (P.ALLOW if idx == 0 else P.DENY) if feature in PC_CAPS else _MODES[idx]
+        if feature in PC_CAPS and mode == P.ALLOW:   # nothing is switched on until a time has been chosen
             self._chooser = pc_control_dialog.ask_how_long(
-                self.get_root(), dev, lambda minutes: self._grant_pc_control(fingerprint, minutes), self.refresh)
+                self.get_root(), dev, feature, lambda minutes: self._grant_pc_control(fingerprint, feature, minutes),
+                self.refresh)
             return
         P.set_mode(dev, feature, mode)
 
-    def _grant_pc_control(self, fingerprint: str, minutes: int) -> None:
+    def _grant_pc_control(self, fingerprint: str, cap: str, minutes: int) -> None:
         dev = pairing.PairedDevice.load(fingerprint)
         if dev is None:   # revoked while the dialog was open
             return
         forever = minutes == pairing.PC_CONTROL_FOREVER
-        P.set_mode(dev, "remote_control", P.ALLOW,
+        P.set_mode(dev, cap, P.ALLOW,
                    duration=pairing.PC_CONTROL_FOREVER if forever else minutes * 60)
 
     def _on_revoke(self, _b, dev) -> None:

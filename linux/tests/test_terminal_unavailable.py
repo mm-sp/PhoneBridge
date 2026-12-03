@@ -24,6 +24,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from phonebridge import crypto, pairing, pc_info, tls_identity, transport  # noqa: E402
 from phonebridge.pc_control import PcControl  # noqa: E402
+from phonebridge.security.capabilities import PC_CAPS  # noqa: E402
 from phonebridge.protocol import Envelope  # noqa: E402
 from phonebridge.security import permissions as P  # noqa: E402
 from _phone import new_identity, phone_connect  # noqa: E402
@@ -62,7 +63,9 @@ class Client:
         while True:
             try:
                 n = crypto.unpack_frame_len(await asyncio.wait_for(self.reader.readexactly(4), quiet))
-                out.append(Envelope.from_json(self.cipher.decrypt(await self.reader.readexactly(n))))
+                env = Envelope.from_json(self.cipher.decrypt(await self.reader.readexactly(n)))
+                if env.type != "pc.permissions":   # the phone's copy of its grants, sent on connect and on changes
+                    out.append(env)
             except asyncio.TimeoutError:
                 return out
 
@@ -107,16 +110,12 @@ class Rig:
     def set_state(self, state: str):
         """no_grant | denied | approved | expired"""
         d = pairing.PairedDevice.load(FP)
-        d.permissions = {k: v for k, v in d.permissions.items() if k != "remote_control"}
-        if state == "no_grant":
-            d.allow_pc_control, d.pc_control_until = False, None
-        elif state == "denied":
-            d.allow_pc_control, d.pc_control_until = False, None
-            d.permissions["remote_control"] = P.DENY
+        if state in ("no_grant", "denied"):
+            d.pc_grants = {}
         elif state == "approved":
-            d.allow_pc_control, d.pc_control_until = True, time.time() + 3600
+            d.pc_grants = dict.fromkeys(PC_CAPS, time.time() + 3600)
         elif state == "expired":
-            d.allow_pc_control, d.pc_control_until = True, time.time() - 5
+            d.pc_grants = {"pc.system": time.time() - 5}
         else:
             raise ValueError(state)
         d.save()
@@ -130,7 +129,7 @@ class Rig:
         """The record the (unchanged, still running) 5-second expiry sweep writes when it clears an expired grant. It is
         unrelated to terminal requests and may land in any window that contains an expired grant, so it is the ONE event
         the terminal assertions tolerate."""
-        return e[0] == "permission.changed" and e[2].get("action") == "pc_control.expired" and e[2].get("feature") == "remote_control"
+        return e[0] == "permission.changed" and e[2].get("action") == "pc_control.expired" and e[2].get("feature") == "pc.system"
 
     MAX_SWEEP_RECORDS = 1     # one expired grant is cleared once; a window with one expired grant holds at most one record
 
@@ -173,11 +172,11 @@ class Rig:
         """The validators above must reject every wrong event set (run on synthetic events, no server involved)."""
         def den(t, feature="terminal", mode="unavailable", device=FP):
             return ("access.denied", device, {"feature": feature, "message": t, "mode": mode})
-        sweep = ("permission.changed", FP, {"feature": "remote_control", "action": "pc_control.expired"})
+        sweep = ("permission.changed", FP, {"feature": "pc.system", "action": "pc_control.expired"})
         good = [den(t) for t in TYPES]
         wrong_sweep_feature = ("permission.changed", FP, {"feature": "files", "action": "pc_control.expired"})
-        wrong_sweep_action = ("permission.changed", FP, {"feature": "remote_control", "action": "pc_control.revoked"})
-        approved = ("permission.changed", FP, {"feature": "remote_control", "action": "pc_control.approved"})
+        wrong_sweep_action = ("permission.changed", FP, {"feature": "pc.system", "action": "pc_control.revoked"})
+        approved = ("permission.changed", FP, {"feature": "pc.system", "action": "pc_control.approved"})
         cases = [
             ("correct set accepted", not cls.terminal_problems(good, TYPES), True),
             ("one terminal denial replaced by an unrelated denial (feature files)", bool(cls.terminal_problems(good[:3] + [den("pc.term_close", feature="files")], TYPES)), True),
@@ -250,8 +249,8 @@ async def run() -> int:
             pc._sweep_expired()
             noise = [e for e in r.events[before:] if r.is_expiry_sweep_record(e)]
             more = await r.refuse(c, "pc.term_open", {"new": True})
-            foreign = list(r.events) + [("permission.changed", FP, {"feature": "remote_control", "action": "pc_control.requested"}),
-                                        ("permission.changed", FP, {"feature": "remote_control", "action": "pc_control.approved"})]
+            foreign = list(r.events) + [("permission.changed", FP, {"feature": "pc.system", "action": "pc_control.requested"}),
+                                        ("permission.changed", FP, {"feature": "pc.system", "action": "pc_control.approved"})]
             sweep_ok = (len(noise) == 1 and len(more) == 1 and more[0].payload == REPLY
                         and not r.terminal_problems(r.events, list(TYPES) + ["pc.term_open"])
                         and not r.others() and len(Rig.others_of(foreign)) == 2)
@@ -267,14 +266,14 @@ async def run() -> int:
 
     print("3. pending approval")
     r.set_state("no_grant")
-    pc._approval_pending.add(FP)
+    pc._approval_pending[FP] = "pc.screen"
     c = await r.connect()
     before = (set(pc._approval_pending), dict(pc._approval_cooldown))
     replies = await r.refuse(c, "pc.term_open", {"cols": 80, "rows": 24})
     check("test_terminal_refused_during_pending_approval: refused, pending prompt untouched, no second prompt",
           len(replies) == 1 and replies[0].payload == REPLY and r.clean(1)
           and (set(pc._approval_pending), dict(pc._approval_cooldown)) == before == ({FP}, {}))
-    pc._approval_pending.discard(FP)
+    pc._approval_pending.pop(FP)
     c.close()
     await asyncio.sleep(0.2)
 

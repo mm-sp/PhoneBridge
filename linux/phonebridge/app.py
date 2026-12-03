@@ -210,8 +210,8 @@ class PhoneBridgeApp(Adw.Application):
         fut.add_done_callback(lambda f: f.cancelled() and GLib.idle_add(close))
         return dialogs
 
-    async def _ask_pc_control(self, device) -> int:
-        """A phone asked for PC control while it is off: ask the person at the PC. Returns minutes granted (0 = refused,
+    async def _ask_pc_control(self, device, cap: str) -> int:
+        """A phone asked for a capability it isn't granted: ask the person at the PC about that one. Returns minutes granted (0 = refused,
         pairing.PC_CONTROL_FOREVER = until revoked). The dialog defaults to Deny."""
         import asyncio
 
@@ -222,12 +222,8 @@ class PhoneBridgeApp(Adw.Application):
         def show() -> bool:
             if fut.done():
                 return False
-            dialog = Adw.MessageDialog(
-                transient_for=self.get_active_window(), heading="Allow this phone to control your PC?",
-                body=f"“{device.name}” is asking for remote control of this PC: your files, mouse and keyboard, and a "
-                     "view of the screen.\n\nOnly allow it if you just asked for this. A timed approval switches itself "
-                     "off; \"forever\" lasts, also after restarts, until you revoke it. You can revoke at any moment from "
-                     "the banner at the top of the window.")
+            heading, body = pc_control_dialog.request_text(device, cap)
+            dialog = Adw.MessageDialog(transient_for=self.get_active_window(), heading=heading, body=body)
             minutes_for = pc_control_dialog.add_choices(dialog, "deny", "Deny")
 
             def answered(_d, response: str) -> None:

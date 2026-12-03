@@ -106,13 +106,13 @@ SyncPage._method_found(sync_stub, "ADB <real screen off> & dim", True)
 check("the screen-off method is shown", says(sync_stub._method_row, "ADB <real screen off> & dim"))
 
 print("4. PC control banner")
-dev.allow_pc_control, dev.pc_control_until = True, time.time() + 600
+dev.pc_grants = {"pc.screen": time.time() + 600}
 dev.save()
 window_stub = type("W", (), {})()
 window_stub._control_banner = Adw.Banner(title="")
 MainWindow._refresh_control_banner(window_stub)
 check("the banner names the phone that can control this PC",
-      says(window_stub._control_banner, f"“{NAME}” can control this PC"))
+      says(window_stub._control_banner, f"“{NAME}”: 1 PC permission on"))
 
 print(f"\n{PASS} passed, {FAIL} failed")
 sys.exit(1 if FAIL else 0)
