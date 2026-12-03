@@ -12,6 +12,7 @@
   hosted service. It has been tested on loopback only, never between two separate networks or on a real phone.
 - The relay port has no TLS and anyone may register their own rooms on your relay (within its limits).
 - Joining the phone's hotspot has never been tried against a real access point.
+- The temporary hotspot connection is removed once the PC is off that network, checked every 15 seconds, so a short signal loss also removes it (ask for the hotspot again). If the app is killed, it stays in NetworkManager's memory until the next start of the app or a restart of the PC.
 - The Android main screen is landscape-only.
 - The Terminal tab is unavailable.
 - A private-network, VPN or Tailscale relay works only if the phone owner approves private addresses for it.

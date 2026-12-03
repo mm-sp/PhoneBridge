@@ -1,6 +1,7 @@
 # Changelog
 
 ## 1.5.0 - unreleased
+- **Changed, security (hotspot, PC):** the "Phone hotspot is on" dialog no longer shows the password. "Join from this PC" makes a temporary Wi-Fi connection that NetworkManager keeps in memory only, and PhoneBridge removes exactly that connection when the hotspot is stopped or goes away, the phone stays gone for a minute, joining fails or the app quits (after a crash: at the next start). A "PhoneBridge hotspot" connection saved by an earlier version is not touched; remove it in your network settings.
 - **Fixed:** a relay given as a private-network address (such as `10.x` or `192.168.x`) could be approved with plain "Allow", which then never connected; the phone now offers only the private-network choice. The Security tab no longer keeps showing a connection after the link is lost.
 - Android: a screen mirroring request with notifications switched off now tells the PC so, instead of asking for a tap on a notification that was never shown.
 - **Fixed:** the PC app's audit log and its signing key now follow `$HOME` like the pairings. A run with a different HOME used to write into the account's real audit log, which then failed verification.

@@ -80,6 +80,7 @@ class PhoneBridgeApp(Adw.Application):
         GLib.idle_add(lambda: (win._sync.user_opened_viewer(self._user_launch_origin), False)[1])  # noqa: SLF001
         ble_wake.start()  # BLE beacon: lets a scanning phone reconnect the moment this PC is up
         self.connect("shutdown", lambda *_: ble_wake.stop())
+        self.connect("shutdown", lambda *_: self._drop_hotspot_connection())
 
     def _show_startup_problem(self, message: str) -> None:
         """The app cannot run: say why in a window of its own (closing it ends the app)."""
@@ -90,6 +91,13 @@ class PhoneBridgeApp(Adw.Application):
         self.add_window(dialog)
         self._startup_problem = dialog
         dialog.present()
+
+    @staticmethod
+    def _drop_hotspot_connection() -> None:
+        """Quitting removes the temporary connection to a phone hotspot (a start after a crash does too)."""
+        from . import pairing, wifi_join
+
+        wifi_join.cleanup(pairing.DEVICES_DIR.parent / "hotspot_profile.json", timeout=5, wait=5)
 
     def _start_security_engine(self) -> None:
         """Signed audit ledger + permission-change auditing. A ledger failure never stops the app."""

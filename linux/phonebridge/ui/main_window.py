@@ -7,6 +7,7 @@ methods here, which send to the connected phone.
 from __future__ import annotations
 
 import re
+import threading
 import time
 from pathlib import Path
 
@@ -236,6 +237,8 @@ class MainWindow(Adw.ApplicationWindow):
         self._control_banner.connect("button-clicked", lambda _b: self._revoke_pc_control())
         content_toolbar.add_top_bar(self._control_banner)
         GLib.timeout_add_seconds(2, self._refresh_control_banner)
+        self._drop_hotspot_profile()   # left by a run that ended without cleaning up
+        GLib.timeout_add_seconds(self.HOTSPOT_CHECK_SECONDS, self._check_hotspot_profile)
         self._toasts = Adw.ToastOverlay()
         self._toasts.set_child(self._stack)
         content_toolbar.set_content(self._toasts)
@@ -457,6 +460,8 @@ class MainWindow(Adw.ApplicationWindow):
             self._connected[fingerprint] = address
         else:
             self._connected.pop(fingerprint, None)
+            if fingerprint == self._hotspot_joined_fp:
+                GLib.timeout_add_seconds(self.HOTSPOT_PHONE_GONE_SECONDS, self._hotspot_phone_gone, fingerprint)
         self._device_page.set_connected(fingerprint, connected, address, link)
         self._sync.link_kind = link if connected else ""
         self._banner.set_revealed(not self._connected)
@@ -616,6 +621,8 @@ class MainWindow(Adw.ApplicationWindow):
     def _request_hotspot(self, action: str) -> None:
         fp = self._fingerprint()
         self._hotspot_asked = (fp, time.monotonic()) if action == "start_local" and fp else None
+        if action == "stop_local":
+            self._drop_hotspot_profile()
         if self._send("hotspot.request", {"action": action}):
             self._server.audit("privacy.changed", fp, setting="hotspot.request", value=action)
 
@@ -629,8 +636,41 @@ class MainWindow(Adw.ApplicationWindow):
         self._hotspot_asked = None
         return ssid, password
 
+    # The PC's connection to a phone hotspot is temporary: it goes with the hotspot, the phone or the app.
+    HOTSPOT_PHONE_GONE_SECONDS = 60   # joining switches networks, so the phone drops for a moment and comes back
+    HOTSPOT_CHECK_SECONDS = 15
+    _hotspot_joined_fp: str | None = None
+
+    @staticmethod
+    def _hotspot_state_file():
+        return pairing.DEVICES_DIR.parent / "hotspot_profile.json"
+
+    def _drop_hotspot_profile(self) -> None:
+        from .. import wifi_join
+
+        self._hotspot_joined_fp = None
+        state = self._hotspot_state_file()
+        if state.exists():
+            threading.Thread(target=wifi_join.cleanup, args=(state,), daemon=True).start()
+
+    def _check_hotspot_profile(self) -> bool:
+        from .. import wifi_join
+
+        state = self._hotspot_state_file()
+        if state.exists():   # left the network, or the phone stopped its hotspot
+            threading.Thread(target=wifi_join.cleanup_if_inactive, args=(state,), daemon=True).start()
+        return True
+
+    def _hotspot_phone_gone(self, fingerprint: str) -> bool:
+        if fingerprint == self._hotspot_joined_fp and fingerprint not in self._connected:
+            self._drop_hotspot_profile()
+        return False
+
     def _msg_hotspot_state(self, payload: dict) -> None:
         fp = self._fingerprint() or ""
+        if (not payload.get("on") and payload.get("kind") != "tether"
+                and self._hotspot_joined_fp in (None, fp)):
+            self._drop_hotspot_profile()
         if payload.get("error"):
             self._device_page.set_hotspot_text(fp, payload["error"])
             self.toast(payload["error"])
@@ -642,22 +682,21 @@ class MainWindow(Adw.ApplicationWindow):
             ssid, password = shared
             dialog = Adw.MessageDialog(
                 transient_for=self, heading="Phone hotspot is on",
-                body=f"Network: {ssid}\nPassword: {password}\n\nThis is a private network with no internet. "
-                     "Joining it disconnects this PC from its current Wi-Fi.")
+                body=f"Network: {ssid}\n\nThis is a private network with no internet. Joining it disconnects this PC "
+                     "from its current Wi-Fi. The password is not shown, and the connection is removed afterwards.")
             dialog.add_response("close", "Close")
             dialog.add_response("join", "Join from this PC")
             dialog.set_response_appearance("join", Adw.ResponseAppearance.SUGGESTED)
 
             def on_response(_d, response: str) -> None:
                 if response == "join":
-                    import threading
-
                     from .. import wifi_join
 
                     def join() -> None:   # off the GTK thread: it waits for NetworkManager; the password never reaches a command line
-                        _ok, message = wifi_join.join(ssid, password)
+                        _ok, message = wifi_join.join(ssid, password, self._hotspot_state_file())
                         GLib.idle_add(self.toast, message)
 
+                    self._hotspot_joined_fp = fp
                     threading.Thread(target=join, daemon=True).start()
                     self.toast(f"Joining {ssid}…")
 
