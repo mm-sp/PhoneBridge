@@ -191,12 +191,12 @@ def run(seconds_total: float, seed: int) -> None:
         while time.monotonic() < end:
             payload = {k: rand_json_value(rng) for k in rng.sample(["transfer_id", "filename", "size", "resume_key", "data_conn", "mime", "dest_path", "photo_id"], rng.randint(0, 8))}
             if rng.random() < 0.5:
-                payload.update({"transfer_id": os.urandom(4).hex(), "size": rng.choice([0, 5, 10**6, -1, 2**70]), "data_conn": True,
+                payload.update({"transfer_id": rng.choice([os.urandom(4).hex(), "same"]), "size": rng.choice([0, 5, 10**6, -1, 2**70, "5", 5.5, True, None]), "data_conn": True,
                                 "filename": rng.choice(["../../x", "/etc/passwd", "a/../../b", "..", "ok.bin", "‮.exe", "x" * 400]), "resume_key": rng.choice(["../../k", "ok", "x" * 100, 7])})
-            try:
+            if rng.random() < 0.2:
+                payload.pop("size", None)
+            try:   # nothing may escape: an exception here would end the phone's connection
                 await file_transfer.accept_offer(FakeConn(), Envelope("control", "file.offer", 1, payload), dest)
-            except (ValueError, TypeError, OSError, AttributeError, OverflowError):
-                pass   # a clean rejection of garbage
             except BaseException as exc:  # noqa: BLE001
                 FAILURES.append(f"accept_offer: {type(exc).__name__}: {exc} on {str(payload)[:120]}"); return n
             n += 1

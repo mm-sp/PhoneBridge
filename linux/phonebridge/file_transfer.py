@@ -420,24 +420,62 @@ def _store(part: Path, dest_dir: Path, name: str) -> Path:
     raise TransferError("the PC can't find a free name for the file")
 
 
+_UNSUPPORTED = "unsupported transfer; update PhoneBridge"
+MAX_ID_CHARS = 128
+
+
+def offer_problem(p: dict) -> str | None:
+    """Why a file.offer can't be used, or None. Everything later code reads from an offer is checked here, once: an
+    offer is the phone's word, and a missing or mistyped field must refuse that offer and nothing else."""
+    tid = p.get("transfer_id")
+    if not isinstance(tid, str) or not 0 < len(tid) <= MAX_ID_CHARS:
+        return "transfer_id"
+    if p.get("data_conn") is not True:
+        return "data_conn"
+    size = p.get("size")
+    if type(size) is not int or size < 0:   # not bool, not float, not a number in a string
+        return "size"
+    for key in ("filename", "resume_key", "source_path", "mime", "dest_path"):
+        if key in p and not isinstance(p[key], str):
+            return key
+    if "photo_id" in p and type(p["photo_id"]) not in (str, int):
+        return "photo_id"
+    return None
+
+
+async def _refuse_malformed(conn, p: dict, field: str, on_failed) -> None:
+    log.warning("refused a file offer with an unusable %s", field)
+    # Only well-formed text goes on to the callbacks: they read the same fields.
+    known = {k: v for k, v in p.items() if k in ("transfer_id", "filename", "source_path", "_fingerprint") and isinstance(v, str)}
+    _fail_fetch(known, _UNSUPPORTED)
+    if on_failed:
+        on_failed(known, _UNSUPPORTED)
+    tid = p.get("transfer_id")
+    await conn.send("control", "file.reject",
+                    {"transfer_id": tid[:MAX_ID_CHARS] if isinstance(tid, str) else "", "reason": _UNSUPPORTED})
+
+
 async def accept_offer(conn: DeviceConnection, envelope, dest_dir: Path, on_progress=None, on_done=None,
                        on_failed=None) -> None:
     """Handler body for an incoming file.offer: checks space, picks the resume offset, answers
     file.accept/file.reject and then (in a background task) waits for the data connection.
     Ends in exactly one of on_done(path, size, payload) and on_failed(payload, reason)."""
     p = envelope.payload
-    tid = str(p.get("transfer_id", ""))
-    size = int(p.get("size", 0))
+    field = offer_problem(p)
+    if field is not None:
+        await _refuse_malformed(conn, p, field, on_failed)
+        return
+    tid, size = p["transfer_id"], p["size"]
+    if tid in _IN and not _IN[tid].done.done():
+        # Taking it would replace the running transfer's state. No reject either: it would name the running one.
+        log.warning("ignored a second file offer for a transfer that is running")
+        return
 
     def failed(reason: str) -> None:
         _fail_fetch(p, reason)
         if on_failed:
             on_failed(p, reason)
 
-    if not p.get("data_conn") or not tid or size < 0:
-        failed("unsupported transfer; update PhoneBridge")
-        await conn.send("control", "file.reject", {"transfer_id": tid, "reason": "unsupported transfer; update PhoneBridge"})
-        return
     async def refuse(reason: str) -> None:
         failed(reason)
         await conn.send("control", "file.reject", {"transfer_id": tid, "reason": reason})
@@ -689,6 +727,10 @@ def register(server, dest_dir_for, on_progress_for=None, on_done=None, on_failed
     async def offer(conn, envelope) -> None:
         payload = envelope.payload
         payload["_fingerprint"] = conn.fingerprint   # so a UI can address a Cancel to the right phone
+        field = offer_problem(payload)
+        if field is not None:   # before anything else reads it (the folder, the progress row)
+            await _refuse_malformed(conn, payload, field, on_failed)
+            return
         routed = _FETCHES.get(str(payload.get("source_path", "")))
         await accept_offer(conn, envelope, routed[0] if routed else dest_dir_for(payload),
                            on_progress=None if routed else (on_progress_for(payload) if on_progress_for else None),

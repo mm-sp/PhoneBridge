@@ -11,6 +11,13 @@ object FilePolicy {
     fun within(base: String, canonical: String): Boolean =
         canonical == base || (canonical.startsWith("$base/") && requestAllowed(canonical.substring(base.length + 1)))
 
+    /** The size a file.offer states, or -1 unless it is a whole number: "5", 5.5 and true are not sizes. */
+    fun offeredSize(value: Any?): Long = when (value) {
+        is Int -> value.toLong()
+        is Long -> value
+        else -> -1L
+    }.coerceAtLeast(-1L)
+
     /** Where a file from the PC is saved: the folder it asked for only if that is inside the inbox, else the inbox. */
     fun uploadDir(inbox: File, requested: File?): File {
         val dir = requested?.canonicalFile ?: return inbox

@@ -249,6 +249,61 @@ def test_partial_startup_sweep():
           and "timeout_add_seconds(3600, self._prepare_shared_folder)" in source)
 
 
+BAD_OFFERS = [
+    ("no size", {"size": None}, True), ("size null", {"size": None}, False), ("negative size", {"size": -1}, False),
+    ("size as text", {"size": "5"}, False), ("size as a fraction", {"size": 5.0}, False), ("size true", {"size": True}, False),
+    ("infinite size", {"size": float("inf")}, False), ("size as a list", {"size": [5]}, False),
+    ("no transfer id", {"transfer_id": None}, True), ("empty id", {"transfer_id": ""}, False),
+    ("huge id", {"transfer_id": "a" * 129}, False), ("id as a number", {"transfer_id": 7}, False),
+    ("no data connection", {"data_conn": None}, True), ("data_conn as a number", {"data_conn": 1}, False),
+    ("name as a list", {"filename": ["x"]}, False), ("source path as an object", {"source_path": {}}, False),
+    ("resume key as a number", {"resume_key": 7}, False),
+]
+
+
+def test_malformed_offers():
+    dest = fresh()
+    failures: list = []
+
+    async def run():
+        conn = _Conn()
+        good = {"transfer_id": "good", "filename": "good.bin", "size": 5, "data_conn": True}
+        await ft.accept_offer(conn, types.SimpleNamespace(payload=dict(good)), dest)
+        running = ft._IN["good"]
+        for label, change, drop in BAD_OFFERS:
+            payload = {"transfer_id": "bad", "filename": "bad.bin", "size": 5, "data_conn": True, **change}
+            if drop:
+                payload.pop(next(iter(change)))
+            before, parts = len(conn.sent), set(dest.iterdir())
+            try:
+                await ft.accept_offer(conn, types.SimpleNamespace(payload=payload), dest,
+                                      on_failed=lambda p, why: failures.append(p))
+                refused_ = [t for t, _p in conn.sent[before:]] == ["file.reject"]
+            except Exception as exc:  # noqa: BLE001
+                refused_ = False
+                print(f"      {type(exc).__name__}: {exc}")
+            check(f"{label}: refused, no state, no file",
+                  refused_ and list(ft._IN) == ["good"] and set(dest.iterdir()) == parts)
+        before = len(conn.sent)
+        await ft.accept_offer(conn, types.SimpleNamespace(payload={**good, "filename": "other.bin", "size": 9}), dest)
+        check("a second offer with a running transfer's id changes nothing",
+              ft._IN.get("good") is running and len(conn.sent) == before)
+        await ft.accept_offer(conn, types.SimpleNamespace(payload={**good, "transfer_id": "next", "filename": "n.bin"}), dest)
+        check("a good offer after all of them is accepted and the first is still running",
+              conn.sent[-1][0] == "file.accept" and not running.done.done())
+        check("callbacks only ever got text fields", all(isinstance(v, str) for p in failures for v in p.values()))
+        for inb in list(ft._IN.values()):
+            inb.done.set_exception(ft.TransferError("end of test"))
+        await asyncio.sleep(0.05)
+        check("an empty file (size 0) is still allowed", ft.offer_problem({**good, "size": 0}) is None)
+
+    ft._IN.clear()
+    try:
+        asyncio.run(run())
+    finally:
+        ft._IN.clear()
+
+
 for name, test in list(globals().items()):
     if name.startswith("test_"):
         print(name)

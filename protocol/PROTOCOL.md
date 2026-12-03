@@ -141,6 +141,10 @@ a phone that cannot reach the PC directly connects through it. No accounts, noth
 
 ## 1c. File transfer v2 (one data connection per file)
 
+**Offer fields are checked first.** `transfer_id` (1-128 characters), `data_conn` (`true`) and `size` (a whole number,
+0 or more) are required; `filename`, `resume_key`, `source_path`, `mime` and `dest_path` are text when present. An offer
+that fails this is answered with `file.reject`; one repeating the id of a running transfer is ignored.
+
 Files no longer travel on the control connection (that blocked every other message for the
 length of a transfer). The sender announces the file on the control channel; the phone then
 opens a **separate TLS connection per file** (the PC is always the server):

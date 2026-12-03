@@ -18,6 +18,9 @@ fun main(args: Array<String>) {
     check("hidden: a link that resolves into a hidden folder is refused", !FilePolicy.within(base, "$base/.private/f"))
     check("hidden: outside storage is refused", !FilePolicy.within(base, "${base}x/f") && !FilePolicy.within(base, "/etc"))
 
+    check("upload: a whole number is a size", FilePolicy.offeredSize(0) == 0L && FilePolicy.offeredSize(5_000_000_000L) == 5_000_000_000L)
+    for (bad in listOf<Any?>(null, "5", 5.5, true, -1, -7L, emptyList<Int>()))
+        check("upload: $bad is not a size", FilePolicy.offeredSize(bad) == -1L)
     fun to(f: File?) = FilePolicy.uploadDir(inbox, f).path
     check("upload: no folder asked means the inbox", to(null) == inbox.path)
     check("upload: a folder inside the inbox is used", to(File(inbox, "sub")) == File(inbox, "sub").path)

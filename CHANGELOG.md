@@ -1,6 +1,7 @@
 # Changelog
 
 ## 1.5.0 - unreleased
+- A file offer with a missing or mistyped field (such as no size) is refused on its own. One without a size could make the next upload fail and drop the connection; an offer repeating the id of a running transfer is ignored.
 - A shared-folder request the PC refuses is now recorded in the audit log as `access.denied`, with the rule that refused it and without the file name.
 - **Changed, security (phone app):** the relay's address is checked before the phone connects: public addresses only, port 443 or 1024-65535, one 15-second limit up to the end of the handshake. **A relay on a home-network, VPN or Tailscale address no longer works.**
 - **Security:** revoking a phone, "Disconnect all", denying files or photos, and PC control ending now stop the file transfers that rest on that access. A half-received file is deleted.
