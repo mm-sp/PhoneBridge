@@ -127,6 +127,10 @@ a phone that cannot reach the PC directly connects through it. No accounts, noth
   the relay without typing it. A PC whose relay was switched off sends the empty host on every new connection, for
   phones that were away at the time; a PC that never had a relay sends nothing. A new pairing makes the phone forget
   the relay it knew. The phone tries direct -> mDNS -> UDP discovery -> relay.
+- **Which relay the phone accepts:** an IPv4/IPv6 literal or a DNS name of at least two labels; port 443 or
+  1024-65535; every resolved address public (one loopback, private or special-use address refuses the whole answer).
+  The phone connects the validated literal address, reads a reply of at most 16 bytes, and allows 15 s in all up to
+  the end of the handshake, whose frames are at most 16 KiB.
 - **Not relayed:** UDP video (the phone falls back to TCP video), mDNS/BLE wake. The PC does not record the
   relay's address as the phone's LAN address.
 - **What the relay learns:** that a room was used, when, from which IPs, and how many bytes. It can drop or delay

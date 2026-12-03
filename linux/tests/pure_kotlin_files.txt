@@ -4,3 +4,4 @@
 # Later commits add their pure files here (CapabilityTable.kt, LeaseRegistry.kt, ...); K0 lists only SyncCore.kt.
 SyncCore.kt
 FilePolicy.kt
+RelayAddressPolicy.kt

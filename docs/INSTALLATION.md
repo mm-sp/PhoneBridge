@@ -30,4 +30,7 @@ Open PhoneBridge on the PC ("Pair a device"), then in the Android app scan the Q
 `~/Downloads/PhoneBridge` from 1.4.0 is not moved or deleted. Sharing needs Linux 5.6 or newer.
 
 ## Updating
+From 1.4.0 to 1.5.0: put files the phone should be able to download in `~/PhoneBridge-Shared/Outgoing`; turn clipboard
+history on again if you want it; check that any relay you use has a public address.
+
 Install the new APK over the old one (same signing key required). Upgrade the PC app and the phone app together: older protocol versions are not compatible.

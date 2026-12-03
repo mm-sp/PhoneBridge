@@ -17,10 +17,11 @@
 | GUI tests fail with missing `qrcode` | Use `tools/run_tests.sh`, which builds a venv from `requirements.txt`. |
 | "PhoneBridge cannot start: could not reach your desktop keyring" | The keyring is locked or its service is not running. Unlock it, close PhoneBridge and open it again; nothing was changed. |
 | Keys lost / keyring wiped | Re-pair the phone; see `docs/SECURITY.md` (incident note). If PhoneBridge will not start because the keyring is gone for good, delete the certificate file named in its message first. |
-
-Bug reports: see `CONTRIBUTING.md`. Never attach keys, logs with personal data, or `~/.config/phonebridge` contents.
 | The phone's PC files tab is empty | Put files in `~/PhoneBridge-Shared/Outgoing` on the PC; the rest of the home folder is not shared. |
 | "File sharing is off" on the phone | The PC could not verify safe file lookup (Linux older than 5.6, or a sandbox that blocks `openat2`). |
 | "the PC's Incoming folder is full" | Move or delete files in `~/PhoneBridge-Shared/Incoming` (4 GiB limit). |
 | Clipboard history is empty | It is off until you turn on "Keep history" on the Clipboard tab. |
 | A file sent from the PC is not in the folder that was open | The phone saves received files in `Download/PhoneBridge`. |
+| Phone says "relay address refused" | The relay must be a public address or a public DNS name, on port 443 or 1024-65535. Relays on a home network, VPN or Tailscale address are refused in this version. |
+
+Bug reports: see `CONTRIBUTING.md`. Never attach keys, logs with personal data, or `~/.config/phonebridge` contents.

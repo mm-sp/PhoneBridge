@@ -12,5 +12,6 @@
 - Joining the phone's hotspot has never been tried against a real access point.
 - The Android main screen is landscape-only.
 - The Terminal tab is unavailable.
+- Relays with private-network, VPN or Tailscale addresses are refused.
 - One PC-control approval covers files, input, screen view, clipboard, Docker and apps together.
 - Revoking does not yet end video or webcam connections by itself, or work started under the phone's own permissions.

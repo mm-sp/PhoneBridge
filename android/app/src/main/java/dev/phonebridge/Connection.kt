@@ -27,6 +27,7 @@ import kotlin.concurrent.withLock
  */
 class Connection private constructor(private val socket: SSLSocket, pc: PairedPc, initialCipher: Crypto.SessionCipher) {
     private var cipher = initialCipher
+    private var maxFrame = Int.MAX_VALUE   // lowered while the handshake runs: its frames are small
 
     /** True once the PC sent an authenticated session.end: this close was deliberate, not a reset or truncation. */
     @Volatile var peerEnded = false
@@ -84,6 +85,8 @@ class Connection private constructor(private val socket: SSLSocket, pc: PairedPc
             }
             throw BusyException(rest.toString("UTF-8").removePrefix("SY ").trim())
         }
+        val length = java.nio.ByteBuffer.wrap(head).int
+        if (length < 0 || length > maxFrame) throw java.io.IOException("oversized frame during the handshake")
         input.reset()
         return Crypto.readFrame(input)
     }
@@ -119,7 +122,9 @@ class Connection private constructor(private val socket: SSLSocket, pc: PairedPc
         val identity = pc.identity ?: throw SecureSession.HandshakeException("no device identity")
         val (hello, state) = SecureSession.clientHello(pc.sessionKey, pc.fingerprint, pc.certFingerprint, identity)
         writePlainFrame(hello)   // sealed only by the handshake layer
+        maxFrame = RelayDialer.MAX_HANDSHAKE_FRAME
         val s = SecureSession.clientFinish(state, readFramePlain(), pc.pcIdentityPub)
+        maxFrame = Int.MAX_VALUE
         session = s
         cipher = s.cipher
     }
@@ -169,30 +174,22 @@ class Connection private constructor(private val socket: SSLSocket, pc: PairedPc
             ctx.init(null, arrayOf(PinningTrustManager(pc.certFingerprint)), null)
             val relayHost = Relay.host
             val socket: SSLSocket
+            var relayed: Deadline? = null
+            var relayGuard: AutoCloseable? = null
             if (Relay.active && relayHost != null) {
                 // Away from the PC's network: meet it at the relay (PROTOCOL.md section 1g), then run the very
-                // same pinned TLS handshake through the tunnel.
-                val raw = java.net.Socket()
-                raw.connect(InetSocketAddress(relayHost, Relay.port), 5000)
-                raw.tcpNoDelay = true
-                raw.keepAlive = true
-                raw.soTimeout = 15_000
+                // same pinned TLS handshake through the tunnel. RelayAddressPolicy decides what may be connected.
+                val deadline = Deadline(RelayDialer.OVERALL_MS)
+                val raw = RelayDialer.open(relayHost, Relay.port, Crypto.relayRoom(pc.sessionKey), deadline)
                 try {
-                    raw.getOutputStream().apply { write("PBRELAY phone ${Crypto.relayRoom(pc.sessionKey)}\n".toByteArray()); flush() }
-                    val answer = StringBuilder()
-                    while (true) {  // byte by byte: nothing past the newline may be consumed (TLS follows)
-                        val b = raw.getInputStream().read()
-                        if (b < 0 || b == '\n'.code) break
-                        answer.append(b.toChar())
-                    }
-                    if (answer.toString() != "OK") {
-                        throw java.io.IOException(if (answer.toString() == "NOPC") "The PC isn't connected to the relay"
-                        else "The relay refused the connection")
-                    }
+                    relayGuard = deadline.guard(raw)
+                    raw.soTimeout = deadline.cap(RelayDialer.PHASE_MS)
                     socket = ctx.socketFactory.createSocket(raw, relayHost, Relay.port, true) as SSLSocket
                     socket.startHandshake()
                     socket.soTimeout = 0
+                    relayed = deadline
                 } catch (e: Exception) {
+                    relayGuard?.close()
                     runCatching { raw.close() }
                     throw e
                 }
@@ -215,19 +212,30 @@ class Connection private constructor(private val socket: SSLSocket, pc: PairedPc
             // The control link gets a pong every 30 s; silence for this long means it's dead
             // (network changed under us) and recv() throws so the service reconnects.
             if (!video) socket.soTimeout = 90_000
-            val identLine = ident ?: if (video) "${pc.fingerprint}:video\n" else "${pc.fingerprint}\n"
-            socket.outputStream.write(identLine.toByteArray())
-            socket.outputStream.flush()
-            val conn = Connection(socket, pc, dataCipher ?: Crypto.SessionCipher(pc.sessionKey))
-            if (dataLabel == null) {
-                try {
-                    conn.handshake(pc)
-                } catch (e: Exception) {
-                    conn.close()
-                    throw e
+            val settled = socket.soTimeout
+            val conn: Connection
+            try {
+                relayed?.let { socket.soTimeout = it.cap(RelayDialer.PHASE_MS) }
+                val identLine = ident ?: if (video) "${pc.fingerprint}:video\n" else "${pc.fingerprint}\n"
+                socket.outputStream.write(identLine.toByteArray())
+                socket.outputStream.flush()
+                conn = Connection(socket, pc, dataCipher ?: Crypto.SessionCipher(pc.sessionKey))
+                if (dataLabel == null) {
+                    try {
+                        conn.handshake(pc)
+                    } catch (e: Exception) {
+                        conn.close()
+                        throw e
+                    }
+                    control = conn
+                    controlRoute = host to port
                 }
-                control = conn
-                controlRoute = host to port
+                socket.soTimeout = settled
+            } catch (e: Exception) {
+                runCatching { socket.close() }
+                throw e
+            } finally {
+                relayGuard?.close()   // the deadline ends with the handshake
             }
             return conn
         }

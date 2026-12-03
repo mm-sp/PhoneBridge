@@ -1,6 +1,7 @@
 # Changelog
 
 ## 1.5.0 - unreleased
+- **Changed, security (phone app):** the relay's address is checked before the phone connects: public addresses only, port 443 or 1024-65535, one 15-second limit up to the end of the handshake. **A relay on a home-network, VPN or Tailscale address no longer works.**
 - **Security:** revoking a phone, "Disconnect all", denying files or photos, and PC control ending now stop the file transfers that rest on that access. A half-received file is deleted.
 - Security page: the result of the anchor check, including a failed verification, could stay hidden behind "checking the anchors…" on a busy PC.
 - **Changed, security (phone app):** the PC can no longer open or list hidden files and folders on the phone, and a file sent from the PC lands in the phone's `Download/PhoneBridge` (or a folder inside it), whatever folder the PC asked for.

@@ -276,7 +276,7 @@ def main():
         except K.ToolchainError as exc:
             print(f"  (not run: a silent address, needs {exc})")
         else:
-            sources = [ANDROID / n for n in ("Connection.kt", "ConnectAttempt.kt", "SecureSession.kt", "Crypto.kt",
+            sources = [ANDROID / n for n in ("Connection.kt", "RelayAddressPolicy.kt", "ConnectAttempt.kt", "SecureSession.kt", "Crypto.kt",
                                              "FrameLimit.kt")]
             built = K.compile(full, sources + [HERE / "connect/SilentPeerHarness.kt", HERE / "v4/android/util/Base64.kt"],
                               Path(tmp) / "silent", bc=True, android=True)
