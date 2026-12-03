@@ -72,6 +72,57 @@ class SecurityPanel(act: Activity) : PcPanel(act) {
         if (type == "pc.permissions") render()
     }
 
+    /** Connecting from other networks: off until a relay the PC proposes is approved here. */
+    private fun renderRemoteAccess() {
+        list.addView(section("Remote access (other networks)"))
+        val approval = Relay.approval(act)
+        val pc = Store.load(act)?.fingerprint ?: ""
+        val on = approval.active(pc)
+        val link = BridgeService.instance?.takeIf { it.isConnected() }?.connection()
+        val c = card()
+        c.addView(text(when {
+            link == null -> "Not connected"
+            Relay.active -> "Connected now: through the relay (remote)"
+            link.isUsb -> "Connected now: over the USB cable"
+            else -> "Connected now: on this network"
+        }, 14f, bold = true))
+        if (on == null) {
+            c.addView(text("Off. This phone reaches the PC only over USB or the same network.", 12f, color = Ui.MUTED))
+        } else {
+            c.addView(text("On, through ${on.host}:${on.port}" + if (on.allowPrivate) " (private addresses allowed)" else "",
+                12f, color = Ui.TEXT2))
+            c.addView(text("End-to-end encrypted: the relay sees when and how much, not what. It gives no extra permissions.",
+                11f, color = Ui.MUTED))
+            c.addView(Ui.button(act, "Remove remote access", Ui.Kind.DANGER) {
+                Relay.remove(act)
+                BridgeService.instance?.onRemoteAccessChanged("removed")
+                render()
+            })
+        }
+        list.addView(c)
+        val proposal = approval.proposal()?.takeIf { it.pc == pc } ?: return
+        val ask = card()
+        ask.addView(text("Your PC proposes a relay", 14f, bold = true, color = Ui.WARN))
+        ask.addView(text("${proposal.host}:${proposal.port}", 14f))
+        ask.addView(text("When away, this phone would connect to it, and it would see the phone's network address. " +
+            "Allow only a relay you or someone you trust runs.", 12f, color = Ui.MUTED))
+        fun decide(allowPrivate: Boolean) {
+            if (approval.approve(proposal, allowPrivate)) BridgeService.instance?.onRemoteAccessChanged("approved")
+            else toast("The proposal changed. Check it again.")
+            render()
+        }
+        val r = row()
+        if (!proposal.privateName) r.addView(Ui.button(act, "Allow", Ui.Kind.PRIMARY) { decide(false) })
+        r.addView(Ui.button(act, "Allow, on my private network", Ui.Kind.SECONDARY) { decide(true) })
+        r.addView(Ui.button(act, "Decline", Ui.Kind.SECONDARY) {
+            approval.decline()
+            BridgeService.instance?.onRemoteAccessChanged("declined")
+            render()
+        })
+        ask.addView(r)
+        list.addView(ask)
+    }
+
     /** What the PC says this phone may do there. Only the PC can grant; the phone can look and give up. */
     private fun renderPcPermissions() {
         list.addView(section("What this phone may do on the PC"))
@@ -154,6 +205,8 @@ class SecurityPanel(act: Activity) : PcPanel(act) {
         })
         emergency.addView(r)
         list.addView(emergency)
+
+        renderRemoteAccess()
 
         renderPcPermissions()
 

@@ -26,6 +26,9 @@ import kotlin.concurrent.withLock
  * inside it is additionally AES-GCM encrypted with the pairing session key.
  */
 class Connection private constructor(private val socket: SSLSocket, pc: PairedPc, initialCipher: Crypto.SessionCipher) {
+    /** The PC reaches this phone's localhost through the USB cable (`adb reverse`). */
+    val isUsb: Boolean get() = socket.inetAddress?.isLoopbackAddress == true
+
     private var cipher = initialCipher
     private var maxFrame = Int.MAX_VALUE   // lowered while the handshake runs: its frames are small
 
@@ -180,7 +183,8 @@ class Connection private constructor(private val socket: SSLSocket, pc: PairedPc
                 // Away from the PC's network: meet it at the relay (PROTOCOL.md section 1g), then run the very
                 // same pinned TLS handshake through the tunnel. RelayAddressPolicy decides what may be connected.
                 val deadline = Deadline(RelayDialer.OVERALL_MS)
-                val raw = RelayDialer.open(relayHost, Relay.port, Crypto.relayRoom(pc.sessionKey), deadline)
+                val raw = RelayDialer.open(relayHost, Relay.port, Crypto.relayRoom(pc.sessionKey), deadline,
+                    auth = { RelayAuth.line(pc.sessionKey, "phone", it) }, allowPrivate = Relay.allowPrivate)
                 try {
                     relayGuard = deadline.guard(raw)
                     raw.soTimeout = deadline.cap(RelayDialer.PHASE_MS)
@@ -304,24 +308,46 @@ private class PinningTrustManager(private val expectedSha256Hex: String) : X509T
 }
 
 /**
- * Optional relay server (PROTOCOL.md section 1g). The PC pushes its address with `relay.config` while the phone
- * is on the same network; [active] is true while the current connection goes through it.
+ * Optional relay server (PROTOCOL.md section 1g). The PC proposes one with `relay.config`; only what the phone's owner
+ * approved ([RelayApproval]) is ever used, and it is the last route tried.
  */
 object Relay {
     @Volatile var host: String? = null
+        private set
     @Volatile var port: Int = 28200
+        private set
+    @Volatile var allowPrivate = false
+        private set
     @Volatile var active = false
 
-    fun load(ctx: android.content.Context) {
-        val p = ctx.getSharedPreferences("relay", android.content.Context.MODE_PRIVATE)
-        host = p.getString("host", null)?.takeIf { it.isNotBlank() }
-        port = p.getInt("port", 28200)
+    fun approval(ctx: android.content.Context): RelayApproval {
+        val p = ctx.applicationContext.getSharedPreferences("relay_approval", android.content.Context.MODE_PRIVATE)
+        return RelayApproval(object : RelayApproval.Store {
+            override fun get(key: String) = p.getString(key, null)
+            override fun put(key: String, value: String?) { p.edit().putString(key, value).commit() }
+        })
     }
 
-    fun save(ctx: android.content.Context, newHost: String, newPort: Int) {
-        host = newHost.takeIf { it.isNotBlank() }
-        port = if (newPort in 1..65535) newPort else 28200
-        ctx.getSharedPreferences("relay", android.content.Context.MODE_PRIVATE).edit()
-            .putString("host", host ?: "").putInt("port", port).apply()
+    /** Sets what may be used from the stored approval for the paired PC. */
+    fun load(ctx: android.content.Context, pcFingerprint: String) {
+        // Earlier versions stored whatever the PC sent, without asking: that is not carried over.
+        ctx.applicationContext.getSharedPreferences("relay", android.content.Context.MODE_PRIVATE).edit().clear().apply()
+        val a = approval(ctx).active(pcFingerprint)
+        host = a?.host
+        port = a?.port ?: 28200
+        allowPrivate = a?.allowPrivate ?: false
+    }
+
+    /** What the connected PC sent. */
+    fun propose(ctx: android.content.Context, pcFingerprint: String, newHost: Any?, newPort: Any?): RelayApproval.Result {
+        val result = approval(ctx).propose(newHost, newPort, pcFingerprint)
+        load(ctx, pcFingerprint)
+        return result
+    }
+
+    /** Remote access off, or a new pairing. */
+    fun remove(ctx: android.content.Context) {
+        approval(ctx).remove()
+        load(ctx, "")
     }
 }

@@ -26,6 +26,7 @@ FEATURES = {
     "clipboard_out": "Send this PC's clipboard to the phone",
     "screen": "Screen mirroring and camera",
     "apps": "Application integration",
+    "remote": "Connect from other networks (through your relay)",
 }
 DEFAULTS = {f: ALLOW for f in FEATURES} | {c: DENY for c in PC_CAPS}
 FEATURES |= {cap: name for cap, (name, _) in PC_CAPS.items()}
@@ -35,7 +36,7 @@ ALL_PC = "remote_control"
 
 # Message types that need no permission (connection housekeeping and status the user must always see).
 EXEMPT = {"ping", "pong", "device.info", "device.unpair", "error", "load.progress", "file.accept", "file.reject", "file.cancel", "identity.rotate", "identity.rotated", "session.end",
-          "file.saved", "relay.config", "hotspot.state", "screen.state", "volume.state"}
+          "file.saved", "relay.config", "relay.status", "hotspot.state", "screen.state", "volume.state"}
 
 
 def feature_for(msg_type: str, payload: dict | None = None) -> str | None:

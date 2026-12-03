@@ -21,7 +21,7 @@ Labels: **Implemented** = built and covered by automated tests and/or the author
 | Per-app streaming | **Experimental** |
 | Screen sync / smart display-off | **Partial** - rotation sync not implemented; some hardware paths unverified |
 | Phone camera as a webcam (v4l2loopback) | **Partial** - no automated test of the video sink |
-| Self-hosted relay (use away from home) | **Partial** - tested on loopback only, not across the internet |
+| Self-hosted relay (use away from home) | **Partial** - you run the relay; no NAT traversal; tested on loopback only, never between two networks |
 | Mount the phone's files on the PC (FUSE) | **Partial** |
 | Join the phone's hotspot from the PC | **Partial** - a real access point was never exercised |
 | Phone controls the PC (files, screen, input) | Implemented - off by default, approval on the PC for a chosen time or until revoked. The terminal is **unavailable** |

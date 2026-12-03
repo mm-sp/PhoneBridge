@@ -110,34 +110,50 @@ reachable at a known address. Packets are paced in bursts of 8; there is no retr
 
 ## 1g. Optional relay (away from the PC's network)
 
-Off by default; PhoneBridge never needs it on one network. If you run `python3 -m phonebridge.relay_server`
-(default port 28200) on a machine both devices can reach, and enter its address in the PC app (Device tab → "Use
-away from home", or `~/.config/phonebridge/relay.json` = `{"host", "port"}`, or `$PHONEBRIDGE_RELAY=host[:port]`),
-a phone that cannot reach the PC directly connects through it. No accounts, nothing stored; the relay forwards bytes.
+Off by default on both sides; PhoneBridge never needs it on one network. **No relay is provided or hosted by the
+project.** You run `python3 -m phonebridge.relay_server` (default port 28200) on a machine both devices can reach, enter
+its address in the PC app (Device tab, or `~/.config/phonebridge/relay.json` = `{"host", "port"}`, or
+`$PHONEBRIDGE_RELAY=host[:port]`), and approve it on the phone. This is the only way across networks: there is no NAT
+traversal (no STUN, TURN or ICE) and no direct remote path.
 
-- **Room:** `HMAC-SHA256(session_key, "phonebridge-relay-v1")` as hex, first 32 characters. Only the two paired
-  devices can compute it.
-- **PC:** keeps 3 idle outbound connections ("slots") per paired phone, each starting `PBRELAY pc <room>\n`.
-- **Phone:** sends `PBRELAY phone <room>\n`. The relay takes a live slot, sends `GO\n` to the PC, the PC answers
-  `READY\n` and starts a TLS *server* handshake on that socket; only then does the relay answer the phone `OK\n` and
-  copy bytes both ways. No waiting slot: `NOPC\n`. The phone then runs the normal pinned-TLS client handshake through
-  the tunnel and everything in sections 2-3 (control, file data and TCP video connections) is unchanged. A
-  replacement slot is parked as soon as one is taken, since a phone opens several connections.
-- **Config push:** while connected, the PC sends `relay.config {host, port}` (empty host = off) so the phone knows
-  the relay without typing it. A PC whose relay was switched off sends the empty host on every new connection, for
-  phones that were away at the time; a PC that never had a relay sends nothing. A new pairing makes the phone forget
-  the relay it knew. The phone tries direct -> mDNS -> UDP discovery -> relay.
-- **Which relay the phone accepts:** an IPv4/IPv6 literal or a DNS name of at least two labels; port 443 or
-  1024-65535; every resolved address public (one loopback, private or special-use address refuses the whole answer).
-  The phone connects the validated literal address, reads a reply of at most 16 bytes, and allows 15 s in all up to
-  the end of the handshake, whose frames are at most 16 KiB.
-- **Not relayed:** UDP video (the phone falls back to TCP video), mDNS/BLE wake. The PC does not record the
-  relay's address as the phone's LAN address.
-- **What the relay learns:** that a room was used, when, from which IPs, and how many bytes. It can drop or delay
-  traffic. It cannot read or alter it: TLS is pinned to the PC's certificate and every frame is AES-GCM under the
-  pairing key. Limits: 8 slots per room, 10,000 rooms. Rooms are unguessable (128 bits) but not rate-limited per IP —
-  firewall it or run it privately. There is no TLS on the relay's own port and no authentication of the room name
-  beyond secrecy; put it on a host you control.
+**Registration (PBRELAY2).** Both ends derive one Ed25519 key from the pairing key:
+`seed = HMAC-SHA256(session_key, "phonebridge-relay-auth-v2")`. The room is the first 32 hex characters of
+`SHA256("phonebridge-relay-room-v2" || public_key)`.
+
+```
+client -> PBRELAY2 <pc|phone> <room>\n
+relay  -> CHALLENGE <32 hex, fresh each time>\n
+client -> AUTH <base64 public key> <base64 signature of "PBRELAY2|role|room|challenge">\n
+```
+
+The relay checks that the room is the hash of the key and verifies the signature; anything else is disconnected without
+disturbing the room. A seen room name or a recorded answer is therefore useless. The relay learns no secret.
+
+- **PC:** keeps 3 parked connections ("slots") per paired phone whose remote access is allowed.
+- **Joining:** the relay takes a live slot, sends `GO\n` to the PC, the PC answers `READY\n` and starts a TLS *server*
+  handshake; then the relay answers the phone `OK\n` and copies bytes both ways. No slot: `NOPC\n`.
+- **End to end:** the phone then runs the normal pinned-TLS connection and the section 1h handshake through the tunnel.
+  The relay is not a TLS endpoint; every grant and permission is checked as on the LAN. Remote access grants nothing.
+- **Configuration.** While connected, the PC sends `relay.config {host, port}` (empty host = off). This is only a
+  **proposal**: the phone uses a relay only after its owner approves exactly that host and port for that PC on the
+  Security tab (including, as a separate choice, private-network addresses). The phone answers
+  `relay.status {status}`: `proposed`, `pending`, `unchanged`, `declined`, `invalid`, `cleared`, later `approved`,
+  `declined` or `removed`. A declined value is not asked again for 24 hours; an approval ends on removal, a new
+  pairing, or 90 days without use. Relays stored by earlier versions are discarded.
+- **Route order:** USB, LAN address, discovered address, relay.
+- **Which relay the phone accepts:** an IPv4/IPv6 literal or DNS name of at least two labels; port 443 or 1024-65535;
+  every resolved address public unless private addresses were approved; loopback, link-local and special-use
+  addresses never. The phone connects the validated literal address, caps reply lines, and allows 15 s in all up to
+  the end of the handshake.
+- **Per phone on the PC:** "Connect from other networks" (Security tab). Deny withdraws that phone's slots and ends
+  its relayed session.
+- **Relay limits** (`relay_server.Limits`): 2000 connections, 64 open and 120 new per minute per address, 8 slots per
+  room, 10,000 rooms, 10 s to register, a joined pair closed after 300 s of silence or 8 GiB in one direction.
+- **What the relay learns:** a per-pairing public key and room, IP addresses, times and byte counts. It can drop or
+  delay traffic, not read or change it. The relay's own port has no TLS.
+- **Not relayed:** UDP video (TCP video is used), mDNS and BLE wake.
+- **Compatibility:** PBRELAY2 replaces `PBRELAY`. Update relay server, PC and phone together; old and new refuse each
+  other, and nothing falls back to the old protocol.
 
 ## 1c. File transfer v2 (one data connection per file)
 

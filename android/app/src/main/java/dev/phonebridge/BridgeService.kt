@@ -82,7 +82,7 @@ class BridgeService : Service() {
         video = VideoManager(this)
         screenSync = ScreenSync(this)
         screenSync.onServiceCreated()   // a kill while the display was off must not leave it dark
-        Relay.load(this)
+        Relay.load(this, Store.load(this)?.fingerprint ?: "")
         registerReceivers()
         screenReceiver = ScreenControl.Receiver(this).also { it.register() }
         calls.startListening()
@@ -255,13 +255,14 @@ class BridgeService : Service() {
                 return it
             }
         }
-        // Not on the PC's network: meet it at the relay, if the PC gave us one.
+        // Not on the PC's network: meet it at the relay, if the owner approved one for this PC.
+        Relay.load(this, pc.fingerprint)
         if (Relay.host != null) {
             Relay.active = true
             tryRoute({ e ->
                 Log.i(TAG, "relay connect failed: $e")
                 Relay.active = false
-            }) { Connection.open(pc) }?.let { return it }
+            }) { Connection.open(pc) }?.let { Relay.approval(this).used(pc.fingerprint); return it }
         }
         return null
     }
@@ -479,6 +480,29 @@ class BridgeService : Service() {
         send("permission.denied", PcAccess.denial(feature, type, env.optJSONObject("payload") ?: JSONObject()))
     }
 
+    private fun notifyRelayProposal() {
+        val open = android.app.PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java),
+            android.app.PendingIntent.FLAG_IMMUTABLE)
+        runCatching {
+            getSystemService(android.app.NotificationManager::class.java).notify(7301,
+                android.app.Notification.Builder(this, CHANNEL_ALERTS)
+                    .setSmallIcon(android.R.drawable.ic_lock_lock)
+                    .setContentTitle("Your PC proposes remote access")
+                    .setContentText("Open PhoneBridge, Security tab, to allow or decline it.")
+                    .setContentIntent(open).setAutoCancel(true).build())
+        }
+    }
+
+    /** The owner approved or removed remote access on the Security tab. */
+    fun onRemoteAccessChanged(status: String) {
+        Relay.load(this, Store.load(this)?.fingerprint ?: "")
+        PhoneAudit.log(this, "relay.$status")
+        worker.execute {
+            send("relay.status", JSONObject().put("status", status))
+            if (Relay.active && Relay.host == null) conn?.endSession("remote_access_removed")
+        }
+    }
+
     /** A permission was switched to Deny: what is running under it ends now. */
     fun onWithdrawn(feature: String) {
         worker.execute {
@@ -579,7 +603,14 @@ class BridgeService : Service() {
                     progress("sms.thread", d, t)
                 })
             }
-            "relay.config" -> Relay.save(this, p.optString("host"), p.optInt("port", 28200))
+            "relay.config" -> {
+                val result = Relay.propose(this, Store.load(this)?.fingerprint ?: "", p.opt("host"), p.opt("port"))
+                if (result == RelayApproval.Result.PROPOSED || result == RelayApproval.Result.INVALID) {
+                    PhoneAudit.log(this, "relay.proposed", "result" to result.name.lowercase())
+                }
+                if (result == RelayApproval.Result.PROPOSED) notifyRelayProposal()
+                send("relay.status", JSONObject().put("status", result.name.lowercase()))
+            }
             "sms.send" -> bg { Sms.send(this, p.optString("number"), p.optString("text")) }
             "sms.send_mms" -> bg {
                 val to = p.optJSONArray("numbers")?.let { arr -> (0 until arr.length()).map { arr.getString(it) } }

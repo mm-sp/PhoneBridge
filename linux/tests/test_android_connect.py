@@ -277,7 +277,7 @@ def main():
             print(f"  (not run: a silent address, needs {exc})")
         else:
             sources = [ANDROID / n for n in ("Connection.kt", "RelayAddressPolicy.kt", "ConnectAttempt.kt", "SecureSession.kt", "Crypto.kt",
-                                             "FrameLimit.kt")]
+                                             "FrameLimit.kt", "RelayAuth.kt", "RelayApproval.kt")]
             built = K.compile(full, sources + [HERE / "connect/SilentPeerHarness.kt", HERE / "v4/android/util/Base64.kt"],
                               Path(tmp) / "silent", bc=True, android=True)
             check("Android Connection.kt compiles on the JVM", built.ok)
@@ -559,7 +559,7 @@ def main():
     pairing = (ANDROID / "Pairing.kt").read_text(encoding="utf-8")
     saved = pairing.find("Store.save(ctx, pc)")
     check("a new pairing forgets the relay an earlier one named (the new PC sends its own)",
-          0 <= saved < pairing.find('Relay.save(ctx, "", ', saved))
+          0 <= saved < pairing.find("Relay.remove(ctx)", saved))
     receive_guard = receive.find("if (!destDir.isDirectory)")
     check("a folder the phone can't create is reported as that, not as a lack of space",
           0 <= receive.find("destDir.mkdirs()") < receive_guard < receive.find("destDir.usableSpace")

@@ -61,7 +61,7 @@ def main():
 
     with tempfile.TemporaryDirectory() as tmp:
         r = subprocess.run([java, "-cp", kcp, "org.jetbrains.kotlin.cli.jvm.K2JVMCompiler", "-no-stdlib", "-no-reflect",
-                            "-cp", run_cp, "-d", f"{tmp}/out", str(ANDROID / "SecureSession.kt"), str(ANDROID / "Crypto.kt"),
+                            "-cp", run_cp, "-d", f"{tmp}/out", str(ANDROID / "SecureSession.kt"), str(ANDROID / "Crypto.kt"), str(ANDROID / "RelayAuth.kt"),
                             str(HERE / "v4/Harness.kt"), str(HERE / "v4/android/util/Base64.kt")], capture_output=True, text=True)
         if r.returncode:
             print(r.stdout, r.stderr)

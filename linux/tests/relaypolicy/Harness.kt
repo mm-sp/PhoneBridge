@@ -16,13 +16,31 @@ fun refused(fn: () -> Unit): String? = try { fn(); null } catch (e: IOException)
 
 fun ip(text: String): ByteArray = (if (':' in text) P.ipv6(text) else P.ipv4(text))!!
 
+fun line(s: Socket): String {
+    val out = StringBuilder()
+    while (true) {
+        val b = s.getInputStream().read()
+        if (b < 0 || b == '\n'.code) return out.toString()
+        out.append(b.toChar())
+    }
+}
+
+val auth: (String) -> String = { "AUTH test $it\n" }
+
 /** A loopback server that behaves as `serve` says; the dialer is pointed at it while believing it dials `address`. */
 fun relay(serve: (Socket) -> Unit): Pair<ServerSocket, RelayDialer.Connector> {
     val server = ServerSocket(0, 8, java.net.InetAddress.getByName("127.0.0.1"))
     thread(isDaemon = true) {
         while (!server.isClosed) {
             val s = runCatching { server.accept() }.getOrNull() ?: break
-            thread(isDaemon = true) { runCatching { s.getInputStream().bufferedReader().readLine(); serve(s) } }
+            thread(isDaemon = true) {
+                runCatching {
+                    line(s)                                                     // PBRELAY2 phone <room>
+                    s.getOutputStream().write("CHALLENGE ${"0".repeat(32)}\n".toByteArray())
+                    line(s)                                                     // AUTH …
+                    serve(s)
+                }
+            }
         }
     }
     return server to RelayDialer.Connector { socket, _, _, timeout ->
@@ -79,7 +97,7 @@ fun main() {
     var answer = "8.8.8.8"
     val counting = RelayDialer.Dns { lookups++; listOf(ip(answer)) }
     val spy = RelayDialer.Connector { s, address, port, t -> dialled.add(address.hostAddress); toOk.connect(s, address, port, t) }
-    fun open() = RelayDialer.open("relay.example.com", 28200, "room", Deadline(5000), dns = counting, connector = spy).close()
+    fun open() = RelayDialer.open("relay.example.com", 28200, "room", Deadline(5000), auth, dns = counting, connector = spy).close()
     open()
     check("pinned", "one lookup, and exactly its address is dialled", lookups == 1 && dialled == listOf("8.8.8.8"))
     answer = "127.0.0.1"
@@ -88,13 +106,13 @@ fun main() {
     check("ports", "443 and 1024 up", listOf(443, 1024, 28200, 65535).all(P::portAllowed))
     check("ports", "other well-known and impossible ports are refused", listOf(0, 22, 25, 80, 1023, 65536, -1).none(P::portAllowed))
     check("ports", "a refused port is not even looked up",
-          refused { RelayDialer.open("relay.example.com", 80, "r", Deadline(1000), dns = counting, connector = spy) } != null && lookups == 2)
+          refused { RelayDialer.open("relay.example.com", 80, "r", Deadline(1000), auth, dns = counting, connector = spy) } != null && lookups == 2)
     ok.close()
 
     fun reply(serve: (Socket) -> Unit, budget: Long = 5000): Pair<String?, Long> {
         val (server, connector) = relay(serve)
         val t = System.nanoTime()
-        val why = refused { RelayDialer.open("8.8.8.8", 28200, "r", Deadline(budget), connector = connector).close() }
+        val why = refused { RelayDialer.open("8.8.8.8", 28200, "r", Deadline(budget), auth, connector = connector).close() }
         server.close()
         return why to (System.nanoTime() - t) / 1_000_000
     }
@@ -107,13 +125,22 @@ fun main() {
     val trickle = reply({ s -> while (true) { s.getOutputStream().write('x'.code); Thread.sleep(400) } })
     check("noline", "a trickled reply ends at the phase limit", trickle.first != null && trickle.second < 3500)
 
+    val answered = mutableListOf<String>()
+    val old = ServerSocket(0, 8, java.net.InetAddress.getByName("127.0.0.1"))   // a relay that joins without asking
+    thread(isDaemon = true) { runCatching { val s = old.accept(); line(s); s.getOutputStream().write("OK\n".toByteArray()); Thread.sleep(500) } }
+    check("register", "a relay that answers without a challenge is refused", refused {
+        RelayDialer.open("8.8.8.8", 28200, "r", Deadline(3000), { answered.add(it); "AUTH x\n" },
+            connector = RelayDialer.Connector { s, _, _, t -> s.connect(InetSocketAddress("127.0.0.1", old.localPort), t) })
+    } != null && answered.isEmpty())
+    old.close()
+
     // After "OK" the same budget still runs: a peer that trickles its handshake is cut off when it ends.
     val (slow, toSlow) = relay { s ->
         s.getOutputStream().write("OK\n".toByteArray())
         while (true) { Thread.sleep(150); s.getOutputStream().write(1) }
     }
     val deadline = Deadline(900)
-    val socket = RelayDialer.open("8.8.8.8", 28200, "r", deadline, connector = toSlow)
+    val socket = RelayDialer.open("8.8.8.8", 28200, "r", deadline, auth, connector = toSlow)
     val t = System.nanoTime()
     val guard = deadline.guard(socket)
     val cut = refused { socket.soTimeout = 5000; while (socket.getInputStream().read() >= 0) Unit }

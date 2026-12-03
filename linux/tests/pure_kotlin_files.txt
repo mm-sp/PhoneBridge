@@ -6,3 +6,5 @@ SyncCore.kt
 FilePolicy.kt
 RelayAddressPolicy.kt
 Revocations.kt
+RelayAuth.kt
+RelayApproval.kt

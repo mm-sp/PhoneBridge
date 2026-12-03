@@ -32,10 +32,25 @@ with tempfile.TemporaryDirectory() as tmp:
                         ("pinned", "test_relay_connect_pinned_no_second_resolution"),
                         ("revalidate", "test_relay_revalidated_every_connection"),
                         ("deadline", "test_relay_overall_deadline"), ("reply", "test_relay_reply_over_cap_closed"),
-                        ("noline", "test_relay_no_newline_stream_bounded"), ("ports", "test_relay_port_policy")):
+                        ("noline", "test_relay_no_newline_stream_bounded"), ("ports", "test_relay_port_policy"),
+                        ("register", "test_relay_challenge_required")):
         mine = [line for line in lines if f" {group}: " in line]
         check(f"{name} ({len(mine)} cases)",
               bool(mine) and all(line.startswith("  ok") for line in mine) and bool(result and result.ok))
+
+sys.path.insert(0, str(HERE.parent))
+from phonebridge import crypto  # noqa: E402
+
+with tempfile.TemporaryDirectory() as tmp:
+    built = K.compile_pure(tc, ["RelayAuth.kt"], Path(tmp) / "out", harness=[HERE / "relayauth/AuthHarness.kt"], bc=True)
+    result = K.run(tc, Path(tmp) / "out", "AuthHarnessKt", [], bc=True) if built.ok else None
+    got = result.stdout.splitlines() if result and result.ok else []
+    if not got:
+        print((result or built).stderr[-1500:])
+    key = bytes(range(32))
+    want = crypto.relay_auth_line(key, "phone", crypto.relay_room(key), "00112233445566778899aabbccddeeff")
+    check("phone and PC derive the same room and sign the challenge identically",
+          got == [crypto.relay_room(key), want.decode().strip()])
 
 link = (K.ANDROID_SRC / "Connection.kt").read_text()
 check("the relayed connection is dialled by the policy, with one deadline",

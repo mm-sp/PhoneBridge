@@ -310,6 +310,7 @@ class ControlChannelServer:
         self.locked_down = False   # "disconnect all": no new sessions until lift_lockdown()
         self._handlers.setdefault("identity.rotate", []).append(self._on_phone_rotate)
         self._handlers.setdefault("identity.rotated", []).append(self._on_pc_rotation_ack)
+        self._handlers.setdefault("relay.status", []).append(self._on_relay_status)
 
     # ------------------------------------------------------------------ security engine
 
@@ -343,6 +344,16 @@ class ControlChannelServer:
         conn = self._connections.get(fingerprint)
         if conn is not None:
             conn.granted.discard(feature)
+        if feature == "remote":
+            if self.relay is not None:
+                self.relay.refresh()
+            if conn is not None and conn.link == "relay":
+                from . import file_transfer
+
+                file_transfer.revoke_transfers(fingerprint)
+                self._close_video(fingerprint)
+                await conn.end_session("remote_access_revoked")
+            return
         if feature != "screen":
             return
         for writer in list(self._video_writers.get(fingerprint, ())):
@@ -359,6 +370,12 @@ class ControlChannelServer:
             if fingerprint in (None, fp):
                 for writer in list(writers):
                     writer.close()
+
+    async def _on_relay_status(self, conn: "DeviceConnection", envelope: Envelope) -> None:
+        """The phone's owner approved, declined or removed the relay this PC proposed."""
+        status = envelope.payload.get("status")
+        if status in ("proposed", "approved", "declined", "removed", "invalid"):
+            self.audit(sec_ledger.PERMISSION, conn.fingerprint, feature="remote", action=f"relay.{status}")
 
     async def disconnect_all(self, lockdown: bool = True) -> int:
         """Emergency stop: close every session. With lockdown (default) no phone can open a new one until
@@ -697,6 +714,10 @@ class ControlChannelServer:
             self.audit(sec_ledger.DENIED, fingerprint, feature="session", message="lockdown_or_revoked_during_handshake")
             writer.close()
             return
+        if relayed and perms.mode_of(device, "remote") == perms.DENY:
+            self.audit(sec_ledger.DENIED, fingerprint, feature="remote", message="session", mode=perms.DENY)
+            writer.close()
+            return
         # Another phone may have completed its handshake while this one was in progress.
         if await self._refuse_if_busy(device, writer):
             return
@@ -717,9 +738,11 @@ class ControlChannelServer:
             self._notify_connection(conn, True)
             from . import relay_client
 
-            if self.relay is not None:   # tell the phone where to reach us when it is away from this network
+            if self.relay is not None and perms.mode_of(device, "remote") != perms.DENY:
+                # tell the phone where it could reach us when it is away from this network
                 await conn.send("control", "relay.config", {"host": self.relay.host, "port": self.relay.port})
-            elif relay_client.switched_off():   # it may have been away then, and still hold the old address
+            elif relay_client.switched_off() or perms.mode_of(device, "remote") == perms.DENY:
+                # it may have been away when this was switched off, and still hold the old address
                 await conn.send("control", "relay.config", {"host": "", "port": relay_client.DEFAULT_PORT})
             envelope = first
             while True:

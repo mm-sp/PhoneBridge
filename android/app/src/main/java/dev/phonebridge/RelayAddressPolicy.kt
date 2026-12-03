@@ -165,7 +165,8 @@ object RelayDialer {
     }
 
     /** A socket the relay has joined to the PC ("OK"), connected to a validated address. Resolved anew every time. */
-    fun open(host: String, port: Int, room: String, deadline: Deadline, allowPrivate: Boolean = false,
+    fun open(host: String, port: Int, room: String, deadline: Deadline, auth: (String) -> String,
+             allowPrivate: Boolean = false,
              dns: Dns = systemDns, connector: Connector = systemConnector): Socket {
         if (!RelayAddressPolicy.portAllowed(port)) throw IOException("relay address refused (port_range)")
         var failure: IOException? = null
@@ -179,7 +180,7 @@ object RelayDialer {
                 continue
             }
             try {
-                deadline.guard(raw).use { join(raw, room, deadline) }
+                deadline.guard(raw).use { join(raw, room, deadline, auth) }
                 return raw
             } catch (e: Exception) {
                 runCatching { raw.close() }
@@ -189,22 +190,33 @@ object RelayDialer {
         throw failure ?: IOException("couldn't reach the relay")
     }
 
-    private fun join(raw: Socket, room: String, deadline: Deadline) {
+    private val CHALLENGE = Regex("CHALLENGE ([0-9a-f]{32})")
+    private const val MAX_CHALLENGE = 48
+
+    /** Registers for `room` (PBRELAY2): `auth` turns the relay's challenge into the signed AUTH line. */
+    private fun join(raw: Socket, room: String, deadline: Deadline, auth: (String) -> String) {
         raw.tcpNoDelay = true
         raw.keepAlive = true
         val phase = Deadline(deadline.cap(EXCHANGE_MS).toLong())
-        raw.getOutputStream().apply { write("PBRELAY phone $room\n".toByteArray()); flush() }
-        val answer = StringBuilder()
-        while (true) {   // byte by byte: nothing past the newline may be consumed (TLS follows)
-            raw.soTimeout = phase.cap(EXCHANGE_MS)
-            val b = raw.getInputStream().read()
-            if (b < 0) throw IOException("The relay refused the connection")
-            if (b == '\n'.code) break
-            answer.append(b.toChar())
-            if (answer.length >= MAX_REPLY) throw IOException("The relay refused the connection")
+        fun send(line: String) = raw.getOutputStream().run { write(line.toByteArray()); flush() }
+        fun line(max: Int): String {
+            val answer = StringBuilder()
+            while (true) {   // byte by byte: nothing past the newline may be consumed (TLS follows)
+                raw.soTimeout = phase.cap(EXCHANGE_MS)
+                val b = raw.getInputStream().read()
+                if (b < 0) throw IOException("The relay refused the connection")
+                if (b == '\n'.code) return answer.toString()
+                answer.append(b.toChar())
+                if (answer.length >= max) throw IOException("The relay refused the connection")
+            }
         }
-        if (answer.toString() != "OK") {
-            throw IOException(if (answer.toString() == "NOPC") "The PC isn't connected to the relay"
+        send("PBRELAY2 phone $room\n")
+        val nonce = CHALLENGE.matchEntire(line(MAX_CHALLENGE))?.groupValues?.get(1)
+            ?: throw IOException("The relay didn't ask us to prove who we are (an older relay server? update it)")
+        send(auth(nonce))
+        val answer = line(MAX_REPLY)
+        if (answer != "OK") {
+            throw IOException(if (answer == "NOPC") "The PC isn't connected to the relay"
             else "The relay refused the connection")
         }
     }

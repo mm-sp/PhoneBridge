@@ -11,12 +11,14 @@ import asyncio
 import json
 import logging
 import os
+import re
 import socket
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from . import crypto
 from .pairing import PairedDevice
+from .security import permissions
 
 if TYPE_CHECKING:
     from .transport import ControlChannelServer
@@ -86,6 +88,7 @@ class RelayClient:
         self._tasks: dict[str, set[asyncio.Task]] = {}    # room -> slot tasks (parked or serving)
         self._idle: dict[str, int] = {}                   # room -> slots currently parked/connecting
         self._runner: asyncio.Task | None = None
+        self._keys: dict[str, bytes] = {}                 # room -> the pairing key that owns it
 
     def start(self) -> None:
         self._runner = asyncio.ensure_future(self._run())
@@ -99,13 +102,24 @@ class RelayClient:
         self._tasks.clear()
         self._idle.clear()
 
+    def refresh(self) -> None:
+        """Parks or withdraws connections now, after a phone's remote access was switched."""
+        if self._runner is not None:
+            self._runner.cancel()
+            self._runner = asyncio.ensure_future(self._run())
+
     async def _run(self) -> None:
         """Keeps slots parked for every currently paired phone (new pairings are picked up within seconds)."""
         while True:
-            rooms = {crypto.relay_room(d.session_key) for d in PairedDevice.list_all()}
+            rooms = {}
+            for d in PairedDevice.list_all():
+                if permissions.mode_of(d, "remote") == permissions.DENY:
+                    continue   # no parked connection: the relay answers this phone "no PC"
+                rooms[crypto.relay_room(d.session_key)] = d.session_key
+            self._keys = rooms
             for room in rooms:
                 self._topup(room)
-            for room in set(self._tasks) - rooms:          # unpaired phone
+            for room in set(self._tasks) - set(rooms):     # unpaired phone
                 for task in self._tasks.pop(room):
                     task.cancel()
                 self._idle.pop(room, None)
@@ -158,7 +172,13 @@ class RelayClient:
             writer.close()          # also when cancelled (relay turned off), so the relay drops the parked slot
 
     async def _serve(self, room, state, loop, reader, writer, transport, protocol) -> None:
-        writer.write(f"PBRELAY pc {room}\n".encode())
+        writer.write(f"PBRELAY2 pc {room}\n".encode())
+        challenge = (await asyncio.wait_for(reader.readline(), 10)).split()
+        key = self._keys.get(room)
+        if (key is None or len(challenge) != 2 or challenge[0] != b"CHALLENGE"
+                or not re.fullmatch(rb"[0-9a-f]{32}", challenge[1])):
+            raise ConnectionError("the relay did not send a challenge (an older relay server? update it)")
+        writer.write(crypto.relay_auth_line(key, "pc", room, challenge[1].decode()))
         line = await reader.readline()                     # blocks until a phone arrives
         if line.strip() != b"GO":
             raise ConnectionError("relay closed the slot")

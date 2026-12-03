@@ -22,6 +22,9 @@
 | "the PC's Incoming folder is full" | Move or delete files in `~/PhoneBridge-Shared/Incoming` (4 GiB limit). |
 | Clipboard history is empty | It is off until you turn on "Keep history" on the Clipboard tab. |
 | A file sent from the PC is not in the folder that was open | The phone saves received files in `Download/PhoneBridge`. |
-| Phone says "relay address refused" | The relay must be a public address or a public DNS name, on port 443 or 1024-65535. Relays on a home network, VPN or Tailscale address are refused in this version. |
+| Phone says "relay address refused" | The relay needs port 443 or 1024-65535. A home-network, VPN or Tailscale address works only if you chose "Allow, on my private network" on the phone's Security tab. |
+| Away from home the phone never uses the relay | Open the phone's Security tab while connected at home: the PC's relay must be approved there. On the PC check the phone's "Connect from other networks" setting. |
+| "The relay didn't ask us to prove who we are" | The relay server is an older version; update it. |
+| "The PC isn't connected to the relay" | The PC app is closed, asleep or offline, or remote access is denied for this phone. |
 
 Bug reports: see `CONTRIBUTING.md`. Never attach keys, logs with personal data, or `~/.config/phonebridge` contents.

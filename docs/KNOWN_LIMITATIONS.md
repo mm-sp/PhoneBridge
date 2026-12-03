@@ -8,11 +8,13 @@
 - Bluetooth call audio and per-app streaming are experimental.
 - Screen rotation is not synchronised. Screen mirroring needs an unlocked phone and a consent tap each time.
 - The webcam video sink has no automated test.
-- The relay has been tested on loopback only, not across the internet.
+- Remote access is a relay you host yourself, and nothing else: no NAT traversal, no direct remote connection, no
+  hosted service. It has been tested on loopback only, never between two separate networks or on a real phone.
+- The relay port has no TLS and anyone may register their own rooms on your relay (within its limits).
 - Joining the phone's hotspot has never been tried against a real access point.
 - The Android main screen is landscape-only.
 - The Terminal tab is unavailable.
-- Relays with private-network, VPN or Tailscale addresses are refused.
+- A private-network, VPN or Tailscale relay works only if the phone owner approves private addresses for it.
 - PC permissions: any of them can be granted "forever", keyboard and screen included. Docker listing is part of "system
   details". Not yet tried with a real phone.
 - Revocation: a file the owner is sending from the PC continues unless the phone is revoked or disconnected. On the phone,

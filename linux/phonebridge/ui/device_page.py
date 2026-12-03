@@ -360,7 +360,8 @@ class DevicePage(Gtk.ScrolledWindow):
                 title="Use away from home (optional)",
                 description="Run your own relay server (python3 -m phonebridge.relay_server) on a machine both "
                             "devices can reach, and enter its address. The phone then connects through it when it "
-                            "isn't on this network. The relay only sees encrypted bytes.")
+                            "isn't on this network. The relay only sees encrypted bytes. Each phone's owner must approve the "
+                            "address on the phone, and the Security tab can switch it off per phone.")
             cfg = relay_client.load_config()
             self._relay_row = Adw.EntryRow(title="Relay address, e.g. relay.example.com:28200 (empty = off)",
                                            show_apply_button=True, text=f"{cfg[0]}:{cfg[1]}" if cfg else "")

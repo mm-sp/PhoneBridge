@@ -62,12 +62,8 @@ object Crypto {
         return mac.doFinal("phonebridge-discover-v2|$bucket".toByteArray(Charsets.UTF_8)).toHex().take(32)
     }
 
-    /** Room name on a relay server — same as crypto.relay_room(): HMAC(session_key, "phonebridge-relay-v1")[:32 hex]. */
-    fun relayRoom(sessionKey: ByteArray): String {
-        val mac = Mac.getInstance("HmacSHA256")
-        mac.init(SecretKeySpec(sessionKey, "HmacSHA256"))
-        return mac.doFinal("phonebridge-relay-v1".toByteArray(Charsets.UTF_8)).toHex().take(32)
-    }
+    /** Room name on a relay server and the proof of owning it (PROTOCOL.md 1g): see RelayAuth.kt. */
+    fun relayRoom(sessionKey: ByteArray): String = RelayAuth.room(sessionKey)
 
     fun proofMatches(expectedHex: String, given: String?): Boolean =
         given != null && MessageDigest.isEqual(expectedHex.toByteArray(), given.toByteArray())

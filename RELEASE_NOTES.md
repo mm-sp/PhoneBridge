@@ -11,7 +11,7 @@
   - **"Forever" has no time limit and survives restarts:** a lost or compromised paired phone keeps control until you revoke it.
 - **The phone's Terminal tab is unavailable.** The PC refuses every terminal request.
 
-- **Relay:** the phone connects only to a relay with a public address (or a name resolving only to public addresses), on port 443 or 1024-65535. **Relays on a home network, VPN or Tailscale address are refused.**
+- **Remote access needs your approval on the phone, and a new relay protocol.** The PC only proposes its relay; approve it on the phone's Security tab. **Update the relay server too.** Private-network relays can be approved as such. It was tested on loopback only.
 - **Taking access away stops transfers** already running.
 
 ### Fixed

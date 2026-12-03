@@ -103,8 +103,9 @@ Regression tests for all of these: `tests/test_audit_fixes.py` (31), `test_udp_v
   off or running out (within about 5 s for expiry) stop the file transfers resting on it and delete partial uploads. A
   file you yourself are sending to a phone stops only on revoke or "Disconnect all". Not covered yet: video and webcam
   connections are not ended by this mechanism, and the phone app has no equivalent for its own permissions.
-* **Relay address:** the relay is named by the PC, so the phone refuses anything but public addresses on port 443 or
-  1024-65535 and connects exactly the address it checked. There is no on-phone approval of the relay yet, and so no way
+* **Relay:** the PC only proposes one; the phone uses it after its owner approves that host, port and PC, and refuses
+  special-use addresses (private ones unless approved). Both ends sign the relay's challenge, so a room name alone
+  gives no access to it. Traffic stays end to end encrypted and remote sessions get no extra permissions.
   to allow a private one.
 * **Refused file requests** under the shared folder are recorded as `access.denied` with the refusing rule, never the path.
 * **PC capabilities:** system details, shared files, screen view, mouse, keyboard, clipboard reading, applications and
