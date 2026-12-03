@@ -29,6 +29,8 @@ _BUTTONS = {"left": BTN_LEFT, "right": BTN_RIGHT, "middle": BTN_MIDDLE}
 
 
 class PcControl:
+    _control_ended: dict = {}   # fingerprint -> times its control was ended; replaced, never changed in place
+
     def __init__(self, server: ControlChannelServer, loop: asyncio.AbstractEventLoop, clipboard_text) -> None:
         """`clipboard_text()` returns the PC's current clipboard text (GTK thread)."""
         self._server = server
@@ -145,7 +147,10 @@ class PcControl:
             pass
 
     def _on_permission_change(self, device, feature: str, mode: str) -> None:
-        """Turning remote control off (Device page, Security page, the banner's Revoke) ends live sessions at once."""
+        """Turning remote control off (Device page, Security page, the banner's Revoke) ends live sessions at once;
+        so does denying "files" or "photos" for what the phone is sending."""
+        if feature in ("files", "photos") and mode == permissions.DENY:
+            self._loop.call_soon_threadsafe(self._cancel_transfers, device.fingerprint, feature)
         if feature == "remote_control" and mode == permissions.DENY:
             self._gate_cache.pop(device.fingerprint, None)
             # The owner just switched it off: the phone may not immediately raise a new prompt.
@@ -155,9 +160,18 @@ class PcControl:
 
     CONTROL_ENDED = "PC control was switched off or timed out on the PC, so its screen is no longer shown"
 
+    def _cancel_transfers(self, fingerprint: str, kind: str) -> None:
+        stopped = file_transfer.revoke_transfers(fingerprint, kind)
+        conn = self._server.get_connection(fingerprint) if stopped else None
+        if conn is not None:
+            for tid in stopped:
+                spawn(conn.send("control", "file.cancel", {"transfer_id": tid}))
+
     def _revoke_live_sessions(self, fingerprint: str, tell_phone: bool = True) -> None:
         """Control was switched off or timed out: end the screen view now, and say so (the phone would otherwise stay on
-        a frozen picture of the PC)."""
+        a frozen picture of the PC). Files it is fetching from this PC stop too."""
+        self._control_ended = {**self._control_ended, fingerprint: self._control_ended.get(fingerprint, 0) + 1}
+        self._cancel_transfers(fingerprint, "pc_control")
         conn = self._stream_conn
         if conn is not None and conn.fingerprint == fingerprint:
             if tell_phone:
@@ -177,6 +191,7 @@ class PcControl:
                     PairedDevice.update(d.fingerprint, allow_pc_control=False, pc_control_until=None)
                     self._gate_cache.pop(d.fingerprint, None)
                     self._server.audit(sec_ledger.PERMISSION, d.fingerprint, feature="remote_control", action="pc_control.expired")
+                    self._revoke_live_sessions(d.fingerprint)
         except Exception:  # noqa: BLE001 - housekeeping must never stop the sweep
             log.exception("expiry sweep failed")
         live = [self._stream_conn.fingerprint] if self._stream_conn else []
@@ -310,6 +325,7 @@ class PcControl:
 
     async def _on_files_get(self, conn: DeviceConnection, env) -> None:
         rel = str(env.payload.get("path", "")).lstrip("/")
+        ended_before = self._control_ended.get(conn.fingerprint, 0)
         try:
             opened = await self._off_thread(self._open_shared, rel)
         except (OSError, ValueError) as exc:
@@ -322,7 +338,12 @@ class PcControl:
         # stay free to read the phone's file.accept / file.reject.
         async def go() -> None:
             try:
-                await file_transfer.send_file(conn, path, extra_offer_fields={"from_pc": True}, opened=opened)
+                # Control may have ended while the file was being opened. Nothing awaits between this and the transfer
+                # being registered, after which ending control stops it.
+                if self._control_ended.get(conn.fingerprint, 0) != ended_before:
+                    raise file_transfer.TransferError(file_transfer.REVOKED_REASON)
+                await file_transfer.send_file(conn, path, extra_offer_fields={"from_pc": True}, opened=opened,
+                                              grant="pc_control")
             except Exception as exc:  # noqa: BLE001
                 await conn.send("control", "pc.status", {"message": f"Couldn't send {path.name}: {exc}"})
             finally:

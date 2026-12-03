@@ -10,6 +10,8 @@
   - **"Forever" has no time limit and survives restarts:** a lost or compromised paired phone keeps control until you revoke it.
 - **The phone's Terminal tab is unavailable.** The PC refuses every terminal request.
 
+- **Taking access away stops transfers** already running.
+
 ### Fixed
 - **Permissions:** Deny and refused "Ask" prompts now also stop data being sent, in both directions, for messages, calls, notifications, clipboard and screen or camera streaming. The PC says which permission caused a refusal.
 - **Pairing:** closing the "Pair a device" dialog ends pairing. Pairing a phone again keeps the working pairing unless the new one completes.

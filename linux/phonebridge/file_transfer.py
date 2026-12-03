@@ -63,6 +63,7 @@ class _Outbound:
     cancelled: bool = False
     writer: object = None   # the data connection, so a cancel can close it
     opened: object = None   # a shared_files.OpenedFile: served from its descriptor, the path is never opened again
+    grant: str = ""         # "pc_control" for a file the phone fetched from this PC: it ends when that grant ends
     started: asyncio.Future = field(default_factory=lambda: asyncio.get_running_loop().create_future())
     done: asyncio.Future = field(default_factory=lambda: asyncio.get_running_loop().create_future())
 
@@ -152,13 +153,9 @@ _QUOTA_REASON = "the PC's Incoming folder is full: move or delete files there"
 _SPACE_REASON = "not enough free space on the PC"
 
 
-async def cancel_transfer(conn, tid: str, notify: bool = True) -> bool:
-    """Cancels a running transfer in either direction: stops the stream, closes the data connection, deletes the partial
-    download and (if `notify`) tells the other side. Returns False if there was no such transfer."""
-    out, inb = _OUT.get(tid), _IN.get(tid)
+def _stop(out, inb, reason: str) -> None:
+    """Ends a transfer now: no further byte is sent or saved, and a partial download is deleted."""
     target = out or inb
-    if target is None or target.device_fp != conn.fingerprint:
-        return False
     target.cancelled = True
     if target.writer is not None:
         try:
@@ -171,14 +168,46 @@ async def cancel_transfer(conn, tid: str, notify: bool = True) -> bool:
     if inb is not None:
         inb.part_path.unlink(missing_ok=True)
         if not inb.done.done():
-            inb.done.set_exception(TransferError("cancelled"))
+            inb.done.set_exception(TransferError(reason))
     if out is not None and not out.done.done():
-        out.done.set_exception(TransferError("cancelled"))
+        out.done.set_exception(TransferError(reason))
         if not out.started.done():   # not accepted yet: send_file is waiting on this and must end now, not at the timeout
             out.done.exception()     # nobody will await `done`, so mark its error as seen
-            out.started.set_exception(TransferError("cancelled"))
-    if not out and not inb:
+            out.started.set_exception(TransferError(reason))
+
+
+REVOKED_REASON = "access was revoked on the PC"
+
+
+def revoke_transfers(fingerprint: str | None = None, kind: str | None = None) -> list[str]:
+    """Stops running transfers when the access they rest on is taken away; call on the server's event loop.
+    `fingerprint` None means every phone. `kind` None ends everything (revoke, "Disconnect all"); "files" or "photos"
+    ends what the phone is sending under that permission; "pc_control" ends what it is fetching from this PC.
+    A file the PC's owner is sending to the phone ends only with `kind` None. Returns the transfer ids."""
+    stopped = []
+    for table in (_OUT, _IN):
+        for tid, t in list(table.items()):
+            if (fingerprint is not None and t.device_fp != fingerprint) or t.done.done():
+                continue
+            if kind == "pc_control":
+                if table is not _OUT or t.grant != kind:
+                    continue
+            elif kind is not None:
+                if table is not _IN or ("photos" if t.payload.get("photo_id") else "files") != kind:
+                    continue
+            _stop(t if table is _OUT else None, t if table is _IN else None, REVOKED_REASON)
+            stopped.append(tid)
+    return stopped
+
+
+async def cancel_transfer(conn, tid: str, notify: bool = True) -> bool:
+    """Cancels a running transfer in either direction: stops the stream, closes the data connection, deletes the partial
+    download and (if `notify`) tells the other side. Returns False if there was no such transfer."""
+    out, inb = _OUT.get(tid), _IN.get(tid)
+    target = out or inb
+    if target is None or target.device_fp != conn.fingerprint:
         return False
+    _stop(out, inb, "cancelled")
     if notify:
         try:
             await conn.send("control", "file.cancel", {"transfer_id": tid})
@@ -255,14 +284,15 @@ async def _send_outgoing(writer: asyncio.StreamWriter, cipher: crypto.SessionCip
 
 
 async def send_file(conn: DeviceConnection, path: Path, on_progress=None, extra_offer_fields: dict | None = None,
-                    on_offer=None, opened: "shared_files.OpenedFile | None" = None) -> None:
+                    on_offer=None, opened: "shared_files.OpenedFile | None" = None, grant: str = "") -> None:
     """Offers `path` to the phone and returns once the phone has stored it and the hash matched.
     With `opened`, the content comes from that descriptor and `path` only supplies the file's name.
     Raises TransferError if the phone rejects it or never connects for the data."""
     size = opened.size if opened is not None else path.stat().st_size
     transfer_id = uuid.uuid4().hex
     mime = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
-    out = _Outbound(path=path, size=size, device_fp=conn.fingerprint, on_progress=on_progress, opened=opened)
+    out = _Outbound(path=path, size=size, device_fp=conn.fingerprint, on_progress=on_progress, opened=opened,
+                    grant=grant)
     _OUT[transfer_id] = out
     offer = {"transfer_id": transfer_id, "filename": path.name, "size": size, "mime": mime,
              "resume_key": resume_key(path) if opened is None else _key_for(path.name, size, opened.mtime_ns),
@@ -532,8 +562,12 @@ async def _stream_inbound(inb: _Inbound, reader, writer, cipher) -> None:
                     raise
                 check_at = received + RECHECK_BYTES
         trailer = await _read_incoming(reader, cipher)
+    if inb.cancelled:   # revoked or cancelled after the last chunk: nothing is saved
+        raise TransferError("cancelled")
     ok = trailer == HASH_PREFIX + digest.hexdigest().encode()
     await _write_frame(writer, cipher, b"OK" if ok else b"BAD")
+    if inb.cancelled:
+        raise TransferError("cancelled")
     if not ok:
         inb.part_path.unlink(missing_ok=True)  # corrupt: don't resume from garbage
         raise TransferError("checksum mismatch")

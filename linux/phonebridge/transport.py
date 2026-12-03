@@ -323,9 +323,10 @@ class ControlChannelServer:
 
     async def revoke(self, fingerprint: str, reason: str = "user") -> bool:
         """Forget a phone: delete its pairing + session key and drop any live connection."""
-        from . import pairing
+        from . import file_transfer, pairing
 
         existed = pairing.forget_device(fingerprint)
+        file_transfer.revoke_transfers(fingerprint)   # their data connections are separate from the session
         conn = self._connections.pop(fingerprint, None)
         if conn is not None:
             await conn.end_session("revoked")
@@ -338,6 +339,9 @@ class ControlChannelServer:
         lift_lockdown() — pairings are kept, so this is reversible; use revoke() to remove a phone for good."""
         conns = list(self._connections.values())
         self.locked_down = lockdown
+        from . import file_transfer
+
+        file_transfer.revoke_transfers()
         self._connections.clear()
         await asyncio.gather(*(c.end_session("disconnect_all") for c in conns))
         for conn in conns:
