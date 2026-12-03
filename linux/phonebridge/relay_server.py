@@ -159,7 +159,10 @@ class RelayServer:
             return
         slots = self._rooms.setdefault(room, deque())
         while len(slots) >= MAX_SLOTS_PER_ROOM:
-            slots.popleft().writer.close()
+            oldest = slots.popleft()
+            oldest.writer.close()
+            if not oldest.finished.done():   # or its task waits for ever and stays counted against its address
+                oldest.finished.set_result(None)
         slots.append(slot)
         try:
             while not slot.finished.done():   # stays parked until a phone takes it or it dies
