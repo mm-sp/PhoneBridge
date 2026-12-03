@@ -1,4 +1,23 @@
-# Release readiness report - 1.4.0
+# Release readiness
+
+## 1.5.0 (unreleased), 3 December 2026
+
+| Check (run on the development machine) | Result |
+|---|---|
+| PC test suite, strict, 74 files, including the JVM-compiled Kotlin tests | 2165 passed, 0 failed |
+| Protocol fuzzer, six seeds of 45 s | no failures |
+| `gradle :app:lintDebug` | 0 errors, 46 warnings |
+| `gradle :app:assembleDebug :app:assembleRelease` | succeed; the release APK was built **unsigned**, only to prove R8 works |
+| Phone or tablet | **none of the 1.5.0 changes since the sprint started has been run on a device** |
+| Two separate networks | **not tested**; the relay was exercised on loopback only |
+
+**Verdict: not ready to release.** Needed first: a device test of both apps (permissions, revocation, hotspot, screen
+sync, remote access), a relay test between two real networks, a signed build with its checks, and the owner's approval.
+No independent security audit has been done.
+
+---
+
+# Historical: release readiness report - 1.4.0
 
 Last updated 2026-11-19 (documentation correction pass). Everything in "Verified" was run on this machine; the rest is explicitly not done.
 

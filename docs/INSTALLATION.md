@@ -34,3 +34,18 @@ From 1.4.0 to 1.5.0: put files the phone should be able to download in `~/PhoneB
 history on again if you want it; check that any relay you use has a public address.
 
 Install the new APK over the old one (same signing key required). Upgrade the PC app and the phone app together: older protocol versions are not compatible.
+
+## Using it from another network (optional, self-hosted relay)
+
+On one network or over USB nothing extra is needed. From elsewhere you need a relay **that you run**; the project hosts
+none, and there is no direct connection through NAT.
+
+1. On a machine both devices can reach (public server or your VPN), with this repository's `linux/` folder:
+   `python3 -m phonebridge.relay_server` (port 28200). Allow only that port to it. Don't forward ports to the PC.
+2. In the PC app, Device tab, enter its address. Stay connected to the phone while you do.
+3. On the phone, Security tab, "Remote access": check the address and press Allow (a home-network, VPN or Tailscale
+   address needs "Allow, on my private network").
+4. To stop: "Remove remote access" on the phone, or deny "Connect from other networks" for the phone on the PC.
+
+The relay cannot read the traffic; it sees addresses, times and sizes. Limits and protocol: `protocol/PROTOCOL.md` 1g.
+
