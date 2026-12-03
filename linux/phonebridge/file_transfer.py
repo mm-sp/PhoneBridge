@@ -681,22 +681,27 @@ def on_denied(conn, envelope) -> None:
 
 # Files the phone-side file-manager mount asked for (files.get -> source_path): they are saved in the
 # mount's cache instead of Downloads, and the waiting reader is released when they arrive.
-_FETCHES: dict[str, tuple[Path, "asyncio.Future"]] = {}
+# Keyed by (phone it was asked of, path): another phone can neither answer nor fail it.
+_FETCHES: dict[tuple[str, str], tuple[Path, "asyncio.Future"]] = {}
 
 
-def expect_fetch(source_path: str, cache_dir: Path) -> "asyncio.Future":
+def _fetch_key(payload: dict) -> tuple[str, str]:
+    return str(payload.get("_fingerprint", "")), str(payload.get("source_path", ""))
+
+
+def expect_fetch(fingerprint: str, source_path: str, cache_dir: Path) -> "asyncio.Future":
     """Call on the server's event loop before sending files.get; the future resolves to the saved Path."""
     fut = asyncio.get_running_loop().create_future()
-    _FETCHES[source_path] = (cache_dir, fut)
+    _FETCHES[(fingerprint, source_path)] = (cache_dir, fut)
     return fut
 
 
-def cancel_fetch(source_path: str) -> None:
-    _FETCHES.pop(source_path, None)
+def cancel_fetch(fingerprint: str, source_path: str) -> None:
+    _FETCHES.pop((fingerprint, source_path), None)
 
 
 def _fail_fetch(payload: dict, reason: str) -> None:
-    pending = _FETCHES.pop(str(payload.get("source_path", "")), None)
+    pending = _FETCHES.pop(_fetch_key(payload), None)
     if pending is not None and not pending[1].done():
         pending[1].set_exception(TransferError(reason))
 
@@ -706,8 +711,8 @@ def _fail_unoffered_fetches(fingerprint: str) -> None:
     arriving has its own data connection and reports itself."""
     arriving = {str(i.payload.get("source_path", "")) for i in _IN.values()
                 if i.device_fp == fingerprint and not i.done.done()}
-    for source_path in [p for p in _FETCHES if p not in arriving]:
-        _fail_fetch({"source_path": source_path}, "the connection to the phone was lost")
+    for fp, source_path in [k for k in _FETCHES if k[0] == fingerprint and k[1] not in arriving]:
+        _fail_fetch({"_fingerprint": fp, "source_path": source_path}, "the connection to the phone was lost")
 
 
 def register(server, dest_dir_for, on_progress_for=None, on_done=None, on_failed=None) -> None:
@@ -716,7 +721,7 @@ def register(server, dest_dir_for, on_progress_for=None, on_done=None, on_failed
     on_failed(payload, reason) for an incoming file that won't arrive."""
 
     def done(path, size, payload) -> None:
-        pending = _FETCHES.pop(str(payload.get("source_path", "")), None)
+        pending = _FETCHES.pop(_fetch_key(payload), None)
         if pending is not None:
             if not pending[1].done():
                 pending[1].set_result(path)
@@ -731,7 +736,7 @@ def register(server, dest_dir_for, on_progress_for=None, on_done=None, on_failed
         if field is not None:   # before anything else reads it (the folder, the progress row)
             await _refuse_malformed(conn, payload, field, on_failed)
             return
-        routed = _FETCHES.get(str(payload.get("source_path", "")))
+        routed = _FETCHES.get(_fetch_key(payload))
         await accept_offer(conn, envelope, routed[0] if routed else dest_dir_for(payload),
                            on_progress=None if routed else (on_progress_for(payload) if on_progress_for else None),
                            on_done=done, on_failed=None if routed else on_failed)
@@ -745,11 +750,11 @@ def register(server, dest_dir_for, on_progress_for=None, on_done=None, on_failed
     async def denied(conn, envelope) -> None:
         on_denied(conn, envelope)
 
-    async def error(_conn, envelope) -> None:
+    async def error(conn, envelope) -> None:
         # The phone couldn't send a file the mounted folder is waiting for (files.get): end that wait now.
         p = envelope.payload
         if p.get("source_path"):
-            _fail_fetch(p, str(p.get("message") or "the phone couldn't send the file"))
+            _fail_fetch({**p, "_fingerprint": conn.fingerprint}, str(p.get("message") or "the phone couldn't send the file"))
 
     # Both ends of a link matter: a phone that reconnects before the PC noticed is only announced as "connected".
     server.on_connection_change(lambda conn, _connected: _fail_unoffered_fetches(conn.fingerprint))

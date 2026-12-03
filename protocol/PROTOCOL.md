@@ -589,4 +589,8 @@ display. Envelope `payload` of `sync.command`: `{cmd, session_id, command_id, ts
 `ts` integer ms, `origin` `user|auto`); reply `sync.ack {command_id, ok, result, reason}`. Commands: `OPEN_PHONE_BRIDGE`,
 `OPEN_PHONE_BRIDGE_VIEWER`, `START_MIRRORING`, `STOP_MIRRORING`, `DISPLAY_OFF`, `DISPLAY_ON`, `MIRROR_READY`, `CONNECTION_STATUS`.
 Receivers validate cmd allow-list per direction, argument schema, freshness (±5 min), `command_id` uniqueness and session
-binding; `sync.*` is governed by the **screen** permission. Full description: `docs/SCREEN_SYNC.md`.
+binding; `sync.*` is governed by the **screen** permission. The phone does not use `origin` to decide what a command may
+do: app sync off refuses `START_MIRRORING`; Smart Screen Mode "disabled" or automatic screen-off off refuses
+`DISPLAY_OFF` unless the owner asked on the phone within 15 s. `STOP_MIRRORING`, `DISPLAY_ON`, `mirror.stop` and
+`webcam.stop` need no permission, and the first two no matching session label. A PC authorised for USB debugging can
+still blank the screen itself. Full description: `docs/SCREEN_SYNC.md`.

@@ -511,7 +511,7 @@ async def main_async() -> int:
                                         "source_path": "/DCIM/mounted.bin"})
 
     cache = work / "mount-cache"
-    file_transfer.expect_fetch("/DCIM/mounted.bin", cache)
+    file_transfer.expect_fetch(device.fingerprint, "/DCIM/mounted.bin", cache)
     await offer_fetch("m" * 32)
     await asyncio.wait_for(phone.recv(), 5)
     r1, w1 = await phone.data_connection("m" * 32, 0)
@@ -521,7 +521,7 @@ async def main_async() -> int:
     await asyncio.sleep(0.3)
     await phone.connect()
     await asyncio.sleep(0.3)
-    waiting = file_transfer.expect_fetch("/DCIM/mounted.bin", cache)   # the file is asked for again
+    waiting = file_transfer.expect_fetch(device.fingerprint, "/DCIM/mounted.bin", cache)   # the file is asked for again
     await offer_fetch("n" * 32)
     await asyncio.wait_for(phone.recv(), 5)
     await asyncio.sleep(0.3)
@@ -535,8 +535,19 @@ async def main_async() -> int:
     check("…who gets the whole file from the retry", waiting.done() and waiting.exception() is None
           and waiting.result().read_bytes() == twice)
 
+    print("7g2. a fetch belongs to the phone it was asked of")
+    other = file_transfer.expect_fetch("f" * len(device.fingerprint), "/DCIM/locked.bin", cache)
+    mine = file_transfer.expect_fetch(device.fingerprint, "/DCIM/locked.bin", cache)
+    await phone.send("error", {"message": "no", "source_path": "/DCIM/locked.bin", "_fingerprint": "f" * len(device.fingerprint)})
+    await asyncio.wait({mine}, timeout=5)
+    check("a phone's error ends only its own wait, whatever it claims", mine.done() and not other.done())
+    mine.exception()
+    file_transfer._fail_unoffered_fetches(device.fingerprint)
+    check("losing one phone's link leaves another's request alone", not other.done())
+    file_transfer.cancel_fetch("f" * len(device.fingerprint), "/DCIM/locked.bin")
+
     print("7h. the phone can't send a file the mounted folder is waiting for")
-    waiting = file_transfer.expect_fetch("/DCIM/locked.bin", cache)
+    waiting = file_transfer.expect_fetch(device.fingerprint, "/DCIM/locked.bin", cache)
     await phone.send("error", {"message": "something unrelated"})
     await phone.send("error", {"message": "locked.bin is not a file", "source_path": "/DCIM/locked.bin"})
     await asyncio.wait({waiting}, timeout=5)
@@ -544,8 +555,8 @@ async def main_async() -> int:
           waiting.done() and str(waiting.exception()) == "locked.bin is not a file")
     print("7i. the link drops before the phone has offered a file the mounted folder is waiting for")
     for how in ("dropped", "replaced"):
-        waiting = file_transfer.expect_fetch(f"/DCIM/{how}.bin", cache)
-        offered = file_transfer.expect_fetch("/DCIM/running.bin", cache)
+        waiting = file_transfer.expect_fetch(device.fingerprint, f"/DCIM/{how}.bin", cache)
+        offered = file_transfer.expect_fetch(device.fingerprint, "/DCIM/running.bin", cache)
         tid_r = ("r" if how == "dropped" else "s") * 32
         await phone.send("file.offer", {"transfer_id": tid_r, "filename": "running.bin", "size": len(twice), "mime": "x/y",
                                         "resume_key": "run" + how, "data_conn": True, "source_path": "/DCIM/running.bin"})

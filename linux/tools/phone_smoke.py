@@ -139,12 +139,12 @@ class Smoke:
             return
         entry = files[0]
         rel = f"Download/{entry['name']}"
-        fut = file_transfer.expect_fetch(rel, self.workdir)
+        fut = file_transfer.expect_fetch(self.conn.fingerprint, rel, self.workdir)
         try:
             await self.conn.send("control", "files.get", {"path": rel})
             got = await asyncio.wait_for(fut, 120)
         finally:
-            file_transfer.cancel_fetch(rel)
+            file_transfer.cancel_fetch(self.conn.fingerprint, rel)
         ok = got.stat().st_size == entry["size"]
         if ok and self.adb is not None:
             theirs = self.adb_sh("shell", f"sha256sum '/sdcard/{rel}'").split()[:1]

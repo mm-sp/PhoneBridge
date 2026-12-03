@@ -1,6 +1,7 @@
 # Changelog
 
 ## 1.5.0 - unreleased
+- **Fixed:** a file the PC asked a phone for (mounted phone folder) is matched to that phone, not only to the path, so another phone can't answer or cancel it.
 - **Fixed, security (screen sync):** the phone no longer lets the PC override "Smart Screen Mode: disabled" or app sync by claiming a command came from the user, and the "Automatic screen-off" switch now has an effect. Stop and screen-on are always accepted, also when screen access is denied.
 - **Changed, security (hotspot):** the phone asks every time before starting its hotspot for the PC (new "Hotspot" permission), sends the network name and password only to the connection that asked, and stops it on Deny, "Disconnect now" or unpairing. An unknown request no longer returns them. The PC shows the password only in the dialog for a start you asked for.
 - **Changed, security (relay):** new registration protocol `PBRELAY2`: PC and phone sign the relay's challenge, and the relay limits connections, rate, idle time and bytes. The phone uses a relay only after you approve it there (it can be a private-network one if you say so); relays saved by earlier versions are discarded. The PC can deny remote access per phone. Update relay server, PC and phone together.

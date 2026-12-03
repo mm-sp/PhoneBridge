@@ -74,13 +74,13 @@ class ServerBackend:
         from . import file_transfer
 
         async def go() -> Path:
-            fut = file_transfer.expect_fetch(path, cache_dir)
+            fut = file_transfer.expect_fetch(self._fp, path, cache_dir)
             try:
                 if not await self._server.send(self._fp, "control", "files.get", {"path": path}):
                     raise OSError(errno.ENOTCONN, "phone not connected")
                 return await asyncio.wait_for(fut, FETCH_TIMEOUT)
             finally:
-                file_transfer.cancel_fetch(path)
+                file_transfer.cancel_fetch(self._fp, path)
 
         return self._wait(go(), FETCH_TIMEOUT + 5)
 
