@@ -323,6 +323,18 @@ def forget_device(fingerprint: str) -> bool:
     return existed
 
 
+def keep_restrictions(device: PairedDevice) -> None:
+    """Pairing a phone again must not undo what its owner took away: every Deny or Ask set for an earlier pairing of the
+    same name carries over (the stricter one wins). Nothing that allows is carried, and no PC permission."""
+    rank = {"allow": 0, "ask": 1, "deny": 2}
+    for other in PairedDevice.list_all():
+        if other.name != device.name or other.fingerprint == device.fingerprint:
+            continue
+        for feature, mode in other.permissions.items():
+            if rank.get(mode, 0) > rank.get(device.permissions.get(feature), 0):
+                device.permissions[feature] = mode
+
+
 def remove_stale_pairings(keep: PairedDevice) -> list[str]:
     """Re-pairing the same phone creates a new key/fingerprint; the old record can never
     connect again, so drop records with the same phone name. Returns removed fingerprints."""
@@ -456,6 +468,7 @@ class PendingPairing:
         device = PairedDevice(fingerprint=fp, name=phone_name, session_key=session_key,
                               platform=platform if platform in PLATFORMS else "android",
                               pc_pub_acked=pc_identity().public_b64)   # lan_info hands the phone this key right away
+        keep_restrictions(device)
         device.save()
         # An earlier pairing of this phone stays until the caller has the phone's identity key (remove_stale_pairings):
         # an attempt that fails or is cancelled on the phone must leave the working pairing alone.

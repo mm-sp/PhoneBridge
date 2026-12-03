@@ -1,6 +1,7 @@
 # Changelog
 
 ## 1.5.0 - unreleased
+- **Fixed, security:** pairing a phone again no longer resets what you had set to Deny or Ask on the PC back to Allow. Allows and PC permissions are not carried over. Phones are matched by name, as before.
 - **Fixed (relay server):** a parked connection pushed out by the per-room limit was never released and stayed counted against its address, which could in time get that address refused until the relay restarted. Update the relay.
 - The pairing dialog on the PC no longer says a paired phone can see this PC's files and screen and control it: those are separate permissions, off until you allow them.
 - **Changed, security (hotspot, PC):** the "Phone hotspot is on" dialog no longer shows the password. "Join from this PC" makes a temporary Wi-Fi connection that NetworkManager keeps in memory only, and PhoneBridge removes exactly that connection when the hotspot is stopped or goes away, the phone stays gone for a minute, joining fails or the app quits (after a crash: at the next start). A "PhoneBridge hotspot" connection saved by an earlier version is not touched; remove it in your network settings.
