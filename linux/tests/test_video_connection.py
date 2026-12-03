@@ -130,6 +130,36 @@ async def main_async() -> int:
     check("allowing it again resumes the same video connection", await send_frame(b"allowed"))
     del received_frames[3:]
 
+    print("3c. withdrawing the screen closes the video connection and tells the phone to stop capturing")
+    server.get_connection(device.fingerprint).granted.add("screen")
+    await server.withdraw(device.fingerprint, "screen")
+    check("the video connection is closed", await asyncio.wait_for(video_reader.read(1), 3) == b"")
+    check("…the earlier \"yes\" is forgotten", "screen" not in server.get_connection(device.fingerprint).granted)
+    told = []
+    while len(told) < 2:
+        n = crypto.unpack_frame_len(await asyncio.wait_for(control_reader.readexactly(4), 3))
+        env = Envelope.from_json(session.cipher.decrypt(await control_reader.readexactly(n)))
+        if env.type in ("mirror.stop", "webcam.stop"):
+            told.append(env.type)
+    check("…and the phone is told to stop both", told == ["mirror.stop", "webcam.stop"])
+    video_reader, video_writer = await open_tls(real_port)
+    video_writer.write((device.fingerprint + ":video\n").encode("utf-8"))
+    await video_writer.drain()
+    await asyncio.sleep(0.2)
+    check("a new video connection works once the screen is allowed", await send_frame(b"again"))
+    await server.disconnect_all(False)
+    check("\"Disconnect all\" closes the video connection too", await asyncio.wait_for(video_reader.read(1), 3) == b"")
+    del received_frames[3:]
+    control_reader, control_writer = await open_tls(real_port)
+    session = await phone_connect(control_reader, control_writer, device.fingerprint, session_key, ident,
+                                  server.cert_fingerprint)
+    cipher = session.data_cipher("video")
+    video_reader, video_writer = await open_tls(real_port)
+    video_writer.write((device.fingerprint + ":video\n").encode("utf-8"))
+    await video_writer.drain()
+    await asyncio.sleep(0.2)
+    server.set_video_sink(device.fingerprint, lambda frame: received_frames.append(frame))
+
     print("4. clearing the sink stops delivery without breaking the connection")
     server.set_video_sink(device.fingerprint, None)
     blob = cipher.encrypt(os.urandom(30))

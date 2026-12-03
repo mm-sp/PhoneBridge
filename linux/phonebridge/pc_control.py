@@ -206,6 +206,8 @@ class PcControl:
         fp = device.fingerprint
         if feature in ("files", "photos") and mode == permissions.DENY:
             self._loop.call_soon_threadsafe(self._cancel_transfers, fp, feature)
+        if mode == permissions.DENY and feature not in PC_CAPS and feature != permissions.ALL_PC:
+            self._loop.call_soon_threadsafe(lambda: spawn(self._server.withdraw(fp, feature)))
         caps = tuple(PC_CAPS) if feature == permissions.ALL_PC else (feature,) if feature in PC_CAPS else ()
         if not caps:
             return

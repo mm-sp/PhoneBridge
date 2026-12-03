@@ -48,6 +48,10 @@ object Transfer {
     private val cancelled: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
     private val active = java.util.concurrent.ConcurrentHashMap<String, Connection>()
 
+    /** Transfers by the access they rest on: "files" and "photos" are the PC's permissions, "own" is a file the phone's
+     *  user picked, which only ending the link takes back. */
+    val revocations = Revocations()
+
     /** Stops a running transfer in either direction; the partial download is deleted by the receiving loop. */
     fun cancel(id: String, notifyPc: BridgeService? = null) {
         if (id.isEmpty()) return
@@ -87,20 +91,28 @@ object Transfer {
     /** Sends one file to the PC; throws IOException if the PC rejects it or the transfer fails. */
     fun send(svc: BridgeService, input: InputStream, filename: String, size: Long, mime: String,
              extra: JSONObject? = null, mtime: Long = 0) {
+        // Taken before waiting for a free place: what is withdrawn meanwhile must not start.
+        val ticket = revocations.open(
+            if (extra?.has("photo_id") == true) "photos" else if (extra?.has("source_path") == true) "files" else "own")
         try {
-            sending.acquire()
-        } catch (e: InterruptedException) {
-            input.close()
-            throw java.io.IOException("cancelled")
-        }
-        try {
-            offerAndSend(svc, input, filename, size, mime, extra, mtime)
+            try {
+                sending.acquire()
+            } catch (e: InterruptedException) {
+                input.close()
+                throw java.io.IOException("cancelled")
+            }
+            try {
+                if (!ticket.alive) { input.close(); throw java.io.IOException("access was withdrawn on the phone") }
+                offerAndSend(svc, ticket, input, filename, size, mime, extra, mtime)
+            } finally {
+                sending.release()
+            }
         } finally {
-            sending.release()
+            ticket.done()
         }
     }
 
-    private fun offerAndSend(svc: BridgeService, input: InputStream, filename: String, size: Long, mime: String,
+    private fun offerAndSend(svc: BridgeService, ticket: Revocations.Ticket, input: InputStream, filename: String, size: Long, mime: String,
                              extra: JSONObject?, mtime: Long) {
         val c = svc.connection()
         val pc = Store.load(svc)
@@ -112,6 +124,7 @@ object Transfer {
         val answer = offers.open(id, c)
         try {
             c.send("file.offer", offer)
+            ticket.bind { cancel(id, svc) }
             val ans = try {
                 answer.get(120, java.util.concurrent.TimeUnit.SECONDS)
             } catch (e: java.util.concurrent.TimeoutException) {
@@ -292,6 +305,8 @@ object Files {
         if (size > destDir.usableSpace - reserve || size > Transfer.partDir(svc).usableSpace - reserve) {
             reject("not enough free space on the phone"); return
         }
+        val ticket = Transfer.revocations.open("files")
+        ticket.bind { Transfer.cancel(tid, svc) }
         val parts = Transfer.parts
         val claimed = parts.claim(Transfer.partDir(svc), offer.optString("resume_key"), tid,
             svc.connection()?.session?.sessionId ?: "")
@@ -301,58 +316,62 @@ object Files {
         var offset = if (part.exists()) part.length() else 0L
         if (offset >= size) { part.delete(); offset = 0L }
 
-        var dest: File? = null
-        svc.holdWake()
         try {
-            val dc = Connection.open(pc, ident = "${pc.fingerprint}:file:$tid:$offset\n", dataLabel = "file|$tid")
-            Transfer.register(tid, dc)
+            var dest: File? = null
+            svc.holdWake()
             try {
-                dc.sendRaw(("PBFILE:$tid").toByteArray())
-                val md = java.security.MessageDigest.getInstance("SHA-256")
-                if (offset > 0) part.inputStream().use { ins ->
-                    val buf = ByteArray(1 shl 20)
-                    while (true) { val n = ins.read(buf); if (n < 0) break; md.update(buf, 0, n) }
-                }
-                var received = offset
-                java.io.FileOutputStream(part, true).use { out ->
-                    while (received < size) {
-                        val chunk = dc.recvRaw()
-                        if (Transfer.isCancelled(tid)) throw java.io.IOException("cancelled")
-                        if (received + chunk.size > size) throw java.io.IOException("PC sent more than it offered")
-                        md.update(chunk)
-                        parts.whileHeld(claim) { out.write(chunk) }
-                        received += chunk.size
+                val dc = Connection.open(pc, ident = "${pc.fingerprint}:file:$tid:$offset\n", dataLabel = "file|$tid")
+                Transfer.register(tid, dc)
+                try {
+                    dc.sendRaw(("PBFILE:$tid").toByteArray())
+                    val md = java.security.MessageDigest.getInstance("SHA-256")
+                    if (offset > 0) part.inputStream().use { ins ->
+                        val buf = ByteArray(1 shl 20)
+                        while (true) { val n = ins.read(buf); if (n < 0) break; md.update(buf, 0, n) }
                     }
-                }
-                val ok = String(dc.recvRaw()) == "SHA256:" + Transfer.hex(md.digest())
-                dc.sendRaw((if (ok) "OK" else "BAD").toByteArray())
-                if (!ok) { parts.whileHeld(claim) { part.delete() }; throw java.io.IOException("checksum mismatch") }
-            } finally { dc.close() }
-            // The partial is app-private, so moving it into the shared folder is a copy; only then is it removed.
-            val verified = parts.seal(claim)
-            dest = try {
-                PartFiles.saveCopy(verified, destDir, name)
+                    var received = offset
+                    java.io.FileOutputStream(part, true).use { out ->
+                        while (received < size) {
+                            val chunk = dc.recvRaw()
+                            if (Transfer.isCancelled(tid)) throw java.io.IOException("cancelled")
+                            if (received + chunk.size > size) throw java.io.IOException("PC sent more than it offered")
+                            md.update(chunk)
+                            parts.whileHeld(claim) { out.write(chunk) }
+                            received += chunk.size
+                        }
+                    }
+                    val ok = String(dc.recvRaw()) == "SHA256:" + Transfer.hex(md.digest())
+                    dc.sendRaw((if (ok) "OK" else "BAD").toByteArray())
+                    if (!ok) { parts.whileHeld(claim) { part.delete() }; throw java.io.IOException("checksum mismatch") }
+                } finally { dc.close() }
+                // The partial is app-private, so moving it into the shared folder is a copy; only then is it removed.
+                val verified = parts.seal(claim)
+                dest = try {
+                    PartFiles.saveCopy(verified, destDir, name)
+                } catch (e: Exception) {
+                    throw java.io.IOException("couldn't save $name — allow Storage permission for PhoneBridge")
+                } finally { verified.delete() }
             } catch (e: Exception) {
-                throw java.io.IOException("couldn't save $name — allow Storage permission for PhoneBridge")
-            } finally { verified.delete() }
-        } catch (e: Exception) {
-            if (!parts.holds(claim)) return   // a newer attempt took this one over and reports its own outcome
-            val cancelled = Transfer.isCancelled(tid)
-            // Cancelled on purpose, or a partial no later attempt would look for: nothing to resume. Otherwise the
-            // partial file stays so the next attempt resumes where this one stopped.
-            if (cancelled || !claim.resumable) part.delete()
-            if (!cancelled) {
-                svc.send("error", JSONObject().put("message", "Transfer of $name failed: ${e.message}").put("transfer_id", tid))
+                if (!parts.holds(claim)) return   // a newer attempt took this one over and reports its own outcome
+                val cancelled = Transfer.isCancelled(tid)
+                // Cancelled on purpose, or a partial no later attempt would look for: nothing to resume. Otherwise the
+                // partial file stays so the next attempt resumes where this one stopped.
+                if (cancelled || !claim.resumable) part.delete()
+                if (!cancelled) {
+                    svc.send("error", JSONObject().put("message", "Transfer of $name failed: ${e.message}").put("transfer_id", tid))
+                }
+                return
+            } finally { parts.release(claim); svc.releaseWake(); Transfer.unregister(tid) }
+            val saved = dest ?: return
+            MediaScannerConnection.scanFile(svc, arrayOf(saved.path), null, null)
+            svc.main.post {
+                BridgeService.pcListener?.invoke("pc.file_saved", JSONObject().put("filename", saved.name).put("path", saved.path))
             }
-            return
-        } finally { parts.release(claim); svc.releaseWake(); Transfer.unregister(tid) }
-        val saved = dest ?: return
-        MediaScannerConnection.scanFile(svc, arrayOf(saved.path), null, null)
-        svc.main.post {
-            BridgeService.pcListener?.invoke("pc.file_saved", JSONObject().put("filename", saved.name).put("path", saved.path))
+            svc.send("file.saved", JSONObject().put("transfer_id", tid)
+                .put("filename", saved.name).put("path", saved.path.removePrefix(root.canonicalPath)))
+        } finally {
+            ticket.done()
         }
-        svc.send("file.saved", JSONObject().put("transfer_id", tid)
-            .put("filename", saved.name).put("path", saved.path.removePrefix(root.canonicalPath)))
     }
 }
 

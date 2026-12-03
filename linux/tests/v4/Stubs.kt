@@ -8,5 +8,10 @@ object Store {
 }
 
 class BridgeService {
-    companion object { const val CHANNEL_ALERTS = "alerts" }
+    fun onWithdrawn(feature: String): Unit = throw NotImplementedError("device only: $feature")
+
+    companion object {
+        const val CHANNEL_ALERTS = "alerts"
+        val instance: BridgeService? = null
+    }
 }

@@ -97,6 +97,7 @@ class BridgeService : Service() {
             ACTION_UNPAIR -> worker.execute {
                 // Tell the PC to forget us too, so neither side keeps a dead pairing.
                 PhoneAudit.log(this, "device.unpaired")
+                Transfer.revocations.withdraw()
                 conn?.let { c -> runCatching { c.send("device.unpair") }; c.endSession("unpaired") }
                 wake()
             }
@@ -478,10 +479,20 @@ class BridgeService : Service() {
         send("permission.denied", PcAccess.denial(feature, type, env.optJSONObject("payload") ?: JSONObject()))
     }
 
+    /** A permission was switched to Deny: what is running under it ends now. */
+    fun onWithdrawn(feature: String) {
+        worker.execute {
+            val n = if (feature == "files" || feature == "photos") Transfer.revocations.withdraw(feature) else 0
+            if (n > 0) PhoneAudit.log(this, "access.revoked", "feature" to feature, "transfers" to n)
+        }
+        if (feature == "screen") main.post { video.stopAll() }
+    }
+
     /** Emergency stop from the Security tab: end the session now and stay off until the user taps Connect again. */
     fun emergencyDisconnect() {
         PhoneAudit.log(this, "session.disconnect_all")
         Store.setPaused(this, true)
+        Transfer.pool.execute { Transfer.revocations.withdraw() }
         worker.execute { conn?.endSession("emergency") }
         wake()
     }

@@ -290,6 +290,7 @@ class ControlChannelServer:
         self._handlers: dict[str, list[Handler]] = {}
         self._connections: dict[str, DeviceConnection] = {}
         self._video_sinks: dict[str, VideoSink] = {}
+        self._video_writers: dict[str, set] = {}   # open TCP video connections, so revocation can close them
         self._video_policy: dict[str, tuple[float, str]] = {}   # fingerprint -> (valid until, "screen" mode)
         self._connection_listeners: list[ConnectionListener] = []
         self._server: asyncio.AbstractServer | None = None
@@ -327,12 +328,37 @@ class ControlChannelServer:
 
         existed = pairing.forget_device(fingerprint)
         file_transfer.revoke_transfers(fingerprint)   # their data connections are separate from the session
+        self._close_video(fingerprint)
         conn = self._connections.pop(fingerprint, None)
         if conn is not None:
             await conn.end_session("revoked")
             self._notify_connection(conn, False)
         self.audit(sec_ledger.REVOKED, fingerprint, reason=reason, was_connected=conn is not None)
         return existed
+
+    async def withdraw(self, fingerprint: str, feature: str) -> None:
+        """A feature was switched to Deny: the "yes" given to an Ask prompt is forgotten, and for the screen the video
+        connection is closed and the phone told to stop capturing."""
+        self._video_policy.pop(fingerprint, None)
+        conn = self._connections.get(fingerprint)
+        if conn is not None:
+            conn.granted.discard(feature)
+        if feature != "screen":
+            return
+        for writer in list(self._video_writers.get(fingerprint, ())):
+            writer.close()
+        for type_ in ("mirror.stop", "webcam.stop"):
+            if conn is not None:
+                try:
+                    await conn.send("control", type_, {})
+                except ConnectionError:
+                    return
+
+    def _close_video(self, fingerprint: str | None = None) -> None:
+        for fp, writers in list(self._video_writers.items()):
+            if fingerprint in (None, fp):
+                for writer in list(writers):
+                    writer.close()
 
     async def disconnect_all(self, lockdown: bool = True) -> int:
         """Emergency stop: close every session. With lockdown (default) no phone can open a new one until
@@ -342,6 +368,7 @@ class ControlChannelServer:
         from . import file_transfer
 
         file_transfer.revoke_transfers()
+        self._close_video()
         self._connections.clear()
         await asyncio.gather(*(c.end_session("disconnect_all") for c in conns))
         for conn in conns:
@@ -374,6 +401,10 @@ class ControlChannelServer:
             except Exception:  # noqa: BLE001 - timeout or UI failure counts as "no"
                 # Nobody answered: don't stack a new prompt (and stall the link again) for every following message.
                 conn.ask_not_before[feature] = time.monotonic() + ASK_RETRY_SECONDS
+        if device is not None and mode == perms.ASK:   # switched off while the prompt was open: that wins
+            current = PairedDevice.load(conn.fingerprint)
+            if current is None or perms.mode_of(current, feature) == perms.DENY:
+                mode = perms.DENY
         if mode == perms.ALLOW or (mode == perms.ASK and feature in conn.granted):
             return True
         self.audit(sec_ledger.DENIED, conn.fingerprint, feature=feature, message=envelope.type, mode=mode)
@@ -763,6 +794,8 @@ class ControlChannelServer:
         ip = peer[0] if peer else "?"
         log.info("video connection opened: %s (%s)", device.name, fingerprint)
         first = True
+        writers = self._video_writers.setdefault(fingerprint, set())
+        writers.add(writer)
         try:
             while True:
                 header = await reader.readexactly(crypto.FRAME_LEN_BYTES)
@@ -777,10 +810,13 @@ class ControlChannelServer:
                 if first:   # state changes only once the peer has proven it holds the session key
                     first = False
                     self.video_transport[fingerprint] = "tcp"
+                if self._connections.get(fingerprint) is not owner:
+                    break   # its session ended or was replaced: a new one opens its own video connection
                 sink = self._video_sink(fingerprint)
                 if sink is not None:
                     sink(frame)
         except (asyncio.IncompleteReadError, ConnectionError, Exception) as exc:  # noqa: BLE001
             log.info("video connection closed: %s (%s)", device.name, exc)
         finally:
+            writers.discard(writer)
             writer.close()

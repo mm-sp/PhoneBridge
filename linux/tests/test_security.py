@@ -412,6 +412,20 @@ async def server_tests(tmp):
         seen.append((await ph.recv()).type)
     check("a late yes is honoured, with the link kept alive meanwhile",   # at least one keepalive and the ping's answer
           seen[-1] == "permission.denied" and len(seen) >= 3 and set(seen[:-1]) == {"pong"} and "file.offer" in got)
+    async def yes_but_denied_meanwhile(device, feature):
+        P.set_mode(pairing.PairedDevice.load(dev.fingerprint), feature, P.DENY)
+        return True
+    P.set_mode(pairing.PairedDevice.load(dev.fingerprint), "notifications", P.ASK)
+    server.ask_callback = yes_but_denied_meanwhile
+    server.get_connection(dev.fingerprint).granted.discard("notifications")
+    server.get_connection(dev.fingerprint).ask_not_before.clear()
+    await ph.send("notification.posted", {"id": "n"})
+    late = await ph.recv()
+    while late.type == "pong":
+        late = await ph.recv()
+    check("a Deny set while the prompt was open wins over the prompt's yes",
+          late.type == "permission.denied" and late.payload["feature"] == "notifications")
+    P.set_mode(pairing.PairedDevice.load(dev.fingerprint), "notifications", P.ALLOW)
     transport.ASK_TIMEOUT, transport.ASK_RETRY_SECONDS = real_timeout, real_retry
     transport.ASK_KEEPALIVE_SECONDS = real_alive
     server.ask_callback = approve

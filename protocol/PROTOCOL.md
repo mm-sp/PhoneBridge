@@ -511,6 +511,9 @@ additions. An older phone app is held to the same capabilities and doesn't show 
 and the newer app says so. The single "Allow PC control" grant of older PC versions is not carried over, and a newer PC
 leaves that old switch off in its records, so going back to an older version grants nothing.
 
+**Withdrawal.** When the PC's owner denies `screen`, the PC closes the video connection and sends `mirror.stop` and
+`webcam.stop`. A video connection whose control session has ended is closed at its next frame.
+
 ### 4e. Sending MMS
 
 | type | direction | payload |

@@ -15,5 +15,7 @@
 - Relays with private-network, VPN or Tailscale addresses are refused.
 - PC permissions: any of them can be granted "forever", keyboard and screen included. Docker listing is part of "system
   details". Not yet tried with a real phone.
-- Revoking does not yet end video or webcam connections by itself, or work started under the phone's own permissions.
+- Revocation: a file the owner is sending from the PC continues unless the phone is revoked or disconnected. On the phone,
+  switching "files" or "photos" to Deny ends only what the PC asked for. A hotspot already started is not stopped. The
+  phone side is tested on the JVM, not on a device.
 - No screenshots in the README yet.

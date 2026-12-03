@@ -1,6 +1,7 @@
 # Changelog
 
 ## 1.5.0 - unreleased
+- **Security:** withdrawing access reaches more running work. On the phone, setting files or photos to Deny stops those transfers (queued ones too), setting screen to Deny stops mirroring and camera, and "Disconnect now" or unpairing stops every transfer. On the PC, switching a phone's screen off closes its video connection and tells it to stop capturing, "Disconnect all" and revoking close video connections, and a Deny set while an Ask prompt is open wins (needs the updated phone app).
 - **Changed, security:** "Allow PC control" is replaced by eight separate permissions (shared files, screen view, mouse, keyboard, clipboard reading, applications, Docker, system details), each granted, timed and revoked on its own; revoking one ends what runs under it. The old approval is not carried over. "Clipboard sync" is split into "phone may set this PC's clipboard" and "send this PC's clipboard to the phone". The phone's Security tab lists what it holds and can give permissions up (needs the updated phone app).
 - A file offer with a missing or mistyped field (such as no size) is refused on its own. One without a size could make the next upload fail and drop the connection; an offer repeating the id of a running transfer is ignored.
 - A shared-folder request the PC refuses is now recorded in the audit log as `access.denied`, with the rule that refused it and without the file name.

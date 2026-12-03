@@ -75,6 +75,7 @@ object PcAccess {
     fun setMode(ctx: Context, feature: String, mode: Mode) {
         prefs(ctx).edit().putString(feature, mode.name).apply()
         PhoneAudit.log(ctx, "permission.changed", "feature" to feature, "mode" to mode.name.lowercase())
+        if (mode == Mode.DENY) BridgeService.instance?.onWithdrawn(feature)
     }
 
     /** What "Ask" remembers about each connection: an answer the user gave, yes or no, holds until it ends. Nothing is
