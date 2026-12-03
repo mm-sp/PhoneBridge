@@ -135,7 +135,8 @@ class SecurityPage(Gtk.ScrolledWindow):
         except Exception as exc:  # noqa: BLE001 - the row must not claim for ever that it is still checking
             found = L.VerifyResult(True, local.records, f"the anchors could not be checked ({str(exc)[:60]}); "
                                                          "local ledger verified only")
-        GLib.idle_add(self._anchors_checked, row, icon, found)
+        # Not at idle priority: redraws outrank that, so on a busy PC the verdict (a failed one too) could stay unshown.
+        GLib.idle_add(self._anchors_checked, row, icon, found, priority=GLib.PRIORITY_DEFAULT)
 
     def _anchors_checked(self, row, icon, found) -> bool:
         if row is self._ledger_shown:   # a rebuilt page has a newer check of its own

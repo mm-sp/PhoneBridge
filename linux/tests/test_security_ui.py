@@ -127,6 +127,15 @@ def main():
         page.refresh()
         check("an anchor check that could not be made is said, not passed over", wait_for(lambda: any(
             "anchor service unreachable" in x and "local ledger verified only" in x for x in texts(page))))
+        # A source that is always ready, below the default priority: what continuous redrawing does to the loop.
+        busy = GLib.idle_add(lambda: True, priority=GLib.PRIORITY_HIGH_IDLE)
+        for what, backend, expected in (("unreachable", Offline(), "anchor service unreachable"),
+                                        ("failed", Garbage([{}]), "FAILED VERIFICATION")):
+            server.ledger = anchor.PrivateBlockchain(local, backend, every_records=10 ** 6, every_seconds=10 ** 9)
+            page.refresh()
+            check(f"the anchors' verdict ({what}) is shown even while redraws keep the loop busy",
+                  wait_for(lambda: any(expected in x for x in texts(page))))
+        GLib.source_remove(busy)
         for what, answer in (("a block without its fields", [{}]), ("something that is no list", 7),
                              ("a list of numbers", [1])):
             server.ledger = anchor.PrivateBlockchain(local, Garbage(answer), every_records=10 ** 6,

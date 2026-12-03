@@ -1,6 +1,7 @@
 # Changelog
 
 ## 1.5.0 - unreleased
+- Security page: the result of the anchor check, including a failed verification, could stay hidden behind "checking the anchors…" on a busy PC.
 - **Changed, security (phone app):** the PC can no longer open or list hidden files and folders on the phone, and a file sent from the PC lands in the phone's `Download/PhoneBridge` (or a folder inside it), whatever folder the PC asked for.
 - **Changed, privacy:** the PC keeps no clipboard history unless you turn on "Keep history". A history saved by an earlier version is left untouched until you choose to keep, export or delete it; its entries no longer expire by themselves.
 - Discovery: the PC no longer puts its host name in its network announcements or pairing replies.
