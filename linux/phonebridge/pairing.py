@@ -333,6 +333,9 @@ def keep_restrictions(device: PairedDevice) -> None:
         for feature, mode in other.permissions.items():
             if rank.get(mode, 0) > rank.get(device.permissions.get(feature), 0):
                 device.permissions[feature] = mode
+        # Say the other clipboard direction too, or loading would take "clipboard: deny" alone to mean both.
+        if "clipboard" in device.permissions and "clipboard_out" in other.permissions:
+            device.permissions.setdefault("clipboard_out", other.permissions["clipboard_out"])
 
 
 def remove_stale_pairings(keep: PairedDevice) -> list[str]:
