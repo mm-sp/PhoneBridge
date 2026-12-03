@@ -298,6 +298,9 @@ class PcControl:
                                mode="files.resolver_unavailable")
             return "File sharing is off: this PC can't open shared files safely"
         if isinstance(exc, shared_files.PathRejected):
+            # The rule that refused it, never the path: file names stay out of the log.
+            self._server.audit(sec_ledger.DENIED, conn.fingerprint, feature="files", message="pcfiles",
+                               mode=f"files.refused.{exc.reason}")
             return str(exc)
         return (isinstance(exc, OSError) and exc.strerror) or "The folder can't be read"
 

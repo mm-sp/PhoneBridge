@@ -117,6 +117,23 @@ def ask(path: str) -> tuple[dict, list]:
         file_transfer.send_file = real
 
 
+def test_refused_paths_are_audited():
+    layout = shared_layout.ensure_layout()
+    (layout.outgoing / "private-name").symlink_to("/etc/hostname")
+    records: list = []
+    control = _control()
+    control._server = types.SimpleNamespace(audit=lambda event, device, **meta: records.append((event, device, meta)))
+
+    async def run():
+        await control._on_files_get(_Conn(), types.SimpleNamespace(payload={"path": "private-name"}))
+
+    asyncio.run(run())
+    (layout.outgoing / "private-name").unlink()
+    check("a refused download is recorded as access.denied, with the rule", len(records) == 1
+          and records[0][0] == "access.denied" and records[0][2]["mode"].startswith("files.refused."))
+    check("…and without the file's name", "private-name" not in repr(records))
+
+
 def names(listing) -> list:
     return [e["name"] for e in listing["entries"]]
 
