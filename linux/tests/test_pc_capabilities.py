@@ -14,6 +14,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from _grants import put
+
 from phonebridge import pairing, pc_control as pcmod  # noqa: E402
 from phonebridge.security import permissions as P  # noqa: E402
 from phonebridge.security.capabilities import PC_CAPS  # noqa: E402
@@ -94,7 +96,7 @@ async def main() -> int:
     pc = pcmod.PcControl(server, fake_loop, clipboard_text=lambda: "")
 
     def only(*caps):
-        pairing.PairedDevice(FP, "Phone", os.urandom(32), pc_grants=dict.fromkeys(caps, time.time() + 600)).save()
+        put(pairing.PairedDevice(FP, "Phone", os.urandom(32), pc_grants=dict.fromkeys(caps, time.time() + 600)))
 
     async def request(type_, payload):
         conn = server.conn = Conn()
@@ -222,6 +224,7 @@ async def main() -> int:
     stored = json.loads(record.read_text())
     check("the record keeps the old switch off, so a downgrade grants nothing",
           stored["allow_pc_control"] is False and stored["pc_control_until"] is None)
+    pairing.end_session_grants(FP)   # as after a restart
     stored.update(allow_pc_control=True, pc_control_until=pairing.PC_CONTROL_NO_DEADLINE,
                   pc_grants={"pc.everything": 9e9, "pc.screen": "9999999999", "pc.mouse": True})
     record.write_text(json.dumps(stored))

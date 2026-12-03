@@ -11,21 +11,26 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, Gtk  # noqa: E402
 
 from .. import pairing
-from ..security.capabilities import PC_CAPS
+from ..security.capabilities import MAX_SESSION_SECONDS, PC_CAPS, PERSISTABLE
 
 _UNITS = (("minutes", 1), ("hours", 60), ("days", 24 * 60))
 
 
-def add_choices(dialog: Adw.MessageDialog, refuse_id: str, refuse_label: str) -> Callable[[str], int]:
+def add_choices(dialog: Adw.MessageDialog, refuse_id: str, refuse_label: str, cap: str | None = None
+                ) -> Callable[[str], int]:
     """Adds the time choices to `dialog`. Returns a function turning the dialog's response into minutes:
     0 = refused, pairing.PC_CONTROL_FOREVER = until revoked. Closing the dialog refuses."""
-    max_minutes = pairing.PC_CONTROL_MAX_SECONDS // 60
+    # `cap` is the one capability being asked about; None means several (the chooser), each cut to its own limit.
+    storable = cap in PERSISTABLE
+    max_minutes = (pairing.PC_CONTROL_MAX_SECONDS if storable else
+                   MAX_SESSION_SECONDS.get(cap, max(MAX_SESSION_SECONDS.values()))) // 60
+    units = [u for u in _UNITS if u[1] <= max_minutes]
     box = Gtk.Box(spacing=8, halign=Gtk.Align.CENTER)
     amount = Gtk.SpinButton.new_with_range(1, max_minutes, 1)
-    amount.set_value(pairing.pc_control_ttl_seconds() // 60)
-    unit = Gtk.DropDown.new_from_strings([name for name, _ in _UNITS])
+    amount.set_value(min(max_minutes, pairing.pc_control_ttl_seconds() // 60))
+    unit = Gtk.DropDown.new_from_strings([name for name, _ in units])
     # The most the field takes follows the unit, so "60 days" is cut to 30 in view, not silently after the answer.
-    unit.connect("notify::selected", lambda *_a: amount.set_range(1, max_minutes // _UNITS[unit.get_selected()][1]))
+    unit.connect("notify::selected", lambda *_a: amount.set_range(1, max_minutes // units[unit.get_selected()][1]))
     box.append(Gtk.Label(label="Custom time:"))
     box.append(amount)
     box.append(unit)
@@ -34,20 +39,28 @@ def add_choices(dialog: Adw.MessageDialog, refuse_id: str, refuse_label: str) ->
     dialog.add_response(refuse_id, refuse_label)
     dialog.add_response("15", "Allow 15 minutes")
     dialog.add_response("custom", "Allow for the custom time")
-    dialog.add_response("forever", "Allow forever")
+    if storable:
+        dialog.add_response("forever", "Allow forever")
+        dialog.set_response_appearance("forever", Adw.ResponseAppearance.DESTRUCTIVE)
     dialog.set_default_response(refuse_id)
     dialog.set_close_response(refuse_id)
-    dialog.set_response_appearance("forever", Adw.ResponseAppearance.DESTRUCTIVE)
 
     def minutes_for(response: str) -> int:
-        if response == "forever":
+        if response == "forever" and storable:
             return pairing.PC_CONTROL_FOREVER
         if response == "custom":
             amount.update()   # take over a number that was typed but not yet confirmed with Enter
-            return min(amount.get_value_as_int() * _UNITS[unit.get_selected()][1], max_minutes)
+            return min(amount.get_value_as_int() * units[unit.get_selected()][1], max_minutes)
         return 15 if response == "15" else 0
 
     return minutes_for
+
+
+def lifetime_text(cap: str) -> str:
+    if cap in PERSISTABLE:
+        return "A timed approval switches itself off; \"forever\" lasts, also after restarts, until you revoke it."
+    return (f"It ends after at most {MAX_SESSION_SECONDS[cap] // 60} minutes, and sooner if the phone disconnects or "
+            "PhoneBridge restarts.")
 
 
 def request_text(device, cap: str) -> tuple[str, str]:
@@ -55,12 +68,12 @@ def request_text(device, cap: str) -> tuple[str, str]:
     name, text = PC_CAPS[cap]
     return (f"Allow: {name}?",
             f"“{device.name}” is asking to: {text}\n\nOnly this is granted. Allow it only if you just asked for it on "
-            "the phone. A timed approval switches itself off; \"forever\" lasts, also after restarts, until you revoke "
-            "it.")
+            "the phone. {lifetime_text(cap)}")
 
 
-def _ask(dialog: Adw.MessageDialog, on_granted: Callable[[int], None], on_closed: Callable[[], None]) -> Adw.MessageDialog:
-    minutes_for = add_choices(dialog, "cancel", "Cancel")
+def _ask(dialog: Adw.MessageDialog, cap: str, on_granted: Callable[[int], None],
+         on_closed: Callable[[], None]) -> Adw.MessageDialog:
+    minutes_for = add_choices(dialog, "cancel", "Cancel", cap)
 
     def done(_dialog, response: str) -> None:
         minutes = minutes_for(response)
@@ -80,8 +93,8 @@ def ask_how_long(parent, device, cap: str, on_granted: Callable[[int], None],
     name, text = PC_CAPS[cap]
     return _ask(Adw.MessageDialog(
         transient_for=parent, heading=f"How long: {name}?",
-        body=f"“{device.name}” will be able to: {text} \"Forever\" lasts, also after restarts, until you revoke it."),
-        on_granted, on_closed)
+        body=f"“{device.name}” will be able to: {text} {lifetime_text(cap)}"),
+        cap, on_granted, on_closed)
 
 
 def choose(parent, device, on_apply: Callable[[set, int], None], on_closed: Callable[[], None]) -> Adw.MessageDialog:
@@ -89,7 +102,9 @@ def choose(parent, device, on_apply: Callable[[set, int], None], on_closed: Call
     is for the newly ticked ones (0 if none were ticked); unticked ones are to be revoked."""
     dialog = Adw.MessageDialog(
         transient_for=parent, heading="PC permissions",
-        body=f"What may “{device.name}” do on this PC? Each is separate. The time applies to newly ticked ones.")
+        body=f"What may “{device.name}” do on this PC? Each is separate. The time applies to newly ticked ones; "
+             "mouse, keyboard, clipboard, apps and Docker are limited to 15 minutes, screen and system details to 60, "
+             "and all but shared files end when the phone disconnects.")
     minutes_for = add_choices(dialog, "cancel", "Cancel")
     time_row = dialog.get_extra_child()
     dialog.set_extra_child(None)

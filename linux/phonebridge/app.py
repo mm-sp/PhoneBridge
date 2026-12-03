@@ -113,6 +113,9 @@ class PhoneBridgeApp(Adw.Application):
             threading.Thread(target=self._verify_ledger, args=(self.server.ledger,), daemon=True).start()
         except Exception:  # noqa: BLE001
             logging.getLogger("phonebridge.security").exception("audit ledger unavailable; continuing without it")
+        for fingerprint, dropped in pairing.migrate_stored_grants():   # saved by an older version: ask again
+            self.server.audit(sec_ledger.PERMISSION, fingerprint, action="permission.migrated",
+                              features=",".join(dropped))
         permissions.on_change.append(lambda dev, feat, mode: self.server.audit(
             ledger.PERMISSION, dev.fingerprint, feature=feat, mode=mode))
         self.server.ask_callback = self._ask_permission
@@ -234,7 +237,7 @@ class PhoneBridgeApp(Adw.Application):
                 return False
             heading, body = pc_control_dialog.request_text(device, cap)
             dialog = Adw.MessageDialog(transient_for=self.get_active_window(), heading=heading, body=body)
-            minutes_for = pc_control_dialog.add_choices(dialog, "deny", "Deny")
+            minutes_for = pc_control_dialog.add_choices(dialog, "deny", "Deny", cap)
 
             def answered(_d, response: str) -> None:
                 minutes = minutes_for(response)   # read the widgets here, on the GTK thread

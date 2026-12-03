@@ -449,8 +449,8 @@ async def server_tests(tmp):
     check("nothing on this PC is granted by pairing", stored().pc_grants == {} and P.mode_of(stored(), "pc.mouse") == P.DENY)
     P.set_mode(stored(), "pc.mouse", P.ALLOW)
     _d = stored()
-    check("one capability is granted for about an hour, and only it",
-          list(_d.pc_grants) == ["pc.mouse"] and 3000 < _d.pc_grants["pc.mouse"] - time.time() <= 3600
+    check("one capability is granted for at most 15 minutes, and only it",
+          list(_d.pc_grants) == ["pc.mouse"] and 800 < _d.pc_grants["pc.mouse"] - time.time() <= 900
           and P.mode_of(_d, "pc.keyboard") == P.DENY)
     _d.pc_grants["pc.mouse"] = time.time() - 1
     check("mode_of is DENY once the deadline has passed", P.mode_of(_d, "pc.mouse") == P.DENY)

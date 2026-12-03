@@ -343,6 +343,12 @@ class ControlChannelServer:
         except Exception:  # noqa: BLE001
             log.exception("audit ledger write failed")
 
+    def _end_grants(self, fingerprint: str) -> None:
+        """Takes away what lasts only as long as the connection (security/capabilities.py)."""
+        ended = pairing_mod.end_session_grants(fingerprint)
+        if ended:
+            self.audit(sec_ledger.PERMISSION, fingerprint, action="session_grants_ended", features=",".join(ended))
+
     async def revoke(self, fingerprint: str, reason: str = "user") -> bool:
         """Forget a phone: delete its pairing + session key and drop any live connection."""
         from . import file_transfer, pairing
@@ -407,6 +413,8 @@ class ControlChannelServer:
         file_transfer.revoke_transfers()
         self._close_video()
         self._connections.clear()
+        for conn in conns:
+            self._end_grants(conn.fingerprint)
         await asyncio.gather(*(c.end_session("disconnect_all") for c in conns))
         for conn in conns:
             self._notify_connection(conn, False)
@@ -746,6 +754,9 @@ class ControlChannelServer:
         old = self._connections.get(fingerprint)
         if old is not None:  # phone reconnected before we noticed the old socket died
             old.close()
+        # A grant given to an earlier connection never carries into this one.
+        if fingerprint in self._connections:
+            self._end_grants(fingerprint)
         self._connections[fingerprint] = conn
         log.info("device connected: %s (%s)%s", device.name, fingerprint, " via relay" if relayed else "")
         self.throttle.success(ip)
@@ -788,6 +799,7 @@ class ControlChannelServer:
             # Only drop the entry if it's still ours — a reconnect may have replaced it.
             if self._connections.get(fingerprint) is conn:
                 del self._connections[fingerprint]
+                self._end_grants(fingerprint)
                 self._notify_connection(conn, False)
             # Always record the end, including sessions revoke()/disconnect_all() already removed from the table.
             self.audit(sec_ledger.SESSION_END, fingerprint, session=conn.session_id,

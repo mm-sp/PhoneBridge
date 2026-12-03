@@ -20,6 +20,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gtk  # noqa: E402
 
+from _grants import put  # noqa: E402
 from phonebridge import pairing  # noqa: E402
 from phonebridge.ui.device_page import DevicePage, _DeviceCard  # noqa: E402
 from phonebridge.ui.files_page import FilesPage  # noqa: E402
@@ -107,7 +108,7 @@ check("the screen-off method is shown", says(sync_stub._method_row, "ADB <real s
 
 print("4. PC control banner")
 dev.pc_grants = {"pc.screen": time.time() + 600}
-dev.save()
+put(dev)
 window_stub = type("W", (), {})()
 window_stub._control_banner = Adw.Banner(title="")
 MainWindow._refresh_control_banner(window_stub)

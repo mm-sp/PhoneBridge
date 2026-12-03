@@ -17,7 +17,7 @@ from pathlib import Path
 from . import crypto, spake2
 
 PAIRING_TTL_SECONDS = 60   # a QR code / PIN is valid for one minute; the dialog shows a fresh one automatically
-from .security.capabilities import PC_CAPS
+from .security.capabilities import MAX_SESSION_SECONDS, PC_CAPS, PERSISTABLE
 
 PROTOCOL_VERSION = 4   # v4: the PIN is verified with SPAKE2 (a PAKE) instead of an offline-testable HMAC proof
 # Wrong PINs allowed per pairing dialog; after that the PIN is burned and a new dialog is
@@ -126,6 +126,58 @@ def _clipboard_split(stored: dict) -> dict:
     return stored
 
 
+# (config directory, fingerprint) -> {capability: end time}. Memory only: gone with the process.
+_session_grants: dict[tuple[str, str], dict[str, float]] = {}
+_session_lock = threading.Lock()
+
+
+def _stored_grants(obj: dict) -> dict:
+    stored = obj.get("pc_grants")
+    if not isinstance(stored, dict):
+        return {}
+    return {k: v for k, v in stored.items() if k in PERSISTABLE and type(v) in (int, float)}
+
+
+def session_grants(fingerprint: str) -> dict:
+    """The memory-only grants of this phone. Expired ones stay listed until the sweep has stopped what they started;
+    pc_active() never counts them."""
+    with _session_lock:
+        return dict(_session_grants.get((str(DEVICES_DIR), fingerprint), {}))
+
+
+def set_session_grants(fingerprint: str, caps: list[str], until: float | None) -> None:
+    """Grants (until a time) or removes (None) memory-only capabilities; others in `caps` are ignored."""
+    with _session_lock:
+        held = _session_grants.setdefault((str(DEVICES_DIR), fingerprint), {})
+        for cap in caps:
+            if cap in MAX_SESSION_SECONDS:
+                if until is None:
+                    held.pop(cap, None)
+                else:
+                    held[cap] = until
+
+
+def end_session_grants(fingerprint: str) -> list[str]:
+    """The connection ended, was replaced, or the pairing is gone. Returns what was taken away."""
+    with _session_lock:
+        return sorted(_session_grants.pop((str(DEVICES_DIR), fingerprint), {}))
+
+
+def migrate_stored_grants() -> list[tuple[str, list[str]]]:
+    """Removes grants that older versions stored and this one never honours. Returns [(fingerprint, capabilities)]."""
+    done = []
+    for path in DEVICES_DIR.glob("*.json") if DEVICES_DIR.exists() else []:
+        try:
+            obj = json.loads(path.read_text())
+            dropped = sorted(c for c in obj["pc_grants"] if c in MAX_SESSION_SECONDS)
+            fingerprint = obj["fingerprint"]
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+        if dropped and PairedDevice.mutate(fingerprint, lambda d: None) is not None:
+            done.append((fingerprint, dropped))
+    return done
+
+
 @dataclass
 class PairedDevice:
     fingerprint: str
@@ -186,7 +238,8 @@ class PairedDevice:
                     # Always off: an older version reading this record must not turn a narrower grant into all of them.
                     "allow_pc_control": False,
                     "pc_control_until": None,
-                    "pc_grants": self.pc_grants,
+                    # Session grants are never written to disk.
+                    "pc_grants": {c: t for c, t in self.pc_grants.items() if c in PERSISTABLE},
                     "platform": self.platform,
                     "identity_pub": self.identity_pub,
                     "identity_pub_prev": self.identity_pub_prev,
@@ -260,8 +313,8 @@ class PairedDevice:
             last_lan_ip=obj.get("last_lan_ip"),
             last_lan_port=obj.get("last_lan_port"),
             cert_fingerprint=obj.get("cert_fingerprint"),
-            pc_grants={k: v for k, v in obj["pc_grants"].items() if k in PC_CAPS and type(v) in (int, float)}
-            if isinstance(obj.get("pc_grants"), dict) else {},
+            # Anything else stored by an older version (including "forever") is ignored: it has to be asked again.
+            pc_grants=_stored_grants(obj) | session_grants(obj["fingerprint"]),
             platform=obj.get("platform") if obj.get("platform") in PLATFORMS else "android",
         )
 
@@ -317,6 +370,7 @@ def forget_device(fingerprint: str) -> bool:
         return False
     path = DEVICES_DIR / f"{fingerprint}.json"
     existed = path.exists()
+    end_session_grants(fingerprint)
     path.unlink(missing_ok=True)
     _keystore().delete(f"session-key:{fingerprint}")
     _written_keys.pop((str(DEVICES_DIR.parent), fingerprint), None)

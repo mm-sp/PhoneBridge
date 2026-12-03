@@ -10,7 +10,7 @@ connection; the answer lasts for that connection only. With no prompt available,
 """
 from __future__ import annotations
 
-from .capabilities import PC_CAPS
+from .capabilities import MAX_SESSION_SECONDS, PC_CAPS, PERSISTABLE
 
 ALLOW, DENY, ASK = "allow", "deny", "ask"
 MODES = (ALLOW, DENY, ASK)
@@ -91,19 +91,25 @@ def set_mode(device, feature: str, mode: str, duration: int | None = None) -> No
             raise ValueError("a PC capability is either on or off")
         import time
 
-        from ..pairing import PC_CONTROL_FOREVER, PC_CONTROL_MAX_SECONDS, PC_CONTROL_NO_DEADLINE, pc_control_ttl_seconds
+        from ..pairing import (PC_CONTROL_FOREVER, PC_CONTROL_MAX_SECONDS, PC_CONTROL_NO_DEADLINE,
+                               pc_control_ttl_seconds, set_session_grants)
 
         caps = list(PC_CAPS) if feature == ALL_PC else [feature]
+        forever = duration == PC_CONTROL_FOREVER
+        if mode == ALLOW and forever and any(c not in PERSISTABLE for c in caps):
+            raise ValueError("only shared-file access can be granted until revoked")
         if mode == DENY:
-            until = None
-        elif duration == PC_CONTROL_FOREVER:
-            until = PC_CONTROL_NO_DEADLINE
+            ends = {c: None for c in caps}
         else:
-            until = time.time() + min(duration if duration else pc_control_ttl_seconds(), PC_CONTROL_MAX_SECONDS)
+            asked = duration if duration and not forever else pc_control_ttl_seconds()
+            ends = {c: PC_CONTROL_NO_DEADLINE if forever else
+                    time.time() + min(asked, MAX_SESSION_SECONDS.get(c, PC_CONTROL_MAX_SECONDS)) for c in caps}
+        for cap in caps:
+            set_session_grants(device.fingerprint, [cap], ends[cap])
 
         def change(d) -> None:
             rest = {k: v for k, v in d.pc_grants.items() if k not in caps}
-            d.pc_grants = rest if until is None else rest | {c: until for c in caps}
+            d.pc_grants = rest | {c: t for c, t in ends.items() if t is not None}
 
         updated = PairedDevice.mutate(device.fingerprint, change)
         if updated is None:

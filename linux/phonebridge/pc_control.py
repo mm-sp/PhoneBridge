@@ -19,7 +19,7 @@ from .netutil import spawn
 from . import file_transfer, pc_info, shared_files, shared_layout
 from .pc_remote import BTN_LEFT, BTN_MIDDLE, BTN_RIGHT, KEYSYMS, RemoteDesktop, ScreenStreamer
 from . import pairing
-from .security.capabilities import PC_CAPS
+from .security.capabilities import PC_CAPS, PERSISTABLE
 from .security import ledger as sec_ledger, permissions
 from .pairing import PairedDevice
 from .transport import ControlChannelServer, DeviceConnection
@@ -104,6 +104,7 @@ class PcControl:
         except OSError:
             self._gate_cache.pop(fingerprint, None)
             return {}
+        stamp += repr(sorted(pairing.session_grants(fingerprint).items())).encode()   # not in the file
         hit = self._gate_cache.get(fingerprint)
         if hit and hit[0] == stamp:
             return hit[1]
@@ -146,7 +147,9 @@ class PcControl:
         finally:
             self._approval_pending.pop(fp, None)
         forever = minutes == pairing.PC_CONTROL_FOREVER
-        if not forever:
+        if forever and cap not in PERSISTABLE:
+            forever, minutes = False, 0   # not on offer for this one, so not an approval
+        elif not forever:
             minutes = max(0, min(minutes, pairing.PC_CONTROL_MAX_SECONDS // 60))
         device = PairedDevice.load(fp)
         name = PC_CAPS[cap][0]
@@ -256,6 +259,7 @@ class PcControl:
                 over = tuple(c for c in d.pc_grants if not d.pc_active(c))
                 if not over:
                     continue
+                pairing.set_session_grants(d.fingerprint, list(over), None)
                 PairedDevice.mutate(d.fingerprint, lambda x: setattr(
                     x, "pc_grants", {c: t for c, t in x.pc_grants.items() if x.pc_active(c)}))
                 self._gate_cache.pop(d.fingerprint, None)

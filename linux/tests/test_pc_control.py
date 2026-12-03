@@ -17,6 +17,8 @@ from unittest.mock import Mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from _grants import put
+
 from phonebridge import crypto, pairing, pc_info, shared_layout, tls_identity, transport  # noqa: E402
 from phonebridge.pc_control import PcControl  # noqa: E402
 from phonebridge.security.capabilities import PC_CAPS  # noqa: E402
@@ -91,7 +93,7 @@ async def main_async() -> int:
     print("0. PC control is refused while it is switched off for the phone")
     def grant_all(until):
         phone.pc_grants = {} if until is None else dict.fromkeys(PC_CAPS, until)
-        phone.save()
+        put(phone)
 
     grant_all(None)
     denied = await ask("pc.info_request")
@@ -112,13 +114,13 @@ async def main_async() -> int:
     # A change that leaves the file's size and modification time as they were (two writes within one timestamp tick)
     grant_all(4000000000.0)
     before = record.stat()
-    allowed_before = pc._allowed("cafe", "pc.system")
+    allowed_before = pc._allowed("cafe", "pc.files")
     record.write_bytes(record.read_bytes().replace(b"4000000000.0", b"1000000000.0"))
     os.utime(record, ns=(before.st_atime_ns, before.st_mtime_ns))
     after = record.stat()
     check("a change is seen even when the file's size and time are unchanged",
           allowed_before and (after.st_size, after.st_mtime_ns) == (before.st_size, before.st_mtime_ns)
-          and not pc._allowed("cafe", "pc.system"))
+          and not pc._allowed("cafe", "pc.files"))
     grant_all(time.time() + 3600)
 
     print("1. device info")
@@ -188,9 +190,9 @@ async def main_async() -> int:
     pcmod.GLib.idle_add = lambda fn, *a: stops.append(fn)
     other = pairing.PairedDevice("beef", "Other Phone", os.urandom(32),
                                  pc_grants={"pc.screen": time.time() + 3600}, identity_pub=ident.public_b64)
-    other.save()
+    put(other)
     phone.pc_grants = {"pc.screen": time.time() - 1}
-    phone.save()
+    put(phone)
     told: list = []
 
     def viewer(fp: str):
@@ -241,7 +243,7 @@ async def main_async() -> int:
 
     await drain()
     phone.pc_grants = {}
-    phone.save()
+    put(phone)
     pc._gate_cache.clear()
     pc._approval_cooldown.clear()
     check("no approval callback: request stays refused, nothing is enabled",
@@ -276,8 +278,8 @@ async def main_async() -> int:
     await ask("pc.info_request")
     await next_status()
     left = pairing.PairedDevice.load("cafe").pc_grants["pc.system"] - time.time()
-    check("an absurd request is clamped to the longest timed grant (30 days)",
-          9998 * 60 < left <= pairing.PC_CONTROL_MAX_SECONDS + 5)
+    check("an absurd request is clamped to that capability's longest grant (60 minutes)",
+          59 * 60 < left <= 60 * 60 + 5)
     P.set_mode(pairing.PairedDevice.load("cafe"), "remote_control", P.DENY)
     await drain()
     pc._approval_cooldown.clear()
@@ -285,7 +287,7 @@ async def main_async() -> int:
     await ask("pc.info_request")
     await next_status()
     left = pairing.PairedDevice.load("cafe").pc_grants["pc.system"] - time.time()
-    check("…and a huge number never turns into forever", left <= pairing.PC_CONTROL_MAX_SECONDS + 5)
+    check("…and a huge number never turns into forever", left <= 60 * 60 + 5)
     P.set_mode(pairing.PairedDevice.load("cafe"), "remote_control", P.DENY)
     await drain()
 
@@ -294,13 +296,8 @@ async def main_async() -> int:
     await ask("pc.info_request")
     approved = await next_status()
     stored = pairing.PairedDevice.load("cafe")
-    check("\"forever\" is stored with the no-deadline value and said so to the phone",
-          stored.pc_grants == {"pc.system": pairing.PC_CONTROL_NO_DEADLINE} and "until revoked" in approved.payload["message"])
-    pc._sweep_expired()
-    check("…the expiry sweep leaves it on", pairing.PairedDevice.load("cafe").pc_control_active()
-          and (await ask("pc.info_request")).type == "pc.info")
-    P.set_mode(pairing.PairedDevice.load("cafe"), "remote_control", P.DENY)
-    check("…and revoking still ends it at once", (await ask("pc.info_request")).payload.get("denied") is True)
+    check("\"forever\" is never granted for system details, whatever the dialog answers",
+          approved.payload.get("denied") is True and not pairing.PairedDevice.load("cafe").pc_control_active())
     await drain()
 
     prompts.clear()

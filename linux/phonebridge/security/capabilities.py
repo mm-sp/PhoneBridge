@@ -1,5 +1,8 @@
-"""What a paired phone can be allowed to do on this PC, one switch each. Every one is off until granted on the PC, for a
-limited time or until revoked, and none implies another.
+"""What a paired phone can be allowed to do on this PC, one switch each. Every one is off until granted on the PC and none
+implies another.
+
+Only the shared-files capability may be stored: for a time or until revoked. Every other one is held in memory, for a
+capped time, and ends with the connection, a restart or a crash.
 
 Files a phone sends to this PC ("files") and the PC clipboard being set by, or sent to, a phone ("clipboard",
 "clipboard_out") are separate per-phone features in security/permissions.py.
@@ -17,3 +20,10 @@ PC_CAPS: dict[str, tuple[str, str]] = {
     "pc.docker": ("Control Docker containers", "Start, stop and restart containers on this PC."),
     "pc.system": ("See system details", "Hardware, network addresses, open ports, running services and containers."),
 }
+
+# Read-only access to one folder the owner fills by hand: the only grant that may outlive a connection or be "forever".
+PERSISTABLE = ("pc.files",)
+# Longest grant, in seconds, for each of the others.
+MAX_SESSION_SECONDS = {"pc.screen": 3600, "pc.system": 3600, "pc.mouse": 900, "pc.keyboard": 900,
+                       "pc.clipboard.read": 900, "pc.apps": 900, "pc.docker": 900}
+assert set(MAX_SESSION_SECONDS) | set(PERSISTABLE) == set(PC_CAPS)

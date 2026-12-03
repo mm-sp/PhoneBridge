@@ -1,6 +1,13 @@
 # Changelog
 
 ## 1.5.0 - unreleased
+- **Changed, security (PC permissions):** only shared-file access can be granted for days or "forever". Mouse, keyboard,
+  clipboard reading, applications and Docker last at most 15 minutes, screen view and system details 60, and all of them
+  end when the phone disconnects, the connection is replaced or PhoneBridge restarts. Longer or "forever" grants saved by
+  an earlier build are removed at the first start and have to be approved again (recorded in the audit log).
+- **Changed, security (phone permissions):** "Files" is now three permissions on the phone (list, copy to the PC, save
+  from the PC), and they and "Photos and videos" ask by default. A choice you had made for "Files" applies to all three.
+  Changing a permission forgets an earlier "yes" to its prompt.
 - **Changed, security:** a phone sending a file to the PC, or setting the PC's clipboard, now asks at the PC (the answer
   lasts for that connection). This applies to existing pairings too unless you had chosen Allow or Deny. Files and
   folder listings you request from the PC don't ask.
@@ -42,7 +49,7 @@
 - Phone's "Rotate identity key": without a connection it now says "Not connected". It claimed the new key had been sent. Pressing it again before the PC had confirmed made a replacement key, after which the PC could refuse the phone a week later until it was paired again; the waiting key is now sent again instead (needs the updated phone app).
 - PC control: switching control off on the PC, or letting its time run out, now tells a phone that is viewing the PC screen, and its view ends. The phone stayed on the last picture with a "Stop" button (ending the view needs the updated phone app). Tapping "Stop" after control had ended no longer raises a prompt on the PC asking to allow control.
 - Terminal: the phone's Terminal tab is unavailable. The PC refuses every terminal request, whether or not PC control is allowed, without raising an approval prompt, and records it in the audit log. A phone with PC control can still run commands in a terminal window on the PC through mouse, keyboard and screen view.
-- PC control: instead of "Allow 1 hour" you now choose a custom time (minutes, hours or days, up to 30 days) or "Allow forever", which lasts, also after restarts, until you revoke it. The custom-time field stops at 30 days in every unit. Ticking "Allow PC control" on the Device page, or choosing Allow on the Security page, asks the same. Only the person at the PC can choose.
+- PC control: instead of "Allow 1 hour" you now choose a custom time (minutes, hours or days, up to 30 days) or "Allow forever", which lasts, also after restarts, until you revoke it (now shared files only; see above). The custom-time field stops at 30 days in every unit. Ticking "Allow PC control" on the Device page, or choosing Allow on the Security page, asks the same. Only the person at the PC can choose.
 - Android screen sync without ADB: dimming the phone screen during mirroring ("Smart Screen Mode: Enabled") should now take effect. The phone tried to add the dimming window from a background thread, where Android refuses it, while the PC showed the screen as dimmed (needs the updated phone app; not yet tried on a device).
 - Android clipboard: text or a picture from the PC stays for the full "Clear after" time. The timer of an earlier synced item also cleared a newer one, so something copied shortly before the old timer ran out disappeared within seconds (needs the updated phone app).
 - Android Security tab: a damaged or altered security log containing a line that is not a record shows the failed verification; reading such a line could close the app (needs the updated phone app).

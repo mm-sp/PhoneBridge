@@ -7,8 +7,9 @@
 ### Changed
 - **Shared folder instead of the home folder.** The phone can browse and download only `~/PhoneBridge-Shared/Outgoing`. Files from the phone arrive in `~/PhoneBridge-Shared/Incoming` (limits: 2 GiB per file, 4 GiB in total, two uploads at a time). Your old `~/Downloads/PhoneBridge` is not touched.
 - **PC control is now eight separate permissions:** shared files, screen view, mouse, keyboard, clipboard reading, applications, Docker, system details. The prompt asks for one at a time; the Device page ("PC permissions") and the Security page switch each; the phone's Security tab lists them and can give one up. **The old single approval is not carried over: grant what you want again.** The clipboard setting is also split by direction.
-- **You choose how long each permission lasts.** This replaces the one-hour limit of 1.4.0: Allow 15 minutes / custom time (up to 30 days) / forever. Only the person at the PC can grant. A red banner shows who holds permissions and offers "Revoke now". `PHONEBRIDGE_PC_CONTROL_MINUTES` sets the pre-filled custom time (default 60).
-  - **"Forever" has no time limit and survives restarts:** a lost or compromised paired phone keeps control until you revoke it.
+- **Permissions on the PC are short-lived.** Mouse, keyboard, clipboard reading, applications and Docker: at most 15 minutes. Screen view and system details: at most 60. All of these end when the phone disconnects or PhoneBridge restarts. Only shared-file access can be given for up to 30 days or "forever". Only the person at the PC can grant. A red banner shows who holds permissions and offers "Revoke now".
+  - **Grants you saved with an earlier build, "forever" included, are removed at the first start** (except shared files). Approve them again when you need them.
+- **Permissions on the phone:** listing files, copying them to the PC, saving files from the PC and photos now ask. A "Files" choice you had made applies to all three file permissions.
 - **The phone's Terminal tab is unavailable.** The PC refuses every terminal request.
 
 - **Remote access needs your approval on the phone, and a new relay protocol.** The PC only proposes its relay; approve it on the phone's Security tab. **Update the relay server too.** Private-network relays can be approved as such. It was tested on loopback only.

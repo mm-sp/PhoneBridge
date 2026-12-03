@@ -102,13 +102,14 @@ def main():
               any(r["type"] == L.PERMISSION and r["meta"] == {"feature": "sms", "mode": "deny"} for r in server.ledger.records()))
 
         allow = type("Combo", (), {"get_selected": lambda self: 0})()   # "Allow" picked for a PC capability
-        for answer, label in (("cancel", "cancel leaves it off"), ("forever", "forever is granted")):
+        for answer, label in (("cancel", "cancel leaves it off"), ("15", "15 minutes is granted")):
             page._on_mode_changed(allow, None, dev.fingerprint, "pc.screen")
             check("Allow for a PC capability asks how long before switching on",
                   not pairing.PairedDevice.load(dev.fingerprint).pc_control_active())
+            check("the screen is never offered \"forever\"", not page._chooser.has_response("forever"))
             page._chooser.response(answer)
             stored = pairing.PairedDevice.load(dev.fingerprint)
-            check(label, stored.pc_grants == ({"pc.screen": pairing.PC_CONTROL_NO_DEADLINE} if answer == "forever" else {}))
+            check(label, list(stored.pc_grants) == (["pc.screen"] if answer == "15" else []))
         P.set_mode(stored, "pc.screen", P.DENY)
 
         class Offline(anchor.AnchorBackend):

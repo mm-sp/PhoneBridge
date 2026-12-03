@@ -16,10 +16,10 @@
 - The Android main screen is landscape-only.
 - The Terminal tab is unavailable.
 - A private-network, VPN or Tailscale relay works only if the phone owner approves private addresses for it.
-- PC permissions: any of them can be granted "forever", keyboard and screen included. Docker listing is part of "system
+- PC permissions: only shared files can be granted "forever". A grant given on the PC while the phone is offline applies to its next connection. In the several-at-once window every time limit is at most 60 minutes. Docker listing is part of "system
   details". Not yet tried with a real phone.
 - Revocation: a file the owner is sending from the PC continues unless the phone is revoked or disconnected. On the phone,
-  switching "files" or "photos" to Deny ends only what the PC asked for. A hotspot the PC
+  switching a file permission or photos to Deny ends only what the PC asked for. A hotspot the PC
   started is stopped by denying "Hotspot", "Disconnect now" or unpairing, but not by an ordinary lost connection. The
   phone side is tested on the JVM, not on a device.
 - No screenshots in the README yet.

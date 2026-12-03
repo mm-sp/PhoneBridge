@@ -22,6 +22,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from _grants import put
+
 from phonebridge import crypto, pairing, pc_info, tls_identity, transport  # noqa: E402
 from phonebridge.pc_control import PcControl  # noqa: E402
 from phonebridge.security.capabilities import PC_CAPS  # noqa: E402
@@ -118,7 +120,7 @@ class Rig:
             d.pc_grants = {"pc.system": time.time() - 5}
         else:
             raise ValueError(state)
-        d.save()
+        put(d)
         self.pc._gate_cache.clear()
 
     def denials(self):

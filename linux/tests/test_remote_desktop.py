@@ -14,6 +14,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from _grants import put
+
 from phonebridge import pairing, pc_control as pcmod, pc_remote  # noqa: E402
 from phonebridge.security.capabilities import PC_CAPS  # noqa: E402
 
@@ -211,7 +213,7 @@ def pc_control_tests(tmp: Path) -> None:
     def setup():
         streams.clear()
         device.pc_grants = dict.fromkeys(PC_CAPS, time.time() + 3600)
-        device.save()
+        put(device)
         bus = FakeBus()
         new_remote(bus)
         server = Server()
@@ -248,7 +250,7 @@ def pc_control_tests(tmp: Path) -> None:
 
     pc, server, conn, bus, sent = pending_screen()
     device.pc_grants = {}
-    device.save()
+    put(device)
     bus.approve()
     check("revoked while the dialog was open: approving it starts no stream",
           not streams and pc._stream_conn is None and not any(t == "pc.screen_started" for t, _p in sent))
@@ -257,14 +259,14 @@ def pc_control_tests(tmp: Path) -> None:
 
     pc, server, conn, bus, sent = pending_screen()
     device.pc_grants = dict.fromkeys(PC_CAPS, time.time() - 1)
-    device.save()
+    put(device)
     bus.approve()
     check("expired while the dialog was open: no stream", not streams and pc._stream_conn is None)
 
     pc, server, conn, bus, sent = pending_screen()
     server.current = None
     device.pc_grants = {}
-    device.save()
+    put(device)
     bus.approve()
     check("phone disconnected while the dialog was open: no stream", not streams and pc._stream_conn is None)
     check("…and nothing is sent over the dead link", ended not in sent)
@@ -319,7 +321,7 @@ def pc_control_tests(tmp: Path) -> None:
     send_input(pc, conn, "x")
     bus.walk_to_start()
     device.pc_grants = {}
-    device.save()
+    put(device)
     bus.approve()
     check("revoked while the dialog was open: queued input is not injected", applied == [])
 

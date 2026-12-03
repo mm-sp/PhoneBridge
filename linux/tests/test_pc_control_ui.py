@@ -79,13 +79,19 @@ check("banner appears and names the phone", banner.get_revealed() and "Test phon
       and "1 PC permission on" in banner.get_title() and "switches off" in banner.get_title())
 
 deadline = stored().pc_grants["pc.screen"]
-tick(card, "pc.screen", "pc.mouse").response("forever")
-check("adding one leaves the other's deadline alone",
-      stored().pc_grants == {"pc.screen": deadline, "pc.mouse": pairing.PC_CONTROL_NO_DEADLINE})
+chooser = tick(card, "pc.screen", "pc.mouse")
+check("the several-at-once window never offers \"forever\"", not chooser.has_response("forever"))
+chooser.response("custom")
+check("adding one leaves the other's deadline alone; the mouse is cut to 15 minutes",
+      stored().pc_grants["pc.screen"] == deadline and 800 < stored().pc_grants["pc.mouse"] - time.time() <= 902)
+check("only shared files are written to disk",
+      "pc.mouse" not in pairing.DEVICES_DIR.joinpath(f"{dev.fingerprint}.json").read_text())
 tick(card, "pc.mouse").response("apply")
 check("unticking revokes just that one", list(stored().pc_grants) == ["pc.mouse"])
+P.set_mode(stored(), "pc.files", P.ALLOW, duration=pairing.PC_CONTROL_FOREVER)
+P.set_mode(stored(), "pc.mouse", P.DENY)
 refresh()
-check("forever: the banner says until revoked", "until you revoke it" in banner.get_title())
+check("forever (shared files only): the banner says until revoked", "until you revoke it" in banner.get_title())
 
 revoke_self = SimpleNamespace(_control_banner=banner, toast=lambda m: None, _refresh_control_banner=refresh)
 MainWindow._revoke_pc_control(revoke_self)
@@ -112,19 +118,19 @@ check("approved elsewhere: the card follows, and showing it records nothing",
 chooser = tick(card, "pc.docker", "pc.apps")
 amount, unit = chooser.custom_amount, chooser.custom_unit
 limits = []
-for chosen in (2, 1, 0):   # days, hours, minutes
+for chosen in (1, 0):   # hours, minutes
     unit.set_selected(chosen)
     limits.append(amount.get_adjustment().get_upper())
-check("the custom time can't be typed past 30 days in any unit", limits == [30, 720, 43200])
-amount.set_value(3)
+check("the custom time can't be typed past 60 minutes in either unit", limits == [1, 60])
+amount.set_value(1)
 unit.set_selected(1)
 chooser.response("custom")
-check("a custom time of 3 hours is what gets granted",
-      3 * 3600 - 60 < stored().pc_grants["pc.apps"] - time.time() <= 3 * 3600 + 2)
+check("an hour asked for apps is cut to its 15 minutes",
+      800 < stored().pc_grants["pc.apps"] - time.time() <= 902)
 
 chooser = tick(card, "pc.keyboard")
 pairing.DEVICES_DIR.joinpath(f"{dev.fingerprint}.json").unlink()   # forgotten while the window is open
-chooser.response("forever")
+chooser.response("15")
 check("a phone forgotten while the window was open stays forgotten", stored() is None)
 
 print(f"\n{PASS} passed, {FAIL} failed")

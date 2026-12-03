@@ -497,7 +497,8 @@ layer below it never changes — every later phase is additive.
 ### PC capabilities
 
 Every `pc.*` / `pcfiles.*` request needs exactly one capability that the PC's owner granted to that phone. None implies
-another, each has its own deadline (or none, "forever"), and only the PC can grant.
+another, and only the PC can grant. `pc.files` may be stored, up to 30 days or "forever"; every other capability is held
+in memory, lasts at most 15 minutes (`pc.screen` and `pc.system`: 60) and ends with the connection.
 
 | Capability | Messages |
 |---|---|
