@@ -319,6 +319,8 @@ object Relay {
     @Volatile var allowPrivate = false
         private set
     @Volatile var active = false
+    /** Why the last attempt through the relay failed (shown on the Security tab), null once one works. */
+    @Volatile var lastError: String? = null
 
     fun approval(ctx: android.content.Context): RelayApproval {
         val p = ctx.applicationContext.getSharedPreferences("relay_approval", android.content.Context.MODE_PRIVATE)

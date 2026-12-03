@@ -827,6 +827,8 @@ class ControlChannelServer:
                 try:
                     frame = cipher.decrypt(blob)
                 except Exception:  # noqa: BLE001 - not under this session's video key: count it against the address
+                    if self._connections.get(fingerprint) is not owner:
+                        break   # a leftover of a session that ended meanwhile, not an attack: close it quietly
                     if self._fail(ip):
                         self.audit(sec_ledger.AUTH_THROTTLED, None, ip=ip)
                     raise

@@ -93,6 +93,9 @@ class SecurityPanel(act: Activity) : PcPanel(act) {
                 12f, color = Ui.TEXT2))
             c.addView(text("End-to-end encrypted: the relay sees when and how much, not what. It gives no extra permissions.",
                 11f, color = Ui.MUTED))
+            Relay.lastError?.takeIf { link == null }?.let {
+                c.addView(text("Last try through the relay: $it", 12f, color = Ui.WARN))
+            }
             c.addView(Ui.button(act, "Remove remote access", Ui.Kind.DANGER) {
                 Relay.remove(act)
                 BridgeService.instance?.onRemoteAccessChanged("removed")

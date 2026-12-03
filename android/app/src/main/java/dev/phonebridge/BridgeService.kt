@@ -262,8 +262,13 @@ class BridgeService : Service() {
             Relay.active = true
             tryRoute({ e ->
                 Log.i(TAG, "relay connect failed: $e")
+                Relay.lastError = when (e) {
+                    is java.net.SocketTimeoutException -> "timed out"
+                    is SecureSession.HandshakeException -> "the PC didn't pass the identity check"
+                    else -> e.message ?: e.javaClass.simpleName
+                }
                 Relay.active = false
-            }) { Connection.open(pc) }?.let { Relay.approval(this).used(pc.fingerprint); return it }
+            }) { Connection.open(pc) }?.let { Relay.lastError = null; Relay.approval(this).used(pc.fingerprint); return it }
         }
         return null
     }
