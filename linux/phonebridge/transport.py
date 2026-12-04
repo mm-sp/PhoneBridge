@@ -46,6 +46,8 @@ UNPAIRED_MARKER = b"PBUNPAIRED\n"
 BUSY_MARKER = b"PBBUSY "
 # A phone with the right pairing key and the wrong protocol version gets "PBVERSION <ours> <its>" and no session.
 VERSION_MARKER = b"PBVERSION "
+# A message whose handler fails is dropped; this many on one connection end it.
+MAX_HANDLER_ERRORS = 5
 
 Handler = Callable[["DeviceConnection", Envelope], Awaitable[None]]
 
@@ -79,6 +81,7 @@ class DeviceConnection:
         self.correlator = correlation.Correlator()   # what this PC asked for on this connection (protocol v5)
 
     SEQ_WINDOW = 256
+    handler_errors = 0
     closed = False   # set by close(): lost, replaced, revoked or "disconnect all"
 
     def _check_replay(self, envelope: Envelope) -> None:
@@ -348,6 +351,19 @@ class ControlChannelServer:
             self._notify_connection(conn, False)
         self.audit(sec_ledger.REVOKED, fingerprint, reason=reason, was_connected=conn is not None)
         return existed
+
+    async def _handle(self, conn: "DeviceConnection", envelope: Envelope) -> None:
+        """Runs the handlers for one message. A bug or a hostile value in one of them must not drop the phone's session;
+        the log names the message and the kind of error, never what the message held."""
+        for handler in self._handlers.get(envelope.type, []):
+            try:
+                await handler(conn, envelope)
+            except (ConnectionError, asyncio.IncompleteReadError):
+                raise
+            except Exception as exc:  # noqa: BLE001
+                conn.handler_errors += 1
+                log.warning("handling %s failed: %s", envelope.type[:64], type(exc).__name__)
+                self.audit(sec_ledger.SECURITY_ERROR, conn.fingerprint, message=envelope.type[:64], reason=type(exc).__name__)
 
     def forget_answers(self, fingerprint: str, feature: str) -> None:
         """The setting was changed: what was answered to an Ask prompt earlier on this connection no longer counts."""
@@ -795,8 +811,10 @@ class ControlChannelServer:
                     log.warning("dropped %s: %s", envelope.type[:64], why)
                     self.audit(sec_ledger.DENIED, fingerprint, feature="protocol", message=envelope.type[:64], reason=why)
                 elif await self._authorize(conn, envelope):
-                    for handler in self._handlers.get(envelope.type, []):
-                        await handler(conn, envelope)
+                    await self._handle(conn, envelope)
+                    if conn.handler_errors >= MAX_HANDLER_ERRORS:
+                        log.warning("ending the session: too many messages from %s could not be handled", device.name)
+                        break
                 await conn.maybe_rekey()
                 envelope = await asyncio.wait_for(conn._recv(), timeout=IDLE_TIMEOUT)
         except (asyncio.IncompleteReadError, ConnectionError, Exception) as exc:  # noqa: BLE001
