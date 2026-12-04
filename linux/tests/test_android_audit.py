@@ -171,6 +171,8 @@ def main():
               d.get("DEFAULT_SENSITIVE") == "ASK,ASK,ASK,ASK,DENY")
         check("an explicit choice is never changed by the new defaults", d.get("CHOSEN_KEPT") == ",".join(["ALLOW"] * 5))
         check("denied notifications deny replying too; allowed ones don't allow it", d.get("REPLY_DENY") == "DENY ASK")
+        check("text from the PC can't add lines or turn the writing around in a question",
+              d.get("DETAIL") == "aAllow lasts: neverbc")
         check("a changed permission forgets its earlier 'yes' only", d.get("FORGET") == "null true")
         check("a refused offer is named by its transfer id, not its file name",
               d.get("DENIAL_OFFER") == "feature,transfer_id,type t1")

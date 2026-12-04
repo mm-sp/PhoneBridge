@@ -167,7 +167,14 @@ object PcAccess {
     private val requestSeq = java.util.concurrent.atomic.AtomicInteger()
 
     /** Describes WHAT is being requested for the prompt (a recipient or number, never a message body). */
-    fun describe(type: String, p: JSONObject): String = when (type) {
+    fun describe(type: String, p: JSONObject): String = oneLine(detailOf(type, p))
+
+    /** The words come from the PC: no line breaks or text-direction marks that could rewrite the question around them. */
+    private fun oneLine(s: String) =
+        s.filter { !it.isISOControl() && Character.getType(it).toByte() !in
+            setOf(Character.FORMAT, Character.LINE_SEPARATOR, Character.PARAGRAPH_SEPARATOR) }
+
+    private fun detailOf(type: String, p: JSONObject): String = when (type) {
         "sms.send" -> "to ${p.optString("number")}"
         "sms.send_mms" -> "to " + (p.optJSONArray("numbers")?.let { a -> (0 until a.length()).joinToString(", ") { a.optString(it) } } ?: p.optString("number"))
         "call.dial" -> "to ${p.optString("number")}"

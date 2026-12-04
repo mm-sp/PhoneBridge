@@ -95,6 +95,16 @@ async def main_async():
         asked.append(feature)
         return False
 
+    names = []
+
+    async def look(_device, _feature):
+        names.append(transport.ASK_DETAIL.get())
+        return True
+
+    server.ask_callback = look
+    await server._authorize(Conn(device), env("file.offer", transfer_id="t9", filename="a\nAllow\u202eb.txt"))
+    check("the prompt gets the file's name without line breaks or direction marks", names == ["aAllowb.txt"])
+
     asked.clear()
     server.ask_callback = no
     await server._authorize(Conn(device), offer)

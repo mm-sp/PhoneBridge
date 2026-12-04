@@ -464,7 +464,8 @@ class ControlChannelServer:
         refused_key = (conn.fingerprint, feature)
         if mode == perms.ASK and feature not in conn.granted and self.ask_callback is not None \
                 and time.monotonic() >= max(conn.ask_not_before.get(feature, 0.0), self._ask_refused.get(refused_key, 0.0)):
-            ASK_DETAIL.set(str(envelope.payload.get("filename", ""))[:80] if envelope.type == "file.offer" else "")
+            name = str(envelope.payload.get("filename", "")) if envelope.type == "file.offer" else ""
+            ASK_DETAIL.set("".join(c for c in name if c.isprintable())[:80])   # no line breaks or direction marks
             try:
                 if await asyncio.wait_for(self._ask_keeping_link(conn, device, feature), ASK_TIMEOUT):
                     approved = True

@@ -140,6 +140,8 @@ fun main(args: Array<String>) {
     println("REPLY_DENY ${PcAccess.resolve("notification_actions") { mapOf("notifications" to PcAccess.Mode.DENY)[it] }} " +
         "${PcAccess.resolve("notification_actions") { mapOf("notifications" to PcAccess.Mode.ALLOW)[it] }}")
 
+    println("DETAIL " + PcAccess.describe("apps.launch", JSONObject().put("pkg", "a\nAllow lasts: never\u202Eb\u2028c")))
+
     val denial = PcAccess.denial("files", "file.offer", JSONObject().put("transfer_id", "t1").put("filename", "secret.txt"))
     println("DENIAL_OFFER " + denial.keys().asSequence().sorted().joinToString(",") + " " + denial.getString("transfer_id"))
     val sms = PcAccess.denial("sms_send", "sms.send", JSONObject().put("number", "5550100").put("text", "private"))
