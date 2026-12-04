@@ -1,19 +1,19 @@
 # Release readiness
 
-## 1.5.0 (unreleased), 3 December 2026
+## 1.5.0 (unreleased), 4 December 2026
 
 | Check (run on the development machine) | Result |
 |---|---|
-| PC test suite, strict, 74 files, including the JVM-compiled Kotlin tests | 2165 passed, 0 failed |
-| Protocol fuzzer, six seeds of 45 s | no failures |
-| `gradle :app:lintDebug` | 0 errors, 46 warnings |
-| `gradle :app:assembleDebug :app:assembleRelease` | succeed; the release APK was built **unsigned**, only to prove R8 works |
-| Phone or tablet | **none of the 1.5.0 changes since the sprint started has been run on a device** |
-| Two separate networks | **not tested**; the relay was exercised on loopback only |
+| PC test suite, strict, 83 files, including the JVM-compiled Kotlin tests | 2368 passed, 0 failed, none skipped |
+| Protocol fuzzer, 45 s once and 90 s with three seeds | no failures |
+| `gradle :app:lintDebug :app:lintRelease` | 0 errors, 46 warnings each |
+| `gradle :app:assembleDebug :app:assembleRelease` | succeed; the release APK is minified and **unsigned** |
+| Phone | protocol 5, the new phone permissions and the in-app approval screen have **not been run on a device** |
+| Two separate networks | **not tested** |
 
-**Verdict: not ready to release.** Needed first: a device test of both apps (permissions, revocation, hotspot, screen
-sync, remote access), a relay test between two real networks, a signed build with its checks, and the owner's approval.
-No independent security audit has been done.
+**Verdict: not ready to release.** Needed first: a device test of both apps on this code, a relay test between two real
+networks, a signed build with its checks, an upgrade test from 1.4.0, and the owner's approval. No independent security
+audit has been done.
 
 ---
 
