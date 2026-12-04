@@ -22,6 +22,8 @@ object PcAccess {
     val FEATURES = linkedMapOf(
         "files_browse" to "Files: list them", "files_download" to "Files: copy them to the PC",
         "files_upload" to "Files: save files from the PC", "photos" to "Photos and videos", "notifications" to "Notifications",
+        "notification_actions" to "Notification buttons and replies",
+        "device_info" to "Device details: network names, storage, memory (shared only when set to Allow)",
         "sms" to "Messages (read)", "sms_send" to "Sending messages", "calls" to "Calls and contacts",
         "call_dial" to "Placing calls", "clipboard" to "Clipboard sync",
         "screen" to "Screen mirroring and camera", "remote_control" to "Remote control of this phone", "apps" to "Apps",
@@ -34,11 +36,13 @@ object PcAccess {
     /** Sensitive features ask by default; the rest keep working as before. */
     private val DEFAULTS = mapOf("sms" to Mode.ASK, "sms_send" to Mode.ASK, "calls" to Mode.ASK, "call_dial" to Mode.ASK,
         "remote_control" to Mode.ASK, "hotspot" to Mode.ASK, "files_browse" to Mode.ASK, "files_download" to Mode.ASK,
-        "files_upload" to Mode.ASK, "photos" to Mode.ASK)
+        "files_upload" to Mode.ASK, "photos" to Mode.ASK, "screen" to Mode.ASK, "apps" to Mode.ASK,
+        "clipboard" to Mode.ASK, "notification_actions" to Mode.ASK, "device_info" to Mode.DENY)
 
     /** Features where "Ask" means ask for EVERY request (with what is being requested), not once per connection:
-     *  sending a message or placing a call costs money and can't be undone. */
-    val ASK_EVERY_TIME = setOf("sms_send", "call_dial", "hotspot")
+     *  sending a message or placing a call costs money and can't be undone, and a yes for one file is not a yes for
+     *  the next. */
+    val ASK_EVERY_TIME = setOf("sms_send", "call_dial", "hotspot", "files_download", "files_upload")
 
     /** Which feature a PC->phone message belongs to (null = housekeeping or a reply, needs no permission). */
     fun featureFor(type: String): String? = when {
@@ -46,7 +50,8 @@ object PcAccess {
         type == "files.get" -> "files_download"
         type == "file.offer" -> "files_upload"
         type.startsWith("photos.") -> "photos"
-        type == "notifications.sync" || type == "notification.action" -> "notifications"
+        type == "notifications.sync" -> "notifications"
+        type == "notification.action" -> "notification_actions"
         type == "sms.send" || type == "sms.send_mms" -> "sms_send"
         type.startsWith("sms.") -> "sms"
         type == "call.dial" -> "call_dial"
@@ -85,6 +90,7 @@ object PcAccess {
     fun resolve(feature: String, chosen: (String) -> Mode?): Mode {
         chosen(feature)?.let { return it }
         if (feature in FILE_FEATURES && chosen("files") == Mode.DENY) return Mode.DENY   // else the default: Ask
+        if (feature == "notification_actions" && chosen("notifications") == Mode.DENY) return Mode.DENY
         // The hotspot was part of remote control until 1.5.0: a Deny there stays a Deny.
         if (feature == "hotspot" && chosen("remote_control") == Mode.DENY) return Mode.DENY
         return DEFAULTS[feature] ?: Mode.ALLOW
@@ -167,7 +173,10 @@ object PcAccess {
         "call.dial" -> "to ${p.optString("number")}"
         "files.list" -> "folder /${p.optString("path").take(80)}"
         "files.get" -> p.optString("path").take(80)
-        "file.offer" -> p.optString("filename").take(80)
+        "file.offer" -> p.optString("filename").take(80) + " (${p.optLong("size")} bytes) into Download/PhoneBridge" +
+            p.optString("dest_path").trim('/').take(80).let { if (it.isEmpty()) "" else "/$it" }
+        "apps.launch" -> p.optString("pkg").take(80)
+        "webcam.start" -> "${p.optString("facing", "back").take(8)} camera"
         else -> ""
     }
 
@@ -176,7 +185,10 @@ object PcAccess {
     fun ask(ctx: Context, feature: String, detail: String = ""): Boolean? {
         // Per-request features get their own prompt every time; others share one prompt per feature.
         val key = if (feature in ASK_EVERY_TIME) "$feature#${requestSeq.incrementAndGet()}" else feature
-        val prompt = prompts.open(key, feature, detail, ASK_MILLIS)
+        val prompt = prompts.open(key, feature, detail, ASK_MILLIS) ?: run {
+            PhoneAudit.log(ctx.applicationContext, "access.throttled", "feature" to feature)
+            return null   // just refused, or too many questions open: no answer, so nothing is done
+        }
         val app = ctx.applicationContext
         val nm = app.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         fun action(allow: Boolean) = PendingIntent.getBroadcast(

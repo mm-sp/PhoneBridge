@@ -185,10 +185,15 @@ class PhoneBridgeApp(Adw.Application):
         import asyncio
 
         from .security.permissions import FEATURES
+        from .transport import ASK_DETAIL
 
         loop = asyncio.get_running_loop()
         fut: asyncio.Future = loop.create_future()
         dialogs = self._close_when_abandoned(fut)
+        detail = ASK_DETAIL.get()
+        lasts = "Your answer is for this file only." if feature == "files" else "Your answer lasts until it disconnects."
+        if detail:
+            lasts = f"File: {detail}\n{lasts}"
 
         def show() -> bool:
             if fut.done():   # already given up on before the GTK thread got here
@@ -196,7 +201,7 @@ class PhoneBridgeApp(Adw.Application):
             win = self.get_active_window()
             dialog = Adw.MessageDialog(transient_for=win, heading=f"Allow {FEATURES[feature]}?",
                                        body=f"{device.name} wants to use “{FEATURES[feature]}” on this PC. "
-                                            "Your answer lasts until it disconnects.")
+                                            + lasts)
             dialog.add_response("deny", "Deny")
             dialog.add_response("allow", "Allow")
             dialog.set_response_appearance("allow", Adw.ResponseAppearance.SUGGESTED)

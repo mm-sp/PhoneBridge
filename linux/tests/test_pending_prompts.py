@@ -36,12 +36,27 @@ def main():
                                ("UNKNOWN", "false", "an unknown question allows nothing"),
                                ("LATE", "false 0", "a tap at or after the deadline allows nothing"),
                                ("CANCEL", "true false false", "a changed permission ends its own questions only"),
-                               ("ALL", "true 0", "a lost link ends every question")):
+                               ("ALL", "true 0", "a lost link ends every question"),
+                               ("QUIET_AFTER_NO", "true", "after a Deny it isn't asked again at once"),
+                               ("QUIET_ENDS", "true", "…and can be asked again later"),
+                               ("QUIET_AFTER_SILENCE", "true", "no answer also quietens it"),
+                               ("CHANGE_ASKS_AGAIN", "true", "changing the setting asks afresh"),
+                               ("NO_QUIET_AFTER_YES", "true", "a yes does not quieten"),
+                               ("NO_QUIET_AFTER_LOST_LINK", "true", "nor does a lost link"),
+                               ("CAP", "5", "only five questions can be open at once")):
         check(label, got.get(name) == value)
     app = (APP / "MainActivity.kt").read_text()
     service = (APP / "BridgeService.kt").read_text()
     check("the app shows the waiting question with the PC, the request, how long Allow lasts and how to undo it",
           all(s in app for s in ("PC: $pc", "Wants: ", "Allow lasts: ", "To take it back", "Expires in")))
+    check("a launch is forwarded to the PC only after an unobscured touch, whatever the intent says",
+          "forwardOnTouch = origin == Origin.USER" in app and "FLAG_WINDOW_IS_OBSCURED" in app
+          and "sync.onUserOpenedApp(origin)\n        else" not in app)
+    info = (APP / "DeviceInfo.kt").read_text()
+    basic = info[:info.index("if (!detailed) {")]
+    check("without the Device details permission no network name, carrier, custom name or storage is collected",
+          all(k not in basic for k in ('"wifi_ssid"', '"carrier"', '"storage_total"', '"ram_total"', '"sim_state"'))
+          and 'if (detailed) runCatching {\n            Settings.Global' in basic)
     check("a lost link cancels what is waiting", "PcAccess.prompts.cancel()" in service)
     print(f"\n{PASS} passed, {FAIL} failed")
     return 1 if FAIL else 0

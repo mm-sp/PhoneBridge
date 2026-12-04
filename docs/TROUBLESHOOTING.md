@@ -30,5 +30,8 @@
 | The phone asks again for files or photos after updating | Expected: they start at Ask. Change it under PC access on the phone if you want. |
 | Missed the Allow/Deny notification | Open PhoneBridge on the phone while the request is still waiting (45 seconds). Once it has expired, repeat the action on the PC. |
 | "Allow" on the notification asks for the screen lock | Intended on Android 12 and later: approving needs an unlocked phone. |
+| Opening the phone app no longer opens the viewer on the PC by itself | Touch the phone screen once; a launch without a touch is not forwarded. |
+| The PC shows no network name, signal or storage for the phone | Set "Device details" to Allow under PC access on the phone. |
+| A request is refused at once, without a question | You just refused or missed it; wait 30 seconds (phone) or a minute (PC). |
 
 Bug reports: see `CONTRIBUTING.md`. Never attach keys, logs with personal data, or `~/.config/phonebridge` contents.

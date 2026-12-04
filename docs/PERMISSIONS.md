@@ -20,11 +20,13 @@ Security screens apply on top of the Android permissions.
 
 ## What the paired PC may do (PC access, on the phone)
 
-Each is Allow, Ask or Deny. Listing files, copying files to the PC, saving files from the PC, photos, messages, calls,
-remote control and the hotspot start at Ask. Sending a text, placing a call and the hotspot ask every time; the others
-remember your answer until the PC disconnects, so one Allow for saving files covers further files on that connection.
-A waiting question is shown as a notification and inside the app, and expires after 45 seconds. Other features keep
-their earlier default (Allow); check the list after pairing.
+Each is Allow, Ask or Deny. Files (list, copy, save), photos, messages, calls, remote control, the hotspot, screen and
+camera, apps, clipboard writes and notification buttons start at Ask. Notification mirroring starts at Allow, and also
+needs Android's notification access. Device details start at Deny and are shared only on Allow.
+Sending a text, placing a call, the hotspot, copying a file and saving a file ask every time; the others remember your
+answer until the PC disconnects. To move many files at once, set that permission to Allow for the time being.
+A waiting question is shown as a notification and inside the app and expires after 45 seconds. After a Deny or no
+answer it is not asked again for 30 seconds; at most five questions wait at once.
 
 PC permissions given to the phone are described in `protocol/PROTOCOL.md`: only shared files can be stored; the rest are
 short and end with the connection.

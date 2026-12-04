@@ -167,6 +167,10 @@ def main():
               d.get("FILES_SET") == "files_browse=ASK,files_download=ASK,files_upload=DENY,files=DENY")
         check("allowing one part never allows the others",
               d.get("FILES_SET_NEW") == "files_browse=ALLOW,files_download=ASK,files_upload=ASK,files=ASK")
+        check("camera and screen, apps, clipboard writes and notification replies start at Ask, device details at Deny",
+              d.get("DEFAULT_SENSITIVE") == "ASK,ASK,ASK,ASK,DENY")
+        check("an explicit choice is never changed by the new defaults", d.get("CHOSEN_KEPT") == ",".join(["ALLOW"] * 5))
+        check("denied notifications deny replying too; allowed ones don't allow it", d.get("REPLY_DENY") == "DENY ASK")
         check("a changed permission forgets its earlier 'yes' only", d.get("FORGET") == "null true")
         check("a refused offer is named by its transfer id, not its file name",
               d.get("DENIAL_OFFER") == "feature,transfer_id,type t1")

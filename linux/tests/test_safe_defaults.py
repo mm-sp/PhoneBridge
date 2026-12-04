@@ -89,9 +89,19 @@ async def main_async():
     conn = Conn(device)
     check("approved at the prompt, the upload goes through", await server._authorize(conn, offer))
     await server._authorize(conn, offer)
-    check("…for this connection, asked once", asked == ["files"])
+    check("…for that file only: the next one is asked about again", asked == ["files", "files"])
+
+    async def no(_device, feature):
+        asked.append(feature)
+        return False
+
+    asked.clear()
+    server.ask_callback = no
     await server._authorize(Conn(device), offer)
-    check("…and asked again on the next connection", asked == ["files", "files"])
+    await server._authorize(Conn(device), offer)
+    check("after a No, reconnecting does not raise the prompt again", asked == ["files"])
+    server.forget_answers(FP, "files")
+    server.ask_callback = yes
 
     print("answers don't outlive what they were given for")
     asked.clear()
@@ -100,7 +110,7 @@ async def main_async():
     await server._authorize(conn, offer)
     server.forget_answers(FP, "files")   # what a change of the setting does (pc_control)
     await server._authorize(conn, offer)
-    check("changing the setting makes the next upload ask again", asked == ["files", "files"])
+    check("changing the setting ends the quiet time too", asked == ["files", "files"])
     server._connections.clear()  # noqa: SLF001
 
     conn = Conn(device)

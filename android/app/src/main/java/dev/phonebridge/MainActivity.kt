@@ -64,9 +64,23 @@ class MainActivity : Activity() {
 
     private fun reportLaunch(intent: Intent?) {
         val origin = if (intent?.getStringExtra(EXTRA_ORIGIN) == Origin.AUTO.wire) Origin.AUTO else Origin.USER
-        val sync = BridgeService.instance?.screenSync
-        if (sync != null) sync.onUserOpenedApp(origin)
-        else if (origin == Origin.USER) ScreenSync.pendingOpen = true   // service not up yet: forwarded when the link is
+        // Any app can start this activity and say what it likes in the intent, so a launch counts as the owner's only
+        // once the screen is touched. The extra can only hold a launch back, never vouch for it.
+        forwardOnTouch = origin == Origin.USER
+        if (origin == Origin.AUTO) BridgeService.instance?.screenSync?.onUserOpenedApp(origin)
+    }
+
+    private var forwardOnTouch = false
+
+    override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean {
+        if (forwardOnTouch && ev.actionMasked == android.view.MotionEvent.ACTION_DOWN &&
+            ev.flags and android.view.MotionEvent.FLAG_WINDOW_IS_OBSCURED == 0) {
+            forwardOnTouch = false
+            val sync = BridgeService.instance?.screenSync
+            if (sync != null) sync.onUserOpenedApp(Origin.USER)
+            else ScreenSync.pendingOpen = true   // service not up yet: forwarded when the link is
+        }
+        return super.dispatchTouchEvent(ev)
     }
 
     override fun onResume() {

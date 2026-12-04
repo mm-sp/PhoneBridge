@@ -134,6 +134,12 @@ fun main(args: Array<String>) {
     remembered.forget("files_upload")
     println("FORGET ${remembered.get("s1", "files_upload")} ${remembered.get("s1", "files_browse")}")
 
+    val fresh = listOf("screen", "apps", "clipboard", "notification_actions", "device_info")
+    println("DEFAULT_SENSITIVE " + fresh.joinToString(",") { f -> PcAccess.resolve(f) { null }.name })
+    println("CHOSEN_KEPT " + fresh.joinToString(",") { f -> PcAccess.resolve(f) { PcAccess.Mode.ALLOW }.name })
+    println("REPLY_DENY ${PcAccess.resolve("notification_actions") { mapOf("notifications" to PcAccess.Mode.DENY)[it] }} " +
+        "${PcAccess.resolve("notification_actions") { mapOf("notifications" to PcAccess.Mode.ALLOW)[it] }}")
+
     val denial = PcAccess.denial("files", "file.offer", JSONObject().put("transfer_id", "t1").put("filename", "secret.txt"))
     println("DENIAL_OFFER " + denial.keys().asSequence().sorted().joinToString(",") + " " + denial.getString("transfer_id"))
     val sms = PcAccess.denial("sms_send", "sms.send", JSONObject().put("number", "5550100").put("text", "private"))

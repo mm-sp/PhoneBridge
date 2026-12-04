@@ -9,6 +9,7 @@ from pairing) is what actually authenticates "this is the phone I paired with".
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import json
 import logging
 import ssl
@@ -48,6 +49,13 @@ BUSY_MARKER = b"PBBUSY "
 VERSION_MARKER = b"PBVERSION "
 # A message whose handler fails is dropped; this many on one connection end it.
 MAX_HANDLER_ERRORS = 5
+# Connections that have not authenticated yet, at once: from one address and in all.
+MAX_PENDING_PER_ADDRESS, MAX_PENDING = 16, 64
+# Authenticated sessions one phone may start in a minute (it retries every 1.5 s at its fastest).
+MAX_SESSIONS_PER_MINUTE = 60
+ASK_REFUSED_SECONDS = 60   # after a "no" or no answer, not asked again for this long, even on a new connection
+# What the open prompt is about (a file name), for the dialog.
+ASK_DETAIL: contextvars.ContextVar[str] = contextvars.ContextVar("ask_detail", default="")
 
 Handler = Callable[["DeviceConnection", Envelope], Awaitable[None]]
 
@@ -313,6 +321,9 @@ class ControlChannelServer:
         # Security engine (all optional: the server works without any of it, e.g. in unit tests).
         self.ledger: sec_ledger.SecurityLedger | None = None
         self.throttle = AuthThrottle()
+        self._pending: dict[str, int] = {}   # address -> connections not yet authenticated
+        self._session_times: dict[str, list[float]] = {}
+        self._ask_refused: dict[tuple[str, str], float] = {}   # (phone, feature) -> not asked before
         # async (device, feature) -> bool, set by the GUI to raise an "allow this?" prompt for "ask" permissions.
         self.ask_callback = None
         self.usb_serials: list[str] = []   # phones with an active USB tunnel (usb_link.py), shown in the dashboard
@@ -367,6 +378,7 @@ class ControlChannelServer:
 
     def forget_answers(self, fingerprint: str, feature: str) -> None:
         """The setting was changed: what was answered to an Ask prompt earlier on this connection no longer counts."""
+        self._ask_refused.pop((fingerprint, feature), None)
         conn = self._connections.get(fingerprint)
         if conn is not None:
             conn.granted.discard(feature)
@@ -448,16 +460,23 @@ class ControlChannelServer:
         # `re` was checked against what this connection asked for before we got here (see the receive loop)
         if mode == perms.ASK and feature == "files" and envelope.re is not None:
             return True   # the answer to something this PC's owner asked the phone for
+        approved = False   # this message
+        refused_key = (conn.fingerprint, feature)
         if mode == perms.ASK and feature not in conn.granted and self.ask_callback is not None \
-                and time.monotonic() >= conn.ask_not_before.get(feature, 0.0):
+                and time.monotonic() >= max(conn.ask_not_before.get(feature, 0.0), self._ask_refused.get(refused_key, 0.0)):
+            ASK_DETAIL.set(str(envelope.payload.get("filename", ""))[:80] if envelope.type == "file.offer" else "")
             try:
                 if await asyncio.wait_for(self._ask_keeping_link(conn, device, feature), ASK_TIMEOUT):
-                    conn.granted.add(feature)
+                    approved = True
+                    if feature != "files":   # a yes for one file is not a yes for the next
+                        conn.granted.add(feature)
                 else:
-                    conn.ask_not_before[feature] = float("inf")   # "no" lasts for this connection, like "yes"
+                    conn.ask_not_before[feature] = float("inf")   # "no" lasts for this connection
+                    self._ask_refused[refused_key] = time.monotonic() + ASK_REFUSED_SECONDS
             except Exception:  # noqa: BLE001 - timeout or UI failure counts as "no"
                 # Nobody answered: don't stack a new prompt (and stall the link again) for every following message.
                 conn.ask_not_before[feature] = time.monotonic() + ASK_RETRY_SECONDS
+                self._ask_refused[refused_key] = time.monotonic() + ASK_RETRY_SECONDS
         if device is not None and mode == perms.ASK:   # switched off while the prompt was open: that wins
             current = PairedDevice.load(conn.fingerprint)
             if current is None or perms.mode_of(current, feature) == perms.DENY:
@@ -465,7 +484,7 @@ class ControlChannelServer:
         if conn.closed:   # whatever was answered, it was for a connection that is gone
             self.audit(sec_ledger.DENIED, conn.fingerprint, feature=feature, message=envelope.type, reason="connection_closed")
             return False
-        if mode == perms.ALLOW or (mode == perms.ASK and feature in conn.granted):
+        if mode == perms.ALLOW or (mode == perms.ASK and (approved or feature in conn.granted)):
             return True
         self.audit(sec_ledger.DENIED, conn.fingerprint, feature=feature, message=envelope.type, mode=mode)
         denial = {"feature": feature, "type": envelope.type}
@@ -669,6 +688,35 @@ class ControlChannelServer:
 
     async def handle_stream(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter, relayed: bool) -> None:
         """One accepted connection, direct (relayed=False) or arriving through the relay (relayed=True)."""
+        peer = writer.get_extra_info("peername")
+        ip = peer[0] if peer else "?"
+        if self._pending.get(ip, 0) >= MAX_PENDING_PER_ADDRESS or sum(self._pending.values()) >= MAX_PENDING:
+            writer.close()   # not logged: a flood must not fill the ledger
+            return
+        self._pending[ip] = self._pending.get(ip, 0) + 1
+        waiting = [True]
+
+        def admitted() -> None:   # it said who it is (and, for a session, proved it): no longer counted
+            if waiting[0]:
+                waiting[0] = False
+                self._pending[ip] -= 1
+                if not self._pending[ip]:
+                    del self._pending[ip]
+
+        try:
+            await self._serve_stream(reader, writer, relayed, admitted)
+        finally:
+            admitted()
+
+    def _session_allowed(self, fingerprint: str) -> bool:
+        now = time.monotonic()
+        recent = [t for t in self._session_times.get(fingerprint, []) if now - t < 60]
+        allowed = len(recent) < MAX_SESSIONS_PER_MINUTE
+        self._session_times[fingerprint] = recent + [now] if allowed else recent
+        return allowed
+
+    async def _serve_stream(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter, relayed: bool,
+                            admitted: Callable[[], None]) -> None:
         try:
             # The first line names the connection ("<fp>", "<fp>:file:…", "<fp>:video"): short, ASCII, and it must arrive
             # promptly — a client that stalls, sends an endless line or sends junk is simply dropped.
@@ -686,6 +734,9 @@ class ControlChannelServer:
         if (ip not in THROTTLE_EXEMPT and self.throttle.blocked(ip)) or self.locked_down:
             writer.close()   # throttled address, or "disconnect all" lockdown: don't even look at the request
             return
+
+        if ":file:" in identity or identity.endswith(":video"):
+            admitted()
 
         if ":file:" in identity:
             # "<fp>:file:<transfer_id>:<offset>" — one data connection per file (file_transfer.py)
@@ -770,6 +821,11 @@ class ControlChannelServer:
         # Another phone may have completed its handshake while this one was in progress.
         if await self._refuse_if_busy(device, writer):
             return
+        if not self._session_allowed(fingerprint):
+            self.audit(sec_ledger.AUTH_THROTTLED, fingerprint, reason="too_many_sessions")
+            writer.close()
+            return
+        admitted()
         old = self._connections.get(fingerprint)
         if old is not None:  # phone reconnected before we noticed the old socket died
             old.close()

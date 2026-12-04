@@ -406,6 +406,9 @@ with `ch` set to `file`/`video` and `payload` holding raw bytes directly
 |---|---|---|
 | `device.info` (extended) | phone→pc | adds `model, android_version, battery_temp_c, battery_health, carrier, network_type, signal_level (0-4), signal_dbm, sim_state, on_wifi, wifi_rssi, wifi_signal_pct, wifi_link_mbps, storage_total, storage_free, ram_total, ram_free` |
 | `device.info_request` | pc→phone | `{}` — phone answers with `device.info` |
+
+The phone always sends `name, model, os, android_version, sdk, battery_pct, charging, on_wifi, hotspot_on`. Every other
+field of `device.info` is sent only while the owner has set "Device details" to Allow on the phone (default Deny).
 | `notifications.sync` | pc→phone | `{}` — phone answers with `notifications.all` |
 | `notifications.all` | phone→pc | `{notifications:[<notification.posted payload>…]}` — the full active set, replaces the PC's list |
 | `notifications.unavailable` | phone→pc | `{}` — notification access not granted |

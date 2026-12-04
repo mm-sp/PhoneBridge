@@ -5,6 +5,10 @@
 **Update the PC app and the phone app together.** This release speaks protocol version 5 only: a 1.5.0 PC refuses a 1.4.0 phone and the other way round. You do not need to pair again.
 
 ### Changed
+- **Changed, security (phone app):** screen and camera, apps, setting the phone clipboard and notification buttons and replies now start at Ask; choices you made are kept. Copying and saving files ask for each file.
+- **Changed, privacy (phone app):** network names and signal, carrier, the phone's custom name, storage and memory are sent only if "Device details" is set to Allow (off by default). Name, model, Android version, battery and whether Wi-Fi or hotspot is on are still sent.
+- **Changed, security (phone app):** opening PhoneBridge opens the PC viewer only once you touch the screen, so another app cannot do it for you. The boot receiver is no longer exported.
+- **Security:** limits on unauthenticated connections and new sessions; a refused question is not asked again right away, even after reconnecting; at most five questions wait on the phone. On the PC an Allow for a file covers that file only.
 - Phone app: a request waiting for Allow or Deny is now also shown inside the app, naming the PC, what it wants, how long Allow lasts, how to take it back and the time left. Disconnecting or changing the setting cancels it.
 - **Changed, security (phone app): files and photos ask first.** Browsing the phone's files, downloading from it, sending files to it and reading its photos are four separate settings, each starting at Ask. If you had set the old files permission to Deny, all three stay Deny; otherwise, including an earlier Allow, all three start at Ask. A file you fetch from the PC using the phone app needs no extra prompt.
 - **Shared folder instead of the home folder.** The phone can browse and download only `~/PhoneBridge-Shared/Outgoing`. Files from the phone arrive in `~/PhoneBridge-Shared/Incoming` (limits: 2 GiB per file, 4 GiB in total, two uploads at a time). Your old `~/Downloads/PhoneBridge` is not touched.

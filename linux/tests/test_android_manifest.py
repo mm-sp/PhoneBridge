@@ -78,6 +78,20 @@ def main() -> int:
     check("QR scanner value read directly: fullSensor",
           acts.get(QR_SCANNER) is not None and acts[QR_SCANNER].get(ANDROID + "screenOrientation") == "fullSensor")
 
+    print("exported components")
+    exported = {e.get(ANDROID + "name"): e.get(ANDROID + "permission") for e in root.find("./application")
+                if e.get(ANDROID + "exported") == "true"}
+    check("only the launcher and the two system-bound services are exported",
+          exported == {".MainActivity": None,
+                       ".NotificationRelay": "android.permission.BIND_NOTIFICATION_LISTENER_SERVICE",
+                       ".InputService": "android.permission.BIND_ACCESSIBILITY_SERVICE"})
+    check("every component says whether it is exported",
+          all(e.get(ANDROID + "exported") for e in root.find("./application")))
+    check("the boot receiver still listens for boot and update, and ignores other actions",
+          "android.intent.action.BOOT_COMPLETED" in text and "android.intent.action.MY_PACKAGE_REPLACED" in text
+          and "intent.action != Intent.ACTION_BOOT_COMPLETED" in
+          (MANIFEST.parent / "java/dev/phonebridge/BridgeService.kt").read_text(encoding="utf-8"))
+
     print("2. the guard really fires (mutated copies must be reported)")
     main_line = 'android:screenOrientation="sensorLandscape"'
     qr_line = 'android:screenOrientation="fullSensor"'
