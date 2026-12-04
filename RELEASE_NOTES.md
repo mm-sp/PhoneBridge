@@ -5,6 +5,7 @@
 **Update the PC app and the phone app together.** This release speaks protocol version 5 only: a 1.5.0 PC refuses a 1.4.0 phone and the other way round. You do not need to pair again.
 
 ### Changed
+- **Changed, security (PC):** automatic PC-to-phone clipboard copying is off until you switch on "Sync automatically"; the choice is now remembered.
 - **Changed, security (phone app):** screen and camera, apps, setting the phone clipboard and notification buttons and replies now start at Ask; choices you made are kept. Copying and saving files ask for each file.
 - **Changed, privacy (phone app):** network names and signal, carrier, the phone's custom name, storage and memory are sent only if "Device details" is set to Allow (off by default). Name, model, Android version, battery and whether Wi-Fi or hotspot is on are still sent.
 - **Changed, security (phone app):** opening PhoneBridge opens the PC viewer only once you touch the screen, so another app cannot do it for you. The boot receiver is no longer exported.
