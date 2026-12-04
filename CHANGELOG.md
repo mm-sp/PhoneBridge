@@ -1,6 +1,8 @@
 # Changelog
 
 ## 1.5.0 - unreleased
+- Phone: opening PhoneBridge no longer sends the clipboard by itself; it goes after you first touch the screen, so
+  another app cannot cause a send by bringing PhoneBridge to the front.
 - **Incompatible: protocol version 5.** The PC app and the phone app must both be 1.5.0; neither works with 1.4.0 and
   nothing falls back. Pairings are kept. Replies carry the id of their request, and listings, files and hotspot
   credentials nobody asked for are refused.

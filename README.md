@@ -12,7 +12,7 @@ Labels: **Implemented** = built and covered by automated tests and/or the author
 | QR / PIN pairing (SPAKE2), encrypted sessions, discovery, USB link | Implemented |
 | Notifications (mirror, dismiss, reply) | Implemented |
 | File transfer both ways (resume, SHA-256), photo browser | Implemented. The phone reads only `~/PhoneBridge-Shared/Outgoing`; uploads arrive in `Incoming` (2 GiB per file) |
-| Clipboard sync (text, images) | Implemented (phone to PC only while the app is focused: Android 10+ limit). PC history is off until you turn it on |
+| Clipboard sync (text, images) | Implemented (phone to PC only while the app is focused: Android 10+ limit; opening the app sends nothing until you touch it). PC history is off until you turn it on |
 | SMS read and send | Implemented |
 | MMS | **Partial** - never sent through a real carrier |
 | Calls (history, dial, answer, mute) | **Partial** - declining a call is best-effort on Android |

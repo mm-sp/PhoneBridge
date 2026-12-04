@@ -49,9 +49,6 @@ def main():
     service = (APP / "BridgeService.kt").read_text()
     check("the app shows the waiting question with the PC, the request, how long Allow lasts and how to undo it",
           all(s in app for s in ("PC: $pc", "Wants: ", "Allow lasts: ", "To take it back", "Expires in")))
-    check("a launch is forwarded to the PC only after an unobscured touch, whatever the intent says",
-          "forwardOnTouch = origin == Origin.USER" in app and "FLAG_WINDOW_IS_OBSCURED" in app
-          and "sync.onUserOpenedApp(origin)\n        else" not in app)
     info = (APP / "DeviceInfo.kt").read_text()
     basic = info[:info.index("if (!detailed) {")]
     check("without the Device details permission no network name, carrier, custom name or storage is collected",

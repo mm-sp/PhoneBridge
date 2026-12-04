@@ -64,23 +64,29 @@ class MainActivity : Activity() {
 
     private fun reportLaunch(intent: Intent?) {
         val origin = if (intent?.getStringExtra(EXTRA_ORIGIN) == Origin.AUTO.wire) Origin.AUTO else Origin.USER
-        // Any app can start this activity and say what it likes in the intent, so a launch counts as the owner's only
-        // once the screen is touched. The extra can only hold a launch back, never vouch for it.
-        forwardOnTouch = origin == Origin.USER
+        launchGate.launched(origin == Origin.AUTO)
         if (origin == Origin.AUTO) BridgeService.instance?.screenSync?.onUserOpenedApp(origin)
     }
 
-    private var forwardOnTouch = false
+    private val launchGate = LaunchGate()
 
     override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean {
-        if (forwardOnTouch && ev.actionMasked == android.view.MotionEvent.ACTION_DOWN &&
-            ev.flags and android.view.MotionEvent.FLAG_WINDOW_IS_OBSCURED == 0) {
-            forwardOnTouch = false
-            val sync = BridgeService.instance?.screenSync
-            if (sync != null) sync.onUserOpenedApp(Origin.USER)
-            else ScreenSync.pendingOpen = true   // service not up yet: forwarded when the link is
+        if (ev.actionMasked == android.view.MotionEvent.ACTION_DOWN) {
+            val touch = launchGate.touch(ev.flags and android.view.MotionEvent.FLAG_WINDOW_IS_OBSCURED != 0)
+            if (touch.forwardLaunch) {
+                val sync = BridgeService.instance?.screenSync
+                if (sync != null) sync.onUserOpenedApp(Origin.USER)
+                else ScreenSync.pendingOpen = true   // service not up yet: forwarded when the link is
+            }
+            // Delayed, so that a tap on "Send clipboard to PC now" is handled (and reported) by that button first.
+            if (touch.first) statusHandler.postDelayed({ if (resumed) Clipboard.sendIfNew(this) }, 400)
         }
         return super.dispatchTouchEvent(ev)
+    }
+
+    override fun onStop() {
+        launchGate.hidden()
+        super.onStop()
     }
 
     override fun onResume() {
@@ -155,8 +161,9 @@ class MainActivity : Activity() {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        // The only moment Android 10+ lets us read the clipboard: while we're focused.
-        if (hasFocus) Clipboard.sendIfNew(this)
+        // The only moment Android 10+ lets us read the clipboard: while we're focused. Not for a screen another app may
+        // have just put in front of the owner: see LaunchGate.
+        if (hasFocus && launchGate.touched) Clipboard.sendIfNew(this)
     }
 
     // ------------------------------------------------------------------ UI
