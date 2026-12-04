@@ -8,13 +8,10 @@ import java.net.DatagramSocket
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.SocketTimeoutException
-import java.security.MessageDigest
-import java.security.cert.X509Certificate
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.locks.ReentrantLock
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLSocket
-import javax.net.ssl.X509TrustManager
 import kotlin.concurrent.withLock
 
 /**
@@ -301,27 +298,6 @@ class Connection private constructor(private val socket: SSLSocket, pc: PairedPc
             }
         }
     }
-}
-
-/**
- * Certificate pinning: the PC's self-signed certificate is trusted if, and only if, its SHA-256 equals the fingerprint
- * handed over (inside the PIN-authenticated channel) at pairing. There is no CA, no hostname check and no expiry check by
- * design — the pin IS the identity. This is a client-side manager only; it never accepts client certificates.
- */
-private class PinningTrustManager(private val expectedSha256Hex: String) : X509TrustManager {
-    override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) {
-        throw java.security.cert.CertificateException("this side never authenticates peers by client certificate")
-    }
-
-    override fun checkServerTrusted(chain: Array<out X509Certificate>, authType: String?) {
-        if (chain.isEmpty()) throw java.security.cert.CertificateException("the PC sent no certificate")
-        val actual = MessageDigest.getInstance("SHA-256").digest(chain[0].encoded).toHex()
-        if (!MessageDigest.isEqual(actual.lowercase().toByteArray(), expectedSha256Hex.lowercase().toByteArray())) {
-            throw java.security.cert.CertificateException("PC certificate doesn't match the one from pairing")
-        }
-    }
-
-    override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
 }
 
 /**
