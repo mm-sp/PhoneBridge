@@ -1,6 +1,8 @@
 # Changelog
 
 ## 1.5.0 - unreleased
+- PC: "Sync automatically" for the clipboard is now off until you turn it on, and the choice is remembered. Upgrading
+  users who relied on automatic PC-to-phone copying need to switch it on once.
 - Phone: opening PhoneBridge no longer sends the clipboard by itself; it goes after you first touch the screen, so
   another app cannot cause a send by bringing PhoneBridge to the front.
 - **Incompatible: protocol version 5.** The PC app and the phone app must both be 1.5.0; neither works with 1.4.0 and

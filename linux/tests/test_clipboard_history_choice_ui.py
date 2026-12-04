@@ -65,5 +65,13 @@ page.keep_switch.set_active(False)
 check("turning it off keeps the file for later", cp.HISTORY_PATH.exists() and page.notice.get_visible())
 page.delete_saved()
 check("a confirmed delete removes it", not cp.HISTORY_PATH.exists() and not page.notice.get_visible())
+print("test_clipboard_sync_off_by_default")
+check("automatic sync is off until chosen", privacy.get("clipboard_sync") == 0 and not page.sync_switch.get_active())
+page.sync_switch.set_active(True)
+check("turning it on is remembered", privacy.get("clipboard_sync") == 1
+      and cp.ClipboardPage(on_send_to_phone=lambda _t: None).sync_switch.get_active())
+page.sync_switch.set_active(False)
+check("…and so is turning it off", privacy.get("clipboard_sync") == 0
+      and not cp.ClipboardPage(on_send_to_phone=lambda _t: None).sync_switch.get_active())
 print(f"{PASS} passed, {FAIL} failed")
 sys.exit(1 if FAIL else 0)

@@ -162,7 +162,7 @@ class ClipboardBridge:
 
 
 class ClipboardPage(Gtk.Box):
-    """Everything copied on either device, newest first. Sync is automatic; each entry
+    """Everything copied on either device, newest first. Sync is automatic when switched on; each entry
     can be copied again on the PC or re-sent to the phone."""
 
     def __init__(self, on_send_to_phone) -> None:
@@ -179,7 +179,8 @@ class ClipboardPage(Gtk.Box):
         header = Gtk.Box(spacing=8, margin_top=12, margin_start=16, margin_end=16)
         header.append(Gtk.Label(label="Clipboard history", xalign=0, hexpand=True, css_classes=["title-3"]))
         header.append(Gtk.Label(label="Sync automatically"))
-        self.sync_switch = Gtk.Switch(active=True, valign=Gtk.Align.CENTER)
+        self.sync_switch = Gtk.Switch(active=bool(privacy.get("clipboard_sync")), valign=Gtk.Align.CENTER)
+        self.sync_switch.connect("notify::active", lambda s, _p: privacy.set_value("clipboard_sync", int(s.get_active())))
         header.append(self.sync_switch)
         clear = Gtk.Button(label="Clear history")
         clear.connect("clicked", self._on_clear)
@@ -204,7 +205,7 @@ class ClipboardPage(Gtk.Box):
         self._update_notice()
 
         hint = Gtk.Label(
-            label="Text you copy on the PC is sent to the phone instantly. Android only lets apps read the "
+            label="With “Sync automatically” on, text you copy on the PC is sent to the phone. Android only lets apps read the "
                   "clipboard while they're on screen, so on the phone, copy then tap \"Send clipboard to PC\" "
                   "in the PhoneBridge notification (or just open the app).",
             wrap=True, xalign=0, css_classes=["dim-label", "caption"], margin_start=16, margin_end=16,
