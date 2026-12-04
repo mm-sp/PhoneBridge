@@ -7,7 +7,6 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import org.json.JSONObject
-import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
@@ -154,7 +153,8 @@ object PcAccess {
     }
 
     // ---- "Ask": a notification with Allow / Deny, answered through PcAccessReceiver
-    private val pending = ConcurrentHashMap<String, CompletableFuture<Boolean>>()
+    private const val ASK_MILLIS = 45_000L
+    val prompts = PendingPrompts { android.os.SystemClock.elapsedRealtime() }
     private const val ACTION = "dev.phonebridge.PC_ACCESS_ANSWER"
 
     private val requestSeq = java.util.concurrent.atomic.AtomicInteger()
@@ -175,7 +175,7 @@ object PcAccess {
     fun ask(ctx: Context, feature: String, detail: String = ""): Boolean? {
         // Per-request features get their own prompt every time; others share one prompt per feature.
         val key = if (feature in ASK_EVERY_TIME) "$feature#${requestSeq.incrementAndGet()}" else feature
-        val fut = pending.computeIfAbsent(key) { CompletableFuture() }
+        val prompt = prompts.open(key, feature, detail, ASK_MILLIS)
         val app = ctx.applicationContext
         val nm = app.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         fun action(allow: Boolean) = PendingIntent.getBroadcast(
@@ -189,25 +189,33 @@ object PcAccess {
             .setContentText(if (feature in ASK_EVERY_TIME) "Your paired PC is asking. You will be asked again next time."
                             else "Your paired PC is asking. This lasts until it disconnects.")
             .setAutoCancel(true)
+            // Opens the app, where the same question is shown in full. Marked automatic so the PC isn't told to open.
+            .setContentIntent(PendingIntent.getActivity(app, 0,
+                Intent(app, MainActivity::class.java).putExtra(MainActivity.EXTRA_ORIGIN, "auto"),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
             .addAction(Notification.Action.Builder(null, "Allow", action(true)).build())
             .addAction(Notification.Action.Builder(null, "Deny", action(false)).build())
             .build()
         val id = 7000 + (key.hashCode() and 0xfff)
         nm.notify(id, notification)
         PhoneAudit.log(app, "access.asked", "feature" to feature)
+        var result: Boolean? = null
         return try {
-            fut.get(45, TimeUnit.SECONDS)
+            result = prompt.answer.get(maxOf(0L, prompt.deadline - android.os.SystemClock.elapsedRealtime()), TimeUnit.MILLISECONDS)
+            result
         } catch (_: Exception) {
             null
         } finally {
-            pending.remove(key, fut)
+            prompts.close(prompt)
             nm.cancel(id)
+            PhoneAudit.log(app, "access.answered", "feature" to feature,
+                "answer" to when (result) { true -> "allowed"; false -> "denied"; null -> "none" })
         }
     }
 
-    fun isPending(feature: String) = pending.containsKey(feature)
+    fun isPending(feature: String) = prompts.isOpen(feature)
 
-    fun answer(feature: String, allow: Boolean) { pending[feature]?.complete(allow) }
+    fun answer(key: String, allow: Boolean) { prompts.answer(key, allow) }
 }
 
 class PcAccessReceiver : BroadcastReceiver() {

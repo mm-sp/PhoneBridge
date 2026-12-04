@@ -7,6 +7,12 @@ object Store {
     fun identity(ctx: Context): SecureSession.Identity = throw NotImplementedError("device only")
 }
 
+class MainActivity {
+    companion object {
+        const val EXTRA_ORIGIN = "pb_origin"
+    }
+}
+
 class BridgeService {
     fun forgetAnswers(feature: String): Unit = throw NotImplementedError("device only: $feature")
     fun onWithdrawn(feature: String): Unit = throw NotImplementedError("device only: $feature")

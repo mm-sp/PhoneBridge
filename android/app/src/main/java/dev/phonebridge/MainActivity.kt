@@ -81,14 +81,62 @@ class MainActivity : Activity() {
             BridgeService.instance?.let { if (!it.isConnected()) it.wake() } ?: BridgeService.start(this)
         }
         refresh()
+        laterPrompts.clear()   // coming back to the app shows a question put off with "Later" again
+        promptTicker.run()
     }
 
     override fun onPause() {
         resumed = false
+        statusHandler.removeCallbacks(promptTicker)
+        closePrompt()
         BridgeService.stateListener = null
         BridgeService.pcListener = null
         current?.onHide()
         super.onPause()
+    }
+
+    // ---- a question from the PC that is waiting for Allow or Deny (see PcAccess.ask)
+    private val statusHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private var promptDialog: AlertDialog? = null
+    private var promptShown: PendingPrompts.Prompt? = null
+    private val laterPrompts = HashSet<String>()
+    private val promptTicker = object : Runnable {
+        override fun run() {
+            showPendingPrompt()
+            statusHandler.postDelayed(this, 1000)
+        }
+    }
+
+    private fun closePrompt() {
+        promptShown = null
+        promptDialog?.dismiss()
+        promptDialog = null
+    }
+
+    private fun showPendingPrompt() {
+        val live = PcAccess.prompts.live()
+        if (promptShown != null && live.none { it === promptShown }) closePrompt()   // answered, expired or withdrawn
+        val p = promptShown ?: live.firstOrNull { it.key !in laterPrompts } ?: return
+        val seconds = maxOf(0L, (p.deadline - android.os.SystemClock.elapsedRealtime()) / 1000)
+        val pc = Store.load(this)?.name ?: "your paired PC"
+        val lasts = if (p.feature in PcAccess.ASK_EVERY_TIME) "this one time only" else "until the PC disconnects"
+        val text = "PC: $pc\nWants: ${PcAccess.FEATURES[p.feature] ?: p.feature}" +
+            (if (p.detail.isEmpty()) "" else "\nWhat: ${p.detail}") +
+            "\nAllow lasts: $lasts\nTo take it back: set it to Deny under PC access.\n\nExpires in $seconds s"
+        promptDialog?.let { it.setMessage(text); return }
+        promptShown = p
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Allow this PC request?")
+            .setMessage(text)
+            .setPositiveButton("Allow") { _, _ -> PcAccess.answer(p.key, true); closePrompt() }
+            .setNegativeButton("Deny") { _, _ -> PcAccess.answer(p.key, false); closePrompt() }
+            .setNeutralButton("Later") { _, _ -> laterPrompts.add(p.key); closePrompt() }
+            .setOnCancelListener { laterPrompts.add(p.key); closePrompt() }
+            .create()
+        promptDialog = dialog
+        dialog.show()
+        // Another app drawn over the button must not be able to collect the tap.
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).filterTouchesWhenObscured = true
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {

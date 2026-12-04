@@ -208,6 +208,7 @@ class BridgeService : Service() {
                 c.close()
                 conn = null
                 Transfer.onLinkLost(c)
+                PcAccess.prompts.cancel()   // nothing asked on this link can still be allowed
                 infoTask?.cancel(false)
                 pingTask?.cancel(false)
                 syncTask?.cancel(false)
@@ -523,7 +524,11 @@ class BridgeService : Service() {
     }
 
     /** A permission was changed: what "Ask" remembered for it no longer holds. */
-    fun forgetAnswers(feature: String) = askAnswers.forget(feature)
+    /** After a permission change: earlier answers and open questions about it no longer count. */
+    fun forgetAnswers(feature: String) {
+        askAnswers.forget(feature)
+        PcAccess.prompts.cancel(feature)
+    }
 
     /** A permission was switched to Deny: what is running under it ends now. */
     fun onWithdrawn(feature: String) {
