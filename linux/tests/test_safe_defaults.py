@@ -93,6 +93,25 @@ async def main_async():
     await server._authorize(Conn(device), offer)
     check("…and asked again on the next connection", asked == ["files", "files"])
 
+    print("answers don't outlive what they were given for")
+    asked.clear()
+    conn = Conn(device)
+    server._connections[FP] = conn  # noqa: SLF001
+    await server._authorize(conn, offer)
+    server.forget_answers(FP, "files")   # what a change of the setting does (pc_control)
+    await server._authorize(conn, offer)
+    check("changing the setting makes the next upload ask again", asked == ["files", "files"])
+    server._connections.clear()  # noqa: SLF001
+
+    conn = Conn(device)
+
+    async def yes_but_gone(_device, _feature):
+        conn.closed = True   # replaced or lost while the question was open
+        return True
+
+    server.ask_callback = yes_but_gone
+    check("a yes for a connection that has ended runs nothing", not await server._authorize(conn, offer))
+
     print("Get PC clipboard")
     loop = asyncio.get_running_loop()
     clip = {"value": "secret words"}

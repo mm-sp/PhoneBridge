@@ -184,6 +184,10 @@ object PcAccess {
             Intent(app, PcAccessReceiver::class.java).setAction(ACTION).putExtra("feature", key).putExtra("allow", allow),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val label = FEATURES[feature] ?: feature
+        fun button(title: String, allow: Boolean) = Notification.Action.Builder(null, title, action(allow)).apply {
+            // Allowing from a locked screen needs the owner to unlock first (Android 12+).
+            if (allow && android.os.Build.VERSION.SDK_INT >= 31) setAuthenticationRequired(true)
+        }.build()
         val notification = Notification.Builder(app, BridgeService.CHANNEL_ALERTS)
             .setSmallIcon(android.R.drawable.ic_lock_lock)
             .setContentTitle(if (feature in ASK_EVERY_TIME) "Allow the PC to do this? ($label $detail)".trim() else "Allow the PC to use “$label”?")
@@ -194,8 +198,9 @@ object PcAccess {
             .setContentIntent(PendingIntent.getActivity(app, 0,
                 Intent(app, MainActivity::class.java).putExtra(MainActivity.EXTRA_ORIGIN, "auto"),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
-            .addAction(Notification.Action.Builder(null, "Allow", action(true)).build())
-            .addAction(Notification.Action.Builder(null, "Deny", action(false)).build())
+            .setVisibility(Notification.VISIBILITY_PRIVATE)
+            .addAction(button("Allow", true))
+            .addAction(button("Deny", false))
             .build()
         val id = 7000 + (key.hashCode() and 0xfff)
         nm.notify(id, notification)

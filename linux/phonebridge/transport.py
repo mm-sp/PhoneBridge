@@ -79,6 +79,7 @@ class DeviceConnection:
         self.correlator = correlation.Correlator()   # what this PC asked for on this connection (protocol v5)
 
     SEQ_WINDOW = 256
+    closed = False   # set by close(): lost, replaced, revoked or "disconnect all"
 
     def _check_replay(self, envelope: Envelope) -> None:
         """Rejects an envelope whose seq was already seen (or is far older than the newest). Peers number
@@ -171,6 +172,7 @@ class DeviceConnection:
         return await self._reader.readexactly(crypto.unpack_frame_len(header))
 
     def close(self) -> None:
+        self.closed = True
         self._writer.close()
 
     # ---- authenticated session termination (PROTOCOL.md 1i)
@@ -347,6 +349,13 @@ class ControlChannelServer:
         self.audit(sec_ledger.REVOKED, fingerprint, reason=reason, was_connected=conn is not None)
         return existed
 
+    def forget_answers(self, fingerprint: str, feature: str) -> None:
+        """The setting was changed: what was answered to an Ask prompt earlier on this connection no longer counts."""
+        conn = self._connections.get(fingerprint)
+        if conn is not None:
+            conn.granted.discard(feature)
+            conn.ask_not_before.pop(feature, None)
+
     async def withdraw(self, fingerprint: str, feature: str) -> None:
         """A feature was switched to Deny: the "yes" given to an Ask prompt is forgotten, and for the screen the video
         connection is closed and the phone told to stop capturing."""
@@ -437,6 +446,9 @@ class ControlChannelServer:
             current = PairedDevice.load(conn.fingerprint)
             if current is None or perms.mode_of(current, feature) == perms.DENY:
                 mode = perms.DENY
+        if conn.closed:   # whatever was answered, it was for a connection that is gone
+            self.audit(sec_ledger.DENIED, conn.fingerprint, feature=feature, message=envelope.type, reason="connection_closed")
+            return False
         if mode == perms.ALLOW or (mode == perms.ASK and feature in conn.granted):
             return True
         self.audit(sec_ledger.DENIED, conn.fingerprint, feature=feature, message=envelope.type, mode=mode)
