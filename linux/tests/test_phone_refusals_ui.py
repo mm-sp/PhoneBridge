@@ -461,6 +461,9 @@ check("switched on again (or on Ask) it is requested", bool(sent("sms.list_threa
 
 print("9. clipboard sync switched off on this PC")
 server.sent.clear()
+win._on_local_clipboard_changed("before sync is on")
+check("until sync is switched on a copy on the PC stays here", not sent("clipboard.update"))
+win._clipboard_page.sync_switch.set_active(True)
 win._on_local_clipboard_changed("first copy")
 check("a copy on the PC goes to the phone", sent("clipboard.update") == [{"text": "first copy"}])
 deny("clipboard_out")
