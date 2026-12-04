@@ -26,5 +26,9 @@
 | Away from home the phone never uses the relay | Open the phone's Security tab while connected at home: the PC's relay must be approved there. On the PC check the phone's "Connect from other networks" setting. |
 | "The relay didn't ask us to prove who we are" | The relay server is an older version; update it. |
 | "The PC isn't connected to the relay" | The PC app is closed, asleep or offline, or remote access is denied for this phone. |
+| "update PhoneBridge on both devices", or pairing says one app is too old | 1.5.0 speaks protocol 5 only. Install 1.5.0 on the PC and on the phone; you don't need to pair again. |
+| The phone asks again for files or photos after updating | Expected: they start at Ask. Change it under PC access on the phone if you want. |
+| Missed the Allow/Deny notification | Open PhoneBridge on the phone while the request is still waiting (45 seconds). Once it has expired, repeat the action on the PC. |
+| "Allow" on the notification asks for the screen lock | Intended on Android 12 and later: approving needs an unlocked phone. |
 
 Bug reports: see `CONTRIBUTING.md`. Never attach keys, logs with personal data, or `~/.config/phonebridge` contents.
