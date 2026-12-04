@@ -19,7 +19,7 @@ import os
 import time
 import uuid
 
-from . import crypto, peer_policy, tls_identity
+from . import correlation, secure_session, crypto, peer_policy, tls_identity
 from .security import ledger as sec_ledger, permissions as perms
 from .security.throttle import AuthThrottle
 from . import pairing as pairing_mod
@@ -44,6 +44,8 @@ THROTTLE_EXEMPT = ("127.0.0.1", "::1")   # the USB tunnel arrives from loopback;
 UNPAIRED_MARKER = b"PBUNPAIRED\n"
 # Only one phone may be connected at a time; others get this (+ the connected phone's name).
 BUSY_MARKER = b"PBBUSY "
+# A phone with the right pairing key and the wrong protocol version gets "PBVERSION <ours> <its>" and no session.
+VERSION_MARKER = b"PBVERSION "
 
 Handler = Callable[["DeviceConnection", Envelope], Awaitable[None]]
 
@@ -74,22 +76,7 @@ class DeviceConnection:
         # "ask" feature -> monotonic time before which it is not asked again (infinite after the user said no)
         self.ask_not_before: dict[str, float] = {}
         self.link = "lan"                    # "usb" | "lan" | "relay": how the phone reached the PC (see handle_stream)
-        # What this PC asked the phone for on this connection and hasn't had yet: each is answered once without a prompt.
-        self._asked_files: list[str] = []
-        self._asked_listings = 0
-
-    ASKED_MAX = 256
-
-    def take_asked_for(self, envelope: Envelope) -> bool:
-        """True if `envelope` answers a files.get / files.list sent over this connection, which it then uses up."""
-        if envelope.type == "files.list_result" and self._asked_listings:
-            self._asked_listings -= 1
-            return True
-        path = envelope.payload.get("source_path")
-        if envelope.type == "file.offer" and isinstance(path, str) and path in self._asked_files:
-            self._asked_files.remove(path)
-            return True
-        return False
+        self.correlator = correlation.Correlator()   # what this PC asked for on this connection (protocol v5)
 
     SEQ_WINDOW = 256
 
@@ -104,19 +91,16 @@ class DeviceConnection:
             self._max_seq = n
             self._seen_seq = {x for x in self._seen_seq if x > n - self.SEQ_WINDOW}
 
-    async def send(self, ch: str, type_: str, payload: dict[str, Any]) -> None:
+    async def send(self, ch: str, type_: str, payload: dict[str, Any], re: str | None = None) -> None:
         async with self.write_lock:
-            await self.send_unlocked(ch, type_, payload)
+            await self.send_unlocked(ch, type_, payload, re)
 
-    async def send_unlocked(self, ch: str, type_: str, payload: dict[str, Any]) -> None:
+    async def send_unlocked(self, ch: str, type_: str, payload: dict[str, Any], re: str | None = None) -> None:
         """Caller must hold write_lock."""
         if self.session is not None:
             self.session.frames_sent += 1
-        envelope = Envelope(ch=ch, type=type_, seq=self._seq.next(), payload=payload)
-        if type_ == "files.get" and isinstance(payload.get("path"), str):
-            self._asked_files = [*self._asked_files, payload["path"]][-self.ASKED_MAX:]
-        elif type_ == "files.list":
-            self._asked_listings = min(self._asked_listings + 1, self.ASKED_MAX)
+        envelope = Envelope(ch=ch, type=type_, seq=self._seq.next(), payload=payload,
+                            req=self.correlator.outgoing(type_), re=re)
         blob = self._cipher.encrypt(envelope.to_json())
         self._writer.write(crypto.pack_frame(blob))
         await self._writer.drain()
@@ -436,7 +420,8 @@ class ControlChannelServer:
 
         device = PairedDevice.load(conn.fingerprint)
         mode = perms.mode_of(device, feature) if device else perms.DENY
-        if mode == perms.ASK and feature == "files" and conn.take_asked_for(envelope):
+        # `re` was checked against what this connection asked for before we got here (see the receive loop)
+        if mode == perms.ASK and feature == "files" and envelope.re is not None:
             return True   # the answer to something this PC's owner asked the phone for
         if mode == perms.ASK and feature not in conn.granted and self.ask_callback is not None \
                 and time.monotonic() >= conn.ask_not_before.get(feature, 0.0):
@@ -458,7 +443,7 @@ class ControlChannelServer:
         denial = {"feature": feature, "type": envelope.type}
         if envelope.type == "file.offer" and "transfer_id" in envelope.payload:
             denial["transfer_id"] = str(envelope.payload["transfer_id"])   # so the phone can end that upload at once
-        await conn.send("control", "permission.denied", denial)
+        await conn.send("control", "permission.denied", denial, **({"re": envelope.req} if envelope.req else {}))
         return False
 
     async def _ask_keeping_link(self, conn: "DeviceConnection", device: PairedDevice, feature: str) -> bool:
@@ -731,7 +716,13 @@ class ControlChannelServer:
             # ephemeral key behind it. So the session counts (and replaces an existing one) only after its first frame
             # decrypts under the new keys.
             first = await asyncio.wait_for(conn._recv(), timeout=FIRST_FRAME_TIMEOUT)
-        except Exception as exc:  # noqa: BLE001 - bad key, junk, timeout, oversize frame, bad signature, old version
+        except secure_session.VersionMismatch as exc:   # not an attack: no throttle count, no failed-login record
+            log.warning("refusing %s: %s", fingerprint, exc)
+            self.audit(sec_ledger.DENIED, fingerprint, feature="protocol", reason="version_mismatch", version=exc.received)
+            writer.write(VERSION_MARKER + f"{secure_session.VERSION} {exc.received}\n".encode())
+            writer.close()
+            return
+        except Exception as exc:  # noqa: BLE001 - bad key, junk, timeout, oversize frame, bad signature
             log.warning("rejecting %s: handshake failed (%s)", fingerprint, exc)
             self.audit(sec_ledger.AUTH_FAIL, fingerprint, reason="handshake_failed", ip=ip)
             if self._fail(ip):
@@ -788,6 +779,9 @@ class ControlChannelServer:
                     break
                 elif envelope.type == "rekey.ack":
                     await conn.on_rekey_ack(envelope.payload)
+                elif (why := conn.correlator.incoming(envelope.type, envelope.payload, envelope.req, envelope.re)):
+                    log.warning("dropped %s: %s", envelope.type[:64], why)
+                    self.audit(sec_ledger.DENIED, fingerprint, feature="protocol", message=envelope.type[:64], reason=why)
                 elif await self._authorize(conn, envelope):
                     for handler in self._handlers.get(envelope.type, []):
                         await handler(conn, envelope)

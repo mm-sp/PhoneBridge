@@ -350,17 +350,17 @@ class BridgeService : Service() {
     }
 
     /** Fire-and-forget send; silently dropped when not connected. Safe from any thread. */
-    fun send(type: String, payload: JSONObject = JSONObject()) {
+    fun send(type: String, payload: JSONObject = JSONObject(), re: String? = null) {
         if (!maySend(type)) return   // "Messages (read)" / "Calls and contacts" set to Deny, or refused at the prompt
         if (Looper.myLooper() == Looper.getMainLooper()) {
             // Android forbids network I/O on the main thread (NetworkOnMainThreadException),
             // and callbacks like camera/projection/call-state all arrive there.
-            inOrder { send(type, payload) }
+            inOrder { send(type, payload, re) }
             return
         }
         val c = conn ?: return
         try {
-            c.send(type, payload)
+            c.send(type, payload, re = re)
         } catch (e: MessageTooLarge) {
             // Nothing was written and the link is fine: say what happened where the PC is waiting for it.
             Log.w(TAG, "did not send $type: ${e.message}")
@@ -435,6 +435,16 @@ class BridgeService : Service() {
     private fun dispatch(c: Connection, env: JSONObject) {
         val type = env.optString("type")
         val p = env.optJSONObject("payload") ?: JSONObject()
+        val req = if (env.has("req")) env.optString("req") else null
+        val re = if (env.has("re")) env.optString("re") else null
+        // Asked before incoming() uses the id up: the file this phone itself asked the PC for needs no permission.
+        val wanted = type == "file.offer" && c.correlation.answers(re, type)
+        c.correlation.incoming(type, req, re)?.let { why ->
+            Log.w(TAG, "dropped a message from the PC: $why")
+            PhoneAudit.log(this, "protocol.dropped", "message" to type.take(64), "reason" to why)
+            return
+        }
+        if (wanted && PcAccess.mode(this, "files_upload") != PcAccess.Mode.DENY) { dispatchAllowed(c, env); return }
         // Stopping a stream, and a hotspot request that is nothing known or only stops it, are handled without asking.
         val free = type == "mirror.stop" || type == "webcam.stop" || (type == "hotspot.request" &&
             (HotspotPolicy.action(p.opt("action")) == null || !HotspotPolicy.needsPermission(p.opt("action"))))
@@ -486,7 +496,7 @@ class BridgeService : Service() {
     private fun deny(feature: String, env: JSONObject) {
         val type = env.optString("type")
         PhoneAudit.log(this, "access.denied", "feature" to feature, "message" to type)
-        send("permission.denied", PcAccess.denial(feature, type, env.optJSONObject("payload") ?: JSONObject()))
+        send("permission.denied", PcAccess.denial(feature, type, env.optJSONObject("payload") ?: JSONObject()), replyTo(env))
     }
 
     private fun notifyRelayProposal() {
@@ -512,10 +522,13 @@ class BridgeService : Service() {
         }
     }
 
+    /** A permission was changed: what "Ask" remembered for it no longer holds. */
+    fun forgetAnswers(feature: String) = askAnswers.forget(feature)
+
     /** A permission was switched to Deny: what is running under it ends now. */
     fun onWithdrawn(feature: String) {
         worker.execute {
-            val n = if (feature == "files" || feature == "photos") Transfer.revocations.withdraw(feature) else 0
+            val n = if (feature in PcAccess.FILE_FEATURES || feature == "photos") Transfer.revocations.withdraw(feature) else 0
             if (n > 0) PhoneAudit.log(this, "access.revoked", "feature" to feature, "transfers" to n)
         }
         if (feature == "screen") main.post { video.stopAll() }
@@ -532,9 +545,13 @@ class BridgeService : Service() {
         wake()
     }
 
+    /** The id a reply to [env] must carry, if it has one. */
+    private fun replyTo(env: JSONObject): String? = if (env.has("req")) env.optString("req") else null
+
     private fun dispatchAllowed(c: Connection, env: JSONObject) {
         val type = env.optString("type")
         val p = env.optJSONObject("payload") ?: JSONObject()
+        val re = replyTo(env)
         fun bg(block: () -> Unit) = bg(type, block)
         // Work a PC request does on the main thread: a failure there is reported like any other, not left to end the app.
         fun onMain(block: () -> Unit) = main.post {
@@ -544,7 +561,7 @@ class BridgeService : Service() {
             "file.offer" -> Transfer.pool.execute {
                 runCatching { Files.receive(this, p) }.onFailure { Log.w(TAG, "file receive failed", it) }
             }
-            "hotspot.request" -> main.post { runCatching { Hotspot.handle(this, c, p) } }
+            "hotspot.request" -> main.post { runCatching { Hotspot.handle(this, c, p, re) } }
             "file.cancel" -> Transfer.cancel(p.optString("transfer_id"))
             "file.accept" -> Transfer.onAnswer(p, rejected = false)
             "file.reject" -> Transfer.onAnswer(p, rejected = true)
@@ -608,12 +625,12 @@ class BridgeService : Service() {
                 main.post { pcListener?.invoke(type, p) }
 
             "sms.list_threads" -> bg {
-                send("sms.thread_list", Sms.threads(this, p.optInt("offset", 0), p.optInt("limit", 20)) { d, t -> progress("sms.threads", d, t) })
+                send("sms.thread_list", Sms.threads(this, p.optInt("offset", 0), p.optInt("limit", 20)) { d, t -> progress("sms.threads", d, t) }, re)
             }
             "sms.get_thread" -> bg {
                 send("sms.thread_messages", Sms.thread(this, p.optString("thread_id"), p.optInt("offset", 0), p.optInt("limit", 20)) { d, t ->
                     progress("sms.thread", d, t)
-                })
+                }, re)
             }
             "relay.config" -> {
                 val result = Relay.propose(this, Store.load(this)?.fingerprint ?: "", p.opt("host"), p.opt("port"))
@@ -631,22 +648,22 @@ class BridgeService : Service() {
             }
 
             "calls.history_request" -> bg {
-                send("calls.history", calls.history(p.optInt("offset", 0), p.optInt("limit", 20)) { d, t -> progress("calls.history", d, t) })
+                send("calls.history", calls.history(p.optInt("offset", 0), p.optInt("limit", 20)) { d, t -> progress("calls.history", d, t) }, re)
             }
             "contacts.list_request" -> bg {
-                send("contacts.list", calls.contacts(p.optInt("offset", 0), p.optInt("limit", 50)) { d, t -> progress("contacts", d, t) })
+                send("contacts.list", calls.contacts(p.optInt("offset", 0), p.optInt("limit", 50)) { d, t -> progress("contacts", d, t) }, re)
             }
             "call.dial" -> onMain { calls.dial(p.optString("number")) }
             "call.action" -> onMain { calls.action(p.optString("action")) }
 
             "photos.list" -> bg {
-                send("photos.list_result", Photos.list(this, p.optInt("offset", 0), p.optInt("limit", 60)) { d, t -> progress("photos", d, t) })
+                send("photos.list_result", Photos.list(this, p.optInt("offset", 0), p.optInt("limit", 60)) { d, t -> progress("photos", d, t) }, re)
             }
-            "photos.get" -> fetch(c, JSONObject().put("photo_id", p.optString("id"))) { Photos.sendPhoto(this, p.optString("id")) }
-            "files.list" -> bg { send("files.list_result", Files.list(p.optString("path", "")) { d, t -> progress("files", d, t) }) }
-            "files.get" -> fetch(c, JSONObject().put("source_path", p.optString("path"))) { Files.sendFile(this, p.optString("path")) }
+            "photos.get" -> fetch(c, JSONObject().put("photo_id", p.optString("id"))) { Photos.sendPhoto(this, p.optString("id"), re) }
+            "files.list" -> bg { send("files.list_result", Files.list(p.optString("path", "")) { d, t -> progress("files", d, t) }, re) }
+            "files.get" -> fetch(c, JSONObject().put("source_path", p.optString("path"))) { Files.sendFile(this, p.optString("path"), re) }
 
-            "apps.list_request" -> bg { send("apps.list", Apps.list(this) { d, t -> progress("apps", d, t) }) }
+            "apps.list_request" -> bg { send("apps.list", Apps.list(this) { d, t -> progress("apps", d, t) }, re) }
             "apps.launch" -> onMain { Apps.launch(this, p.optString("pkg")) }
 
             "mirror.start" -> onMain {

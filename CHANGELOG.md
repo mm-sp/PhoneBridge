@@ -1,6 +1,9 @@
 # Changelog
 
 ## 1.5.0 - unreleased
+- **Incompatible: protocol version 5.** The PC app and the phone app must both be 1.5.0; neither works with 1.4.0 and
+  nothing falls back. Pairings are kept. Replies carry the id of their request, and listings, files and hotspot
+  credentials nobody asked for are refused.
 - **Changed, security (PC permissions):** only shared-file access can be granted for days or "forever". Mouse, keyboard,
   clipboard reading, applications and Docker last at most 15 minutes, screen view and system details 60, and all of them
   end when the phone disconnects, the connection is replaced or PhoneBridge restarts. Longer or "forever" grants saved by
@@ -32,6 +35,7 @@
 - **Changed, security (phone app):** the relay's address is checked before the phone connects: public addresses only, port 443 or 1024-65535, one 15-second limit up to the end of the handshake. **A relay on a home-network, VPN or Tailscale address no longer works.**
 - **Security:** revoking a phone, "Disconnect all", denying files or photos, and PC control ending now stop the file transfers that rest on that access. A half-received file is deleted.
 - Security page: the result of the anchor check, including a failed verification, could stay hidden behind "checking the anchors…" on a busy PC.
+- **Changed, security (phone app): files and photos ask first.** Browsing the phone's files, downloading from it, sending files to it and reading its photos are four separate settings, each starting at Ask. A choice you had already made for files carries over to the three file settings. A file you fetch from the PC using the phone app needs no extra prompt.
 - **Changed, security (phone app):** the PC can no longer open or list hidden files and folders on the phone, and a file sent from the PC lands in the phone's `Download/PhoneBridge` (or a folder inside it), whatever folder the PC asked for.
 - **Changed, privacy:** the PC keeps no clipboard history unless you turn on "Keep history". A history saved by an earlier version is left untouched until you choose to keep, export or delete it; its entries no longer expire by themselves.
 - Discovery: the PC no longer puts its host name in its network announcements or pairing replies.

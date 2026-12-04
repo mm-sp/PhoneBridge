@@ -284,7 +284,7 @@ async def _send_outgoing(writer: asyncio.StreamWriter, cipher: crypto.SessionCip
 
 
 async def send_file(conn: DeviceConnection, path: Path, on_progress=None, extra_offer_fields: dict | None = None,
-                    on_offer=None, opened: "shared_files.OpenedFile | None" = None, grant: str = "") -> None:
+                    on_offer=None, opened: "shared_files.OpenedFile | None" = None, grant: str = "", re: str | None = None) -> None:
     """Offers `path` to the phone and returns once the phone has stored it and the hash matched.
     With `opened`, the content comes from that descriptor and `path` only supplies the file's name.
     Raises TransferError if the phone rejects it or never connects for the data."""
@@ -299,7 +299,7 @@ async def send_file(conn: DeviceConnection, path: Path, on_progress=None, extra_
              "data_conn": True}
     offer.update(extra_offer_fields or {})
     try:
-        await conn.send("control", "file.offer", offer)
+        await conn.send("control", "file.offer", offer, **({"re": re} if re else {}))
         if on_offer:
             on_offer(transfer_id)   # lets a UI offer a Cancel button for this transfer
         try:

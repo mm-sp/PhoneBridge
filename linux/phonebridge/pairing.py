@@ -19,7 +19,7 @@ from . import crypto, spake2
 PAIRING_TTL_SECONDS = 60   # a QR code / PIN is valid for one minute; the dialog shows a fresh one automatically
 from .security.capabilities import MAX_SESSION_SECONDS, PC_CAPS, PERSISTABLE
 
-PROTOCOL_VERSION = 4   # v4: the PIN is verified with SPAKE2 (a PAKE) instead of an offline-testable HMAC proof
+PROTOCOL_VERSION = 5   # the PIN is verified with SPAKE2 (a PAKE); 5 adds request ids to the session protocol
 # Wrong PINs allowed per pairing dialog; after that the PIN is burned and a new dialog is
 # needed, so a 6-digit PIN can't be guessed online while the dialog sits open.
 MAX_FAILED_ATTEMPTS = 3

@@ -36,7 +36,7 @@ def phone_over_loopback(port, pin):
     mine = crypto.Keypair.generate()
     ctx = "|".join(["phonebridge-pair-v4", offer["pub"], mine.public_b64(), offer["nonce"]]).encode()
     pake = spake2.Spake2("A", pin, ctx)
-    _send_line(sock, {"v": 4, "pub": mine.public_b64(), "name": "USB phone", "spake": base64.b64encode(pake.share).decode()})
+    _send_line(sock, {"v": 5, "pub": mine.public_b64(), "name": "USB phone", "spake": base64.b64encode(pake.share).decode()})
     first = _recv_line(sock)
     if first.get("ok") is False:
         return sock, first

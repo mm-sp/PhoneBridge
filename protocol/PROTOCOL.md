@@ -205,7 +205,7 @@ the session key** before it replaces an existing connection, remembers the phone
 Phone-controlling-PC features (`pc.*`, `pcfiles.*`: files, remote input, screen view, clipboard read; the `pc.term_*` messages are always refused, see 4c)
 each need their own capability, granted on the PC (section 4c, "PC capabilities"; all off by default). The phone pings every 30 s; the idle timeout is 100 s (PC) / 90 s (phone).
 
-## 1h. Protocol v4: device identities, forward secrecy, key rotation
+## 1h. Protocol v5: device identities, forward secrecy, key rotation
 
 **Identities.** Every device has a long-term Ed25519 key pair. The public keys are exchanged at the very end of
 pairing (pairing protocol v3): the PC's `id_pub` rides in the `lan_info` frame and the phone answers with
@@ -214,36 +214,36 @@ cannot substitute his own). Private keys never leave their device: PC = desktop 
 Android-Keystore AES key.
 
 **Connection handshake** (replaces "first frame is any message sealed with the pairing key"). After TLS and the ident
-line `<fp>\n`, with `K_hs = HKDF(pairing_key, info="phonebridge-v4|handshake")`:
+line `<fp>\n`, with `K_hs = HKDF(pairing_key, info="phonebridge-v5|handshake")`:
 
-1. phone -> PC: `AES-GCM(K_hs, aad="phonebridge-v4|hs|phone>pc")` of
-   `{"v":4,"eph":b64(X25519 pub),"n":b64(16 random),"sig":b64(Ed25519_phone("phonebridge-v4|client|fp|tls_cert_sha256|eph|n"))}`
-2. PC -> phone (aad `...|pc>phone`): `{"v":4,"eph","n","sig":Ed25519_pc("phonebridge-v4|server|fp|tls_cert_sha256|c_eph|c_n|eph|n")}`
-3. `master = HKDF(X25519(eph_c, eph_s), salt=pairing_key, info="phonebridge-v4|master|" || SHA256(server_signed_msg))`;
-   `c2s`/`s2c` = HKDF(master, info "phonebridge-v4|c2s" / "...|s2c"); `exporter` = HKDF(master, info "phonebridge-v4|exporter").
+1. phone -> PC: `AES-GCM(K_hs, aad="phonebridge-v5|hs|phone>pc")` of
+   `{"v":5,"eph":b64(X25519 pub),"n":b64(16 random),"sig":b64(Ed25519_phone("phonebridge-v5|client|fp|tls_cert_sha256|eph|n"))}`
+2. PC -> phone (aad `...|pc>phone`): `{"v":5,"eph","n","sig":Ed25519_pc("phonebridge-v5|server|fp|tls_cert_sha256|c_eph|c_n|eph|n")}`
+3. `master = HKDF(X25519(eph_c, eph_s), salt=pairing_key, info="phonebridge-v5|master|" || SHA256(server_signed_msg))`;
+   `c2s`/`s2c` = HKDF(master, info "phonebridge-v5|c2s" / "...|s2c"); `exporter` = HKDF(master, info "phonebridge-v5|exporter").
 
 Ephemeral keys are discarded, so later compromise of the pairing key and both identity keys does not reveal recorded
 sessions (forward secrecy). The pairing key still gates the handshake; the signatures mean the pairing key alone can't
 impersonate either device; they cover the PC's TLS certificate hash (channel binding). Frames then use the per-direction
 keys with the v3 direction AAD. A pairing without `identity_pub`, a v3-style first frame or a bad signature is refused.
 
-**Derived keys.** File data connections use `HKDF(exporter, "phonebridge-v4|data|file|<transfer_id>")`, the video
-connection `...|data|video`, UDP video `HKDF(exporter, "phonebridge-v4|udp")`. A data connection or UDP datagram is only
+**Derived keys.** File data connections use `HKDF(exporter, "phonebridge-v5|data|file|<transfer_id>")`, the video
+connection `...|data|video`, UDP video `HKDF(exporter, "phonebridge-v5|udp")`. A data connection or UDP datagram is only
 accepted while the control session that owns the exporter is live.
 
 **Rotation.** The PC starts a rekey after 1,000,000 frames or one hour: `rekey {eph}` (PC->phone), `rekey.ack {eph}`
 (phone->PC, last frame under the old phone->PC key; the phone then sends with the new key), `rekey.done` (PC->phone, last
 frame under the old PC->phone key; the PC then sends with the new key). New master = `HKDF(X25519(e1,e2), salt=old master,
-info="phonebridge-v4|rekey|<generation>")`. The exporter is unchanged for the session.
+info="phonebridge-v5|rekey|<generation>")`. The exporter is unchanged for the session.
 
 ## 1i. Session lifecycle: key confirmation, termination, identity rotation, cancelling, USB
 
-* **Key confirmation.** After the v4 handshake reply the PC does not count the session (or drop an existing one for the same
+* **Key confirmation.** After the v5 handshake reply the PC does not count the session (or drop an existing one for the same
   phone) until the phone's first frame decrypts under the new keys. A replayed recorded hello therefore cannot displace the
   real phone. The Android app's first frame is `device.info`.
 * **Termination.** `session.end {reason}` is an authenticated close (`closed`, `revoked`, `disconnect_all`, `unpaired`,
   `emergency`, `app_stopped`). A link that ends without one is recorded as *abrupt* (reset or truncation).
-* **Identity rotation.** `identity.rotate {new_pub, sig}` where `sig = Ed25519_old("phonebridge-v4|rotate|<fp>|<new_pub>")`
+* **Identity rotation.** `identity.rotate {new_pub, sig}` where `sig = Ed25519_old("phonebridge-v5|rotate|<fp>|<new_pub>")`
   is accepted in either direction; the receiver replies `identity.rotated {new_pub}`. The PC keeps a rotated phone's previous
   key acceptable until the phone signs in with the new one (and, while the phone still signs in with the previous key,
   repeats `identity.rotated` after each handshake in case the first one was lost), and signs a phone's handshake with the
@@ -293,6 +293,35 @@ guesses offline. A pairing v3 hello (HMAC proof) is refused with "update PhoneBr
 `adb reverse tcp:28102 tcp:28102`; the phone tries `127.0.0.1:<pport>` first (no probe: the PC accepts a single connection),
 and falls back to the QR's LAN addresses, discovery or Bluetooth if nothing answers. The exchange is identical; the PC
 removes the tunnel when the dialog closes. Nothing is exposed on any network.
+
+## 1k. Protocol version 5: versions and request ids
+
+**Versions.** Pairing and session version are both 5 and exactly one version is accepted; nothing negotiates down and no
+older version is retried. Session labels are `phonebridge-v5|...` (section 1h). A v5 PC that gets a hello it cannot open
+tries the v4 handshake key only to recognise it, then writes `PBVERSION 5 4\n` and closes: no session, an audit record,
+not counted as a failed login. A 1.4.0 phone cannot read the marker and shows its ordinary connection failure. A 1.4.0
+PC refuses a v5 phone silently. **Update both apps together.** Pairing keys and identities are unchanged. The relay
+protocol (1g) does not carry a version of this protocol and needs no change.
+
+**Envelope.** `{ch, type, seq, payload, req?, re?}`. `req`/`re` are 16 random bytes, base64url, matching
+`^[A-Za-z0-9_-]{16,32}$`. A message with a missing or mistyped field ends the session. `seq` must be new within the window
+(replays end the session).
+
+**Rules.** Each side remembers what it asked for on this connection only (120 s, at most 256). A message with `re` is
+only ever a reply: unknown or used ids, the wrong reply type and late answers are dropped and recorded. A request id the
+peer has already used is dropped.
+
+| Requests that carry `req` | Replies not taken without a matching `re` |
+|---|---|
+| PC: `files.list`, `files.get`, `photos.list`, `photos.get`, `sms.list_threads`, `sms.get_thread`, `calls.history_request`, `contacts.list_request`, `apps.list_request`, `hotspot.request` | `files.list_result`, `photos.list_result`, `sms.thread_list`, `contacts.list`, `apps.list`, a `file.offer` naming `source_path` or `photo_id`, a `hotspot.state` carrying `ssid`/`password` |
+| Phone: `pc.info_request`, `pc.ports_request`, `pc.servers_request`, `pc.server_action`, `pc.apps_request`, `pcfiles.list`, `pcfiles.get`, `pc.clipboard_get` | `pc.info`, `pc.ports`, `pc.servers`, `pc.apps`, `pc.files`, `pc.clipboard` |
+
+The phone saves a file from the PC without a permission prompt only when its `re` answers the phone's own `pcfiles.get`
+(and the permission is not Deny).
+
+**Not correlated:** messages that are also pushed on the phone's or PC's own initiative (`sms.thread_messages`,
+`calls.history`, `notifications.all`, `device.info`, status messages, `error`) are taken without `re`. Video and data
+connection idents are unchanged: they are protected by keys derived from the live session.
 
 ## 2. Reconnection
 

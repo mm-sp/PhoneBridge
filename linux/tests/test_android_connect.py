@@ -277,7 +277,7 @@ def main():
             print(f"  (not run: a silent address, needs {exc})")
         else:
             sources = [ANDROID / n for n in ("Connection.kt", "RelayAddressPolicy.kt", "ConnectAttempt.kt", "SecureSession.kt", "Crypto.kt",
-                                             "FrameLimit.kt", "RelayAuth.kt", "RelayApproval.kt")]
+                                             "FrameLimit.kt", "RelayAuth.kt", "RelayApproval.kt", "Correlation.kt")]
             built = K.compile(full, sources + [HERE / "connect/SilentPeerHarness.kt", HERE / "v4/android/util/Base64.kt"],
                               Path(tmp) / "silent", bc=True, android=True)
             check("Android Connection.kt compiles on the JVM", built.ok)
@@ -383,7 +383,7 @@ def main():
     in_order = member(service, "fun inOrder(")
     check("work for a destroyed service is dropped instead of crashing the app",
           "RejectedExecutionException" in later and "RejectedExecutionException" in in_order
-          and "inOrder { send(type, payload) }" in member(service, "fun send(type: String"))
+          and "inOrder { send(type, payload, re) }" in member(service, "fun send(type: String"))
     check("destroying the service cancels its delayed callbacks", "main.removeCallbacksAndMessages(null)" in destroy)
     check("the call listener and notification relay submit work the same way",
           all("worker.execute" not in (ANDROID / name).read_text(encoding="utf-8")
@@ -475,7 +475,7 @@ def main():
           and "if (watch.expired()) Thread({ dc.close() }" in upload
           and 0 <= upload.find("watching.cancel(false)") < upload.find("offers.close(id)"))
     check("an offer is tied to the link it went out on",
-          0 <= upload.find("val answer = offers.open(id, c)") < upload.find('c.send("file.offer", offer)'))
+          0 <= upload.find("val answer = offers.open(id, c)") < upload.find('c.send("file.offer", offer, re = re)'))
     looped = service[service.find("    private fun connectionLoop()"):service.find("    private fun stopQuietly(")]
     ending = looped[looped.find("} finally {"):]
     check("a lost control link fails the uploads still waiting on it",

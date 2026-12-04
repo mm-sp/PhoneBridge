@@ -14,6 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from phonebridge import pairing, pc_control as pcmod, transport  # noqa: E402
 from phonebridge.protocol import Envelope  # noqa: E402
+from phonebridge import correlation  # noqa: E402
 from phonebridge.security import permissions as P  # noqa: E402
 from phonebridge.security.capabilities import PC_CAPS  # noqa: E402
 
@@ -30,14 +31,11 @@ def check(label, cond):
 class Conn(transport.DeviceConnection):
     def __init__(self, device):   # no socket: only the state _authorize and the handlers read
         self.fingerprint, self.granted, self.ask_not_before = device.fingerprint, set(), {}
-        self._asked_files, self._asked_listings = [], 0
+        self.correlator, self.asked = correlation.Correlator(), {}
         self.sent = []
 
     async def send(self, ch, type_, payload):
-        if type_ == "files.get":
-            self._asked_files = [*self._asked_files, payload["path"]]
-        elif type_ == "files.list":
-            self._asked_listings += 1
+        self.asked[type_] = self.correlator.outgoing(type_)
         self.sent.append((type_, payload))
 
 
@@ -60,19 +58,25 @@ async def main_async():
     conn.ask_not_before.clear()
     await conn.send("control", "files.get", {"path": "/DCIM/a.jpg"})
     await conn.send("control", "files.list", {"path": "/DCIM"})
+    async def take(message, request=None):   # the receive loop's order: correlation first, then the permission
+        message.re = conn.asked.get(request)
+        if conn.correlator.incoming(message.type, message.payload, message.req, message.re):
+            return False
+        return await server._authorize(conn, message)
+
     answer = env("file.offer", transfer_id="t2", source_path="/DCIM/a.jpg")
-    check("a file the PC asked for is taken without a prompt", await server._authorize(conn, answer))
-    check("…once: the same answer again is not", not await server._authorize(conn, answer))
+    check("a file the PC asked for is taken without a prompt", await take(answer, "files.get"))
+    check("…once: the same answer again is not", not await take(answer, "files.get"))
     conn.ask_not_before.clear()
     check("a file it did not ask for is not",
-          not await server._authorize(conn, env("file.offer", transfer_id="t3", source_path="/DCIM/b.jpg")))
+          not await take(env("file.offer", transfer_id="t3", source_path="/DCIM/b.jpg")))
     conn.ask_not_before.clear()
-    check("the listing it asked for arrives", await server._authorize(conn, env("files.list_result", path="/DCIM")))
-    check("…but no second one", not await server._authorize(conn, env("files.list_result", path="/DCIM")))
+    check("the listing it asked for arrives", await take(env("files.list_result", path="/DCIM"), "files.list"))
+    check("…but no second one", not await take(env("files.list_result", path="/DCIM"), "files.list"))
     P.set_mode(pairing.PairedDevice.load(FP), "files", P.DENY)
     await conn.send("control", "files.get", {"path": "/c"})
     check("Deny still refuses even what the PC asked for",
-          not await server._authorize(conn, env("file.offer", transfer_id="t4", source_path="/c")))
+          not await take(env("file.offer", transfer_id="t4", source_path="/c"), "files.get"))
 
     asked = []
 

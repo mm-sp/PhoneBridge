@@ -2,7 +2,7 @@
 
 Opening PhoneBridge on either device opens it on the other, starts mirroring, and (when it can) turns the phone's
 physical display off while the PC keeps showing and controlling it. Everything rides on the existing authenticated
-control channel (pinned TLS + v4 handshake + AES-GCM); nothing new is listening.
+control channel (pinned TLS + v5 handshake + AES-GCM); nothing new is listening.
 
 ## What Android allows (and what we do about it)
 

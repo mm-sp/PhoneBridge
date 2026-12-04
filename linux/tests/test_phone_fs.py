@@ -56,9 +56,9 @@ async def fake_phone(port, fp, key, stop, ident, tls_fp):
     cipher = session.cipher
     seq = [0]
 
-    async def send(t, p):
+    async def send(t, p, re=None):
         seq[0] += 1
-        w.write(crypto.pack_frame(cipher.encrypt(Envelope("control", t, seq[0], p).to_json())))
+        w.write(crypto.pack_frame(cipher.encrypt(Envelope("control", t, seq[0], p, re=re).to_json())))
         await w.drain()
 
     async def stream(path, tid):
@@ -87,12 +87,12 @@ async def fake_phone(port, fp, key, stop, ident, tls_fp):
         if env.type == "files.list":
             path = env.payload["path"]
             entries = [{"name": n_, "is_dir": d, "size": s, "mtime": 1700000000000} for n_, d, s in TREE[path]]
-            await send("files.list_result", {"path": path, "entries": entries})
+            await send("files.list_result", {"path": path, "entries": entries}, env.req)
         elif env.type == "files.get":
             path = env.payload["path"]
             tid = "t" + str(abs(hash(path)))[:10]
             await send("file.offer", {"transfer_id": tid, "filename": Path(path).name, "size": len(FILES[path]),
-                                      "mime": "x/y", "resume_key": "rk" + tid, "data_conn": True, "source_path": path})
+                                      "mime": "x/y", "resume_key": "rk" + tid, "data_conn": True, "source_path": path}, env.req)
             awaiting[tid] = path
         elif env.type == "file.accept":
             tid = env.payload["transfer_id"]

@@ -27,11 +27,11 @@ object Hotspot {
 
     @SuppressLint("MissingPermission")
     /** [from] is the connection the request came over: only it may be sent the network name and password. */
-    fun handle(svc: BridgeService, from: Connection, p: JSONObject) {
+    fun handle(svc: BridgeService, from: Connection, p: JSONObject, re: String? = null) {
         val action = HotspotPolicy.action(p.opt("action"))
         if (action != null) PhoneAudit.log(svc, "hotspot.request", "action" to action)
         when (action) {
-            "start_local" -> startLocal(svc, from)
+            "start_local" -> startLocal(svc, from, re)
             "stop_local" -> { stopLocal(); svc.send("hotspot.state", JSONObject().put("on", false).put("kind", "local_only")) }
             "open_settings" -> openSettings(svc)
             else -> svc.send("hotspot.state", state(svc).put("error", "unsupported_action"))
@@ -39,7 +39,7 @@ object Hotspot {
     }
 
     /** Answers a start: the state, with the credentials only if the one asking may still have them. */
-    private fun share(svc: BridgeService, from: Connection) {
+    private fun share(svc: BridgeService, from: Connection, re: String?) {
         val r = reservation ?: return
         val denied = PcAccess.mode(svc, "hotspot") == PcAccess.Mode.DENY
         if (!HotspotPolicy.mayShare(from, svc.connection(), denied)) {
@@ -50,7 +50,7 @@ object Hotspot {
             return
         }
         PhoneAudit.log(svc, "hotspot.shared")
-        svc.send("hotspot.state", credentials(r, state(svc)))
+        svc.send("hotspot.state", credentials(r, state(svc)), re)
     }
 
     /** Status only: never the network name or password. */
@@ -71,14 +71,14 @@ object Hotspot {
     }
 
     @SuppressLint("MissingPermission")
-    private fun startLocal(svc: BridgeService, from: Connection) {
-        if (reservation != null) { share(svc, from); return }
+    private fun startLocal(svc: BridgeService, from: Connection, re: String?) {
+        if (reservation != null) { share(svc, from, re); return }
         val wifi = svc.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
         try {
             wifi.startLocalOnlyHotspot(object : WifiManager.LocalOnlyHotspotCallback() {
                 override fun onStarted(res: WifiManager.LocalOnlyHotspotReservation) {
                     reservation = res
-                    share(svc, from)
+                    share(svc, from, re)
                 }
                 override fun onStopped() {
                     reservation = null

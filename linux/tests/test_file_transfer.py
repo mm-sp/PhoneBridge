@@ -52,9 +52,9 @@ class FakePhone:
         self.session = await phone_connect(self.r, self.w, self.fp, self.key, self.identity, self.tls_fp)
         self.cipher = self.session.cipher
 
-    async def send(self, type_, payload):
+    async def send(self, type_, payload, re=None):
         self.seq += 1
-        self.w.write(crypto.pack_frame(self.cipher.encrypt(Envelope("control", type_, self.seq, payload).to_json())))
+        self.w.write(crypto.pack_frame(self.cipher.encrypt(Envelope("control", type_, self.seq, payload, re=re).to_json())))
         await self.w.drain()
 
     async def recv(self) -> Envelope:
@@ -506,10 +506,18 @@ async def main_async() -> int:
     check("…and, as it had no row or reader in common with the retry, the stuck one was reported",
           await reason_for("again.bin") == ["the connection to the phone was lost"] * 2)
 
+    async def ask_for(path: str) -> str:
+        # An offer naming a source file is only taken as the answer to a files.get sent on this connection.
+        assert await server.send(device.fingerprint, "control", "files.get", {"path": path})
+        asked = await asyncio.wait_for(phone.recv(), 5)
+        assert asked.type == "files.get" and asked.req
+        return asked.req
+
     async def offer_fetch(tid_x: str) -> None:
+        req = await ask_for("/DCIM/mounted.bin")
         await phone.send("file.offer", {"transfer_id": tid_x, "filename": "mounted.bin", "size": len(twice),
                                         "mime": "x/y", "resume_key": "fetchkey", "data_conn": True,
-                                        "source_path": "/DCIM/mounted.bin"})
+                                        "source_path": "/DCIM/mounted.bin"}, req)
 
     cache = work / "mount-cache"
     file_transfer.expect_fetch(device.fingerprint, "/DCIM/mounted.bin", cache)
@@ -559,8 +567,9 @@ async def main_async() -> int:
         waiting = file_transfer.expect_fetch(device.fingerprint, f"/DCIM/{how}.bin", cache)
         offered = file_transfer.expect_fetch(device.fingerprint, "/DCIM/running.bin", cache)
         tid_r = ("r" if how == "dropped" else "s") * 32
+        req = await ask_for("/DCIM/running.bin")
         await phone.send("file.offer", {"transfer_id": tid_r, "filename": "running.bin", "size": len(twice), "mime": "x/y",
-                                        "resume_key": "run" + how, "data_conn": True, "source_path": "/DCIM/running.bin"})
+                                        "resume_key": "run" + how, "data_conn": True, "source_path": "/DCIM/running.bin"}, req)
         await asyncio.wait_for(phone.recv(), 5)
         r1, w1 = await phone.data_connection(tid_r, 0)
         await upload(r1, w1, 0, CHUNK)

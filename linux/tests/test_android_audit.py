@@ -102,7 +102,7 @@ def main():
         for i, label in zip(range(13, 15), ["a code review time", "a postal code"]):
             check(f"not sensitive: {label}", sens.get(i) == "false")
         print("2. permission mapping")
-        expect = {"file.offer": "files", "files.get": "files", "photos.list": "photos", "sms.send": "sms", "sms.list_threads": "sms",
+        expect = {"file.offer": "files_upload", "files.get": "files_download", "files.list": "files_browse", "photos.list": "photos", "sms.send": "sms", "sms.list_threads": "sms",
                   "call.dial": "calls", "contacts.list_request": "calls", "mirror.start": "screen", "webcam.start": "screen",
                   "mirror.input": "remote_control", "hotspot.request": "hotspot", "lock": "remote_control",
                   "apps.launch": "apps", "clipboard.update": "clipboard", "notifications.sync": "notifications"}
@@ -155,6 +155,14 @@ def main():
         check("…only for its own connection and permission", d.get("WAIT_OTHER_KEY") == "false")
         check("the answer releases them in order", d.get("WAIT_RELEASED") == "a,b")
         check("…and nothing is held afterwards", d.get("WAIT_CLOSED") == "false 0")
+        check("nothing chosen: listing, copying, saving and photos all ask", d.get("FILES_NEW") == "ASK,ASK,ASK,ASK")
+        for m in ("ALLOW", "ASK", "DENY"):
+            check(f"an older 'Files: {m.lower()}' carries to its three parts only", d.get(f"FILES_OLD_{m}") == f"{m},{m},{m},ASK")
+        check("denying one part keeps the others and leaves older versions the strictest",
+              d.get("FILES_SET") == "files_browse=ALLOW,files_download=ALLOW,files_upload=DENY,files=DENY")
+        check("allowing one part never allows the others",
+              d.get("FILES_SET_NEW") == "files_browse=ALLOW,files_download=ASK,files_upload=ASK,files=ASK")
+        check("a changed permission forgets its earlier 'yes' only", d.get("FORGET") == "null true")
         check("a refused offer is named by its transfer id, not its file name",
               d.get("DENIAL_OFFER") == "feature,transfer_id,type t1")
         check("a refusal never repeats a number or message text", d.get("DENIAL_SMS") == "feature,type")

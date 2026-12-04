@@ -42,6 +42,9 @@ class Connection private constructor(private val socket: SSLSocket, pc: PairedPc
     private val output = BufferedOutputStream(socket.outputStream, 256 * 1024)
     private val seq = AtomicLong(0)
 
+    /** What the phone asked the PC for on this connection (protocol v5). */
+    val correlation = Correlation()
+
     /** Held for a whole file transfer so no other message lands between its raw chunks. */
     val writeLock = ReentrantLock()
 
@@ -49,9 +52,11 @@ class Connection private constructor(private val socket: SSLSocket, pc: PairedPc
         private set
 
     /** Throws [MessageTooLarge], with nothing written, for a message the PC would drop the link over. */
-    fun send(type: String, payload: JSONObject = JSONObject(), ch: String = "control") {
+    fun send(type: String, payload: JSONObject = JSONObject(), ch: String = "control", re: String? = null) {
         val env = JSONObject()
             .put("ch", ch).put("type", type).put("seq", seq.incrementAndGet()).put("payload", payload)
+        correlation.outgoing(type)?.let { env.put("req", it) }
+        if (re != null) env.put("re", re)
         val bytes = env.toString().toByteArray(Charsets.UTF_8)
         if (bytes.size > FrameLimit.MAX_MESSAGE_BYTES) throw MessageTooLarge(type, bytes.size)
         writeLock.withLock { writeBlob(bytes) }
@@ -87,6 +92,18 @@ class Connection private constructor(private val socket: SSLSocket, pc: PairedPc
                 rest.write(b)
             }
             throw BusyException(rest.toString("UTF-8").removePrefix("SY ").trim())
+        }
+        // "PBVERSION <PC> <phone>\n": the PC speaks another protocol version.
+        if (String(head, Charsets.US_ASCII) == "PBVE") {
+            val rest = StringBuilder()
+            while (rest.length < 32) {
+                val b = input.read()
+                if (b < 0 || b == '\n'.code) break
+                rest.append(b.toChar())
+            }
+            val theirs = rest.toString().removePrefix("RSION ").substringBefore(' ').toIntOrNull()
+            throw SecureSession.HandshakeException("Your PC uses protocol ${theirs ?: "another version"} and this phone uses " +
+                "${SecureSession.VERSION}. Update PhoneBridge on both devices.")
         }
         val length = java.nio.ByteBuffer.wrap(head).int
         if (length < 0 || length > maxFrame) throw java.io.IOException("oversized frame during the handshake")

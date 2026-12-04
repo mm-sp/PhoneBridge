@@ -48,7 +48,7 @@ object Transfer {
     private val cancelled: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
     private val active = java.util.concurrent.ConcurrentHashMap<String, Connection>()
 
-    /** Transfers by the access they rest on: "files" and "photos" are the PC's permissions, "own" is a file the phone's
+    /** Transfers by the access they rest on: "files_download", "files_upload" and "photos" are the PC's permissions, "own" is a file the phone's
      *  user picked, which only ending the link takes back. */
     val revocations = Revocations()
 
@@ -90,10 +90,10 @@ object Transfer {
 
     /** Sends one file to the PC; throws IOException if the PC rejects it or the transfer fails. */
     fun send(svc: BridgeService, input: InputStream, filename: String, size: Long, mime: String,
-             extra: JSONObject? = null, mtime: Long = 0) {
+             extra: JSONObject? = null, mtime: Long = 0, re: String? = null) {
         // Taken before waiting for a free place: what is withdrawn meanwhile must not start.
         val ticket = revocations.open(
-            if (extra?.has("photo_id") == true) "photos" else if (extra?.has("source_path") == true) "files" else "own")
+            if (extra?.has("photo_id") == true) "photos" else if (extra?.has("source_path") == true) "files_download" else "own")
         try {
             try {
                 sending.acquire()
@@ -103,7 +103,7 @@ object Transfer {
             }
             try {
                 if (!ticket.alive) { input.close(); throw java.io.IOException("access was withdrawn on the phone") }
-                offerAndSend(svc, ticket, input, filename, size, mime, extra, mtime)
+                offerAndSend(svc, ticket, input, filename, size, mime, extra, mtime, re)
             } finally {
                 sending.release()
             }
@@ -113,7 +113,7 @@ object Transfer {
     }
 
     private fun offerAndSend(svc: BridgeService, ticket: Revocations.Ticket, input: InputStream, filename: String, size: Long, mime: String,
-                             extra: JSONObject?, mtime: Long) {
+                             extra: JSONObject?, mtime: Long, re: String?) {
         val c = svc.connection()
         val pc = Store.load(svc)
         if (c == null || pc == null) { input.close(); throw java.io.IOException("not connected to the PC") }
@@ -123,7 +123,7 @@ object Transfer {
         extra?.keys()?.forEach { offer.put(it, extra.get(it)) }
         val answer = offers.open(id, c)
         try {
-            c.send("file.offer", offer)
+            c.send("file.offer", offer, re = re)
             ticket.bind { cancel(id, svc) }
             val ans = try {
                 answer.get(120, java.util.concurrent.TimeUnit.SECONDS)
@@ -213,7 +213,7 @@ object Photos {
         return JSONObject().put("photos", arr).put("offset", offset).put("total", total)
     }
 
-    fun sendPhoto(svc: BridgeService, id: String) {
+    fun sendPhoto(svc: BridgeService, id: String, re: String? = null) {
         val uri = ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id.toLong())
         var name = "photo_$id.jpg"
         var size = -1L
@@ -231,7 +231,7 @@ object Photos {
             size = svc.contentResolver.openFileDescriptor(uri, "r")?.use { it.statSize } ?: unreadable()
         }
         val input = svc.contentResolver.openInputStream(uri) ?: unreadable()
-        Transfer.send(svc, input, name, size, mime, JSONObject().put("photo_id", id))
+        Transfer.send(svc, input, name, size, mime, JSONObject().put("photo_id", id), re = re)
     }
 }
 
@@ -271,11 +271,11 @@ object Files {
         return out.put("entries", arr)
     }
 
-    fun sendFile(svc: BridgeService, rel: String) {
+    fun sendFile(svc: BridgeService, rel: String, re: String? = null) {
         val f = resolve(rel)
         if (!f.isFile) throw java.io.IOException("${f.name} is not a file, or the phone can't read it")
         val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(f.extension.lowercase()) ?: "application/octet-stream"
-        Transfer.send(svc, f.inputStream(), f.name, f.length(), mime, JSONObject().put("source_path", rel), f.lastModified())
+        Transfer.send(svc, f.inputStream(), f.name, f.length(), mime, JSONObject().put("source_path", rel), f.lastModified(), re)
     }
 
     /** PC -> phone: answers a file.offer by opening a data connection (PROTOCOL.md section 1c).
@@ -305,7 +305,7 @@ object Files {
         if (size > destDir.usableSpace - reserve || size > Transfer.partDir(svc).usableSpace - reserve) {
             reject("not enough free space on the phone"); return
         }
-        val ticket = Transfer.revocations.open("files")
+        val ticket = Transfer.revocations.open("files_upload")
         ticket.bind { Transfer.cancel(tid, svc) }
         val parts = Transfer.parts
         val claimed = parts.claim(Transfer.partDir(svc), offer.optString("resume_key"), tid,

@@ -58,7 +58,7 @@ def run_handshake(pending, pin_guess, confirm=lambda name, code: True, identity=
     kp = crypto.Keypair.generate()
     ctx = "|".join(["phonebridge-pair-v4", offer["pub"], kp.public_b64(), offer["nonce"]]).encode()
     pake = spake2.Spake2("A", pin_guess, ctx)
-    hello = {"v": 4, "pub": kp.public_b64(), "name": "Pixel 9", "spake": base64.b64encode(pake.share).decode()}
+    hello = {"v": 5, "pub": kp.public_b64(), "name": "Pixel 9", "spake": base64.b64encode(pake.share).decode()}
     line = (json.dumps(hello) + "\n").encode()
     wire += line
     phone_sock.sendall(line)
@@ -167,7 +167,7 @@ def main() -> int:
     check("both screens show the same confirmation code", seen_codes and seen_codes[0][1] == code_phone)
     check("PC proves the PIN back to the phone (SPAKE2 confirmation)",
           view["pc_confirm"].get("confirm") == view["keys"].mac_pc.hex())
-    check("the offer announces SPAKE2", view["offer"].get("pake") == "spake2-p256" and view["offer"]["v"] == 4)
+    check("the offer announces SPAKE2", view["offer"].get("pake") == "spake2-p256" and view["offer"]["v"] == 5)
     check("the PIN-derived value w never appears on the wire either",
           spake2.password_to_w(pc.token).to_bytes(32, "big") not in view["wire"])
     lan = json.loads(crypto.SessionCipher(phone_key).decrypt(view["blob"]))
@@ -309,7 +309,7 @@ def main() -> int:
         kp = crypto.Keypair.generate()
         ctx = "|".join(["phonebridge-pair-v4", offer["pub"], kp.public_b64(), offer["nonce"]]).encode()
         pake = spake2.Spake2("A", pend.token, ctx)
-        bt._send_line(b, {"v": 4, "pub": kp.public_b64(), "name": "Slow", "spake": base64.b64encode(pake.share).decode()})
+        bt._send_line(b, {"v": 5, "pub": kp.public_b64(), "name": "Slow", "spake": base64.b64encode(pake.share).decode()})
         keys = pake.finish(base64.b64decode(bt._recv_line(b)["spake"]))
         bt._send_line(b, {"confirm": keys.mac_phone.hex()})
         bt._recv_line(b)

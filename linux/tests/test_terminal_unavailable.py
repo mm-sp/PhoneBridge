@@ -323,8 +323,9 @@ async def run() -> int:
     await c.send("pc.term_resize", {"cols": 1, "rows": 1}, re="BBBBBBBBBBBBBBBBBBBBBB")
     await c.send("pc.term_close", {}, req="CCCCCCCCCCCCCCCCCCCCCC", extra_field=[1])
     replies = await c.collect()
-    check("test_terminal_envelope_variants_refused: v4-shaped and v5-shaped envelopes (req, re, extra keys) take the same path",
-          len(replies) == 4 and all(x.payload == REPLY for x in replies) and r.clean(4))
+    check("test_terminal_envelope_variants_refused: bare, req and extra-key envelopes are refused alike; one posing as a "
+          "reply (re) to nothing the PC asked is dropped unanswered",
+          len(replies) == 3 and all(x.payload == REPLY for x in replies) and not r.prompts)
     r.events.clear()
     c.close()
     await asyncio.sleep(0.2)

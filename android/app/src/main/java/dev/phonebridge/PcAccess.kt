@@ -21,16 +21,21 @@ object PcAccess {
     enum class Mode { ALLOW, ASK, DENY }
 
     val FEATURES = linkedMapOf(
-        "files" to "Files", "photos" to "Photos and videos", "notifications" to "Notifications",
+        "files_browse" to "Files: list them", "files_download" to "Files: copy them to the PC",
+        "files_upload" to "Files: save files from the PC", "photos" to "Photos and videos", "notifications" to "Notifications",
         "sms" to "Messages (read)", "sms_send" to "Sending messages", "calls" to "Calls and contacts",
         "call_dial" to "Placing calls", "clipboard" to "Clipboard sync",
         "screen" to "Screen mirroring and camera", "remote_control" to "Remote control of this phone", "apps" to "Apps",
         "hotspot" to "Hotspot: start it and give the PC its password",
     )
 
+    /** The three parts of what was one "Files" permission until 1.5.0 (stored as "files"). */
+    val FILE_FEATURES = listOf("files_browse", "files_download", "files_upload")
+
     /** Sensitive features ask by default; the rest keep working as before. */
     private val DEFAULTS = mapOf("sms" to Mode.ASK, "sms_send" to Mode.ASK, "calls" to Mode.ASK, "call_dial" to Mode.ASK,
-        "remote_control" to Mode.ASK, "hotspot" to Mode.ASK)
+        "remote_control" to Mode.ASK, "hotspot" to Mode.ASK, "files_browse" to Mode.ASK, "files_download" to Mode.ASK,
+        "files_upload" to Mode.ASK, "photos" to Mode.ASK)
 
     /** Features where "Ask" means ask for EVERY request (with what is being requested), not once per connection:
      *  sending a message or placing a call costs money and can't be undone. */
@@ -38,7 +43,9 @@ object PcAccess {
 
     /** Which feature a PC->phone message belongs to (null = housekeeping or a reply, needs no permission). */
     fun featureFor(type: String): String? = when {
-        type == "file.offer" || type == "files.list" || type == "files.get" -> "files"
+        type == "files.list" -> "files_browse"
+        type == "files.get" -> "files_download"
+        type == "file.offer" -> "files_upload"
         type.startsWith("photos.") -> "photos"
         type == "notifications.sync" || type == "notification.action" -> "notifications"
         type == "sms.send" || type == "sms.send_mms" -> "sms_send"
@@ -71,19 +78,35 @@ object PcAccess {
 
     private fun prefs(ctx: Context) = ctx.applicationContext.getSharedPreferences("pc_access", Context.MODE_PRIVATE)
 
-    fun mode(ctx: Context, feature: String): Mode {
-        stored(ctx, feature)?.let { return it }
+    fun mode(ctx: Context, feature: String): Mode = resolve(feature) { stored(ctx, it) }
+
+    /** The mode in force, given what the owner has chosen ([chosen]: null where nothing was). A choice made before a
+     *  permission was split off still counts for the parts of it; nothing chosen is never turned into Allow. */
+    fun resolve(feature: String, chosen: (String) -> Mode?): Mode {
+        chosen(feature)?.let { return it }
+        if (feature in FILE_FEATURES) chosen("files")?.let { return it }
         // The hotspot was part of remote control until 1.5.0: a Deny there stays a Deny.
-        if (feature == "hotspot" && stored(ctx, "remote_control") == Mode.DENY) return Mode.DENY
+        if (feature == "hotspot" && chosen("remote_control") == Mode.DENY) return Mode.DENY
         return DEFAULTS[feature] ?: Mode.ALLOW
     }
 
+    /** What to store when [feature] is set. For a file permission all three are written, and "files" gets the strictest
+     *  of them, so an older PhoneBridge installed over this one reads nothing more generous than was chosen. */
+    fun changes(feature: String, mode: Mode, chosen: (String) -> Mode?): Map<String, Mode> {
+        if (feature !in FILE_FEATURES) return mapOf(feature to mode)
+        val all = FILE_FEATURES.associateWith { if (it == feature) mode else resolve(it, chosen) }
+        return all + ("files" to all.values.maxByOrNull { it.ordinal }!!)
+    }
+
     private fun stored(ctx: Context, feature: String): Mode? =
-        prefs(ctx).getString(feature, null)?.let { runCatching { Mode.valueOf(it) }.getOrNull() }
+        prefs(ctx).getString(feature, null)?.let { runCatching { Mode.valueOf(it) }.getOrDefault(Mode.DENY) }
 
     fun setMode(ctx: Context, feature: String, mode: Mode) {
-        prefs(ctx).edit().putString(feature, mode.name).apply()
+        val edit = prefs(ctx).edit()
+        for ((key, value) in changes(feature, mode) { stored(ctx, it) }) edit.putString(key, value.name)
+        edit.apply()
         PhoneAudit.log(ctx, "permission.changed", "feature" to feature, "mode" to mode.name.lowercase())
+        BridgeService.instance?.forgetAnswers(feature)   // an earlier "yes" to Ask doesn't outlive a change
         if (mode == Mode.DENY) BridgeService.instance?.onWithdrawn(feature)
     }
 
@@ -92,6 +115,7 @@ object PcAccess {
     class SessionAnswers {
         private val answers = ConcurrentHashMap<String, Boolean>()
         fun get(sessionId: String, feature: String): Boolean? = answers["$sessionId/$feature"]
+        fun forget(feature: String) { answers.keys.removeAll { it.endsWith("/$feature") } }
         fun record(sessionId: String, feature: String, answer: Boolean?) {
             if (answer != null && feature !in ASK_EVERY_TIME) answers["$sessionId/$feature"] = answer
         }
@@ -140,6 +164,9 @@ object PcAccess {
         "sms.send" -> "to ${p.optString("number")}"
         "sms.send_mms" -> "to " + (p.optJSONArray("numbers")?.let { a -> (0 until a.length()).joinToString(", ") { a.optString(it) } } ?: p.optString("number"))
         "call.dial" -> "to ${p.optString("number")}"
+        "files.list" -> "folder /${p.optString("path").take(80)}"
+        "files.get" -> p.optString("path").take(80)
+        "file.offer" -> p.optString("filename").take(80)
         else -> ""
     }
 

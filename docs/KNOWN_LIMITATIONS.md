@@ -23,3 +23,4 @@
   started is stopped by denying "Hotspot", "Disconnect now" or unpairing, but not by an ordinary lost connection. The
   phone side is tested on the JVM, not on a device.
 - No screenshots in the README yet.
+- Protocol 5 request ids cover requested data. Messages either side also sends on its own (new message threads, call history after a call, notification lists, status) are accepted without one. A 1.4.0 app on either side shows only a general connection failure.

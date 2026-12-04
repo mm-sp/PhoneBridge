@@ -2,9 +2,10 @@
 
 ## 1.5.0 - unreleased
 
-**Update the PC app and the phone app together.** Several fixes below need the updated phone app.
+**Update the PC app and the phone app together.** This release speaks protocol version 5 only: a 1.5.0 PC refuses a 1.4.0 phone and the other way round. You do not need to pair again.
 
 ### Changed
+- **Changed, security (phone app): files and photos ask first.** Browsing the phone's files, downloading from it, sending files to it and reading its photos are four separate settings, each starting at Ask. A choice you had already made for files carries over to the three file settings. A file you fetch from the PC using the phone app needs no extra prompt.
 - **Shared folder instead of the home folder.** The phone can browse and download only `~/PhoneBridge-Shared/Outgoing`. Files from the phone arrive in `~/PhoneBridge-Shared/Incoming` (limits: 2 GiB per file, 4 GiB in total, two uploads at a time). Your old `~/Downloads/PhoneBridge` is not touched.
 - **PC control is now eight separate permissions:** shared files, screen view, mouse, keyboard, clipboard reading, applications, Docker, system details. The prompt asks for one at a time; the Device page ("PC permissions") and the Security page switch each; the phone's Security tab lists them and can give one up. **The old single approval is not carried over: grant what you want again.** The clipboard setting is also split by direction.
 - **Permissions on the PC are short-lived.** Mouse, keyboard, clipboard reading, applications and Docker: at most 15 minutes. Screen view and system details: at most 60. All of these end when the phone disconnects or PhoneBridge restarts. Only shared-file access can be given for up to 30 days or "forever". Only the person at the PC can grant. A red banner shows who holds permissions and offers "Revoke now".

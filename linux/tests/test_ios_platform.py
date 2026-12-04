@@ -42,7 +42,7 @@ def pair_as(platform):
     mine = crypto.Keypair.generate()
     ctx = "|".join(["phonebridge-pair-v4", offer["pub"], mine.public_b64(), offer["nonce"]]).encode()
     pake = spake2.Spake2("A", pending.token, ctx)
-    hello = {"v": 4, "pub": mine.public_b64(), "name": "Test phone", "spake": base64.b64encode(pake.share).decode()}
+    hello = {"v": 5, "pub": mine.public_b64(), "name": "Test phone", "spake": base64.b64encode(pake.share).decode()}
     if platform:
         hello["platform"] = platform
     _send_line(phone_sock, hello)

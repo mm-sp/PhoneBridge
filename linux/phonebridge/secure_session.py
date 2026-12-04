@@ -1,9 +1,9 @@
-"""Protocol v4 secure session: Ed25519 device identities + a per-connection ephemeral X25519 handshake.
+"""Protocol v5 secure session: Ed25519 device identities + a per-connection ephemeral X25519 handshake.
 
 Why: the pairing key alone (PROTOCOL.md section 1) is long-lived and shared by both devices, so
   (a) whoever later steals it can decrypt recorded traffic, and
   (b) either device could forge the other's messages.
-v4 fixes both:
+The session handshake (introduced in v4) fixes both:
   * Every connection runs a fresh X25519 exchange, so past sessions stay secret even if the pairing key and the
     identity keys leak later (forward secrecy). The pairing key still gates the handshake and is mixed into the
     key schedule, so an attacker needs it *and* the ephemeral secret.
@@ -36,15 +36,24 @@ from cryptography.hazmat.primitives.serialization import Encoding, NoEncryption,
 
 from . import crypto
 
-VERSION = 4
+VERSION = 5
+OLD_VERSION = 4   # recognised only to say so; never accepted
 REKEY_FRAMES = 1_000_000
 REKEY_SECONDS = 3600
 IDENTITY_KEY_NAME = "identity-ed25519"
-_HS_AAD = {"client": b"phonebridge-v4|hs|phone>pc", "server": b"phonebridge-v4|hs|pc>phone"}
+_HS_AAD = {"client": b"phonebridge-v5|hs|phone>pc", "server": b"phonebridge-v5|hs|pc>phone"}
 
 
 class HandshakeError(Exception):
     pass
+
+
+class VersionMismatch(HandshakeError):
+    """A hello that proves knowledge of the pairing key but speaks another protocol version."""
+
+    def __init__(self, received: object) -> None:
+        super().__init__(f"unsupported protocol version {received!r} (need {VERSION}); update PhoneBridge on both devices")
+        self.received = received if type(received) is int and 0 < received < 1000 else 0
 
 
 def _b64(b: bytes) -> str:
@@ -99,7 +108,7 @@ def verify_signature(public_b64: str, signature: bytes, message: bytes) -> bool:
 
 
 def rotation_message(fp: str, new_pub_b64: str) -> bytes:
-    return f"phonebridge-v4|rotate|{fp}|{new_pub_b64}".encode()
+    return f"phonebridge-v5|rotate|{fp}|{new_pub_b64}".encode()
 
 
 def sign_rotation(old_identity: "Identity", fp: str, new_pub_b64: str) -> str:
@@ -129,7 +138,7 @@ class _Keys:
 
 
 def _split(master: bytes) -> _Keys:
-    return _Keys(_hkdf(master, None, b"phonebridge-v4|c2s"), _hkdf(master, None, b"phonebridge-v4|s2c"))
+    return _Keys(_hkdf(master, None, b"phonebridge-v5|c2s"), _hkdf(master, None, b"phonebridge-v5|s2c"))
 
 
 class Session:
@@ -139,7 +148,7 @@ class Session:
         self.role = role                      # "pc" (server) or "phone" (client)
         self.session_id = session_id
         self._master = master
-        self.exporter = _hkdf(master, None, b"phonebridge-v4|exporter")   # fixed for the session: data keys come from it
+        self.exporter = _hkdf(master, None, b"phonebridge-v5|exporter")   # fixed for the session: data keys come from it
         keys = _split(master)
         send, recv = (keys.s2c, keys.c2s) if role == "pc" else (keys.c2s, keys.s2c)
         self.cipher = crypto.SessionCipher(send, role=role, recv_key=recv)
@@ -153,11 +162,11 @@ class Session:
     # -- keys for other connections that belong to this session
     def data_cipher(self, label: str) -> crypto.SessionCipher:
         """Cipher for a file/video data connection ("file|<tid>", "video"): same key both ways, direction AAD."""
-        return crypto.SessionCipher(_hkdf(self.exporter, None, b"phonebridge-v4|data|" + label.encode()), role=self.role)
+        return crypto.SessionCipher(_hkdf(self.exporter, None, b"phonebridge-v5|data|" + label.encode()), role=self.role)
 
     @property
     def udp_key(self) -> bytes:
-        return _hkdf(self.exporter, None, b"phonebridge-v4|udp")
+        return _hkdf(self.exporter, None, b"phonebridge-v5|udp")
 
     # -- rekeying (PC initiates; see transport.DeviceConnection)
     def needs_rekey(self) -> bool:
@@ -184,7 +193,7 @@ class Session:
 
     def _derive_pending(self, mine: X25519PrivateKey, peer_eph_b64: str) -> None:
         shared = mine.exchange(X25519PublicKey.from_public_bytes(_unb64(peer_eph_b64)))
-        new_master = _hkdf(shared, self._master, b"phonebridge-v4|rekey|" + str(self.generation + 1).encode())
+        new_master = _hkdf(shared, self._master, b"phonebridge-v5|rekey|" + str(self.generation + 1).encode())
         self._pending_master = new_master
         self._pending = _split(new_master)
 
@@ -218,7 +227,7 @@ class Session:
 # ------------------------------------------------------------------------------------------------ handshake
 
 def _hs_key(psk: bytes) -> bytes:
-    return _hkdf(psk, None, b"phonebridge-v4|handshake")
+    return _hkdf(psk, None, b"phonebridge-v5|handshake")
 
 
 def _seal_hs(psk: bytes, who: str, body: dict, _nonce: bytes | None = None) -> bytes:
@@ -236,6 +245,17 @@ def _open_hs(psk: bytes, who: str, blob: bytes) -> dict:
     return body
 
 
+def _reject_old_hello(psk: bytes, blob: bytes) -> None:
+    """A version 4 phone seals its hello under the version 4 labels. Opening it is only for telling its owner to update:
+    nothing is derived from it and no session can come of it."""
+    key = _hkdf(psk, None, b"phonebridge-v4|handshake")
+    try:
+        AESGCM(key).decrypt(blob[:crypto.NONCE_LEN], blob[crypto.NONCE_LEN:], b"phonebridge-v4|hs|phone>pc")
+    except (InvalidTag, ValueError):
+        return
+    raise VersionMismatch(OLD_VERSION)
+
+
 def _string_fields(body: dict, *names: str) -> list[str]:
     """The named fields of an (authenticated but possibly hostile) handshake message, all required to be strings."""
     values = [body.get(n) for n in names]
@@ -245,15 +265,15 @@ def _string_fields(body: dict, *names: str) -> list[str]:
 
 
 def _client_msg(fp: str, tls_fp: str, eph: str, nonce: str) -> bytes:
-    return "|".join(["phonebridge-v4|client", fp, tls_fp.lower(), eph, nonce]).encode()
+    return "|".join(["phonebridge-v5|client", fp, tls_fp.lower(), eph, nonce]).encode()
 
 
 def _server_msg(client_body: dict, fp: str, tls_fp: str, eph: str, nonce: str) -> bytes:
-    return "|".join(["phonebridge-v4|server", fp, tls_fp.lower(), client_body["eph"], client_body["n"], eph, nonce]).encode()
+    return "|".join(["phonebridge-v5|server", fp, tls_fp.lower(), client_body["eph"], client_body["n"], eph, nonce]).encode()
 
 
 def _master(shared: bytes, psk: bytes, server_signed: bytes) -> bytes:
-    return _hkdf(shared, psk, b"phonebridge-v4|master|" + hashlib.sha256(server_signed).digest())
+    return _hkdf(shared, psk, b"phonebridge-v5|master|" + hashlib.sha256(server_signed).digest())
 
 
 @dataclass
@@ -281,9 +301,13 @@ def server_hello(psk: bytes, fp: str, tls_fp: str, phone_identity_pub_b64, ident
     """PC side: verifies the phone's hello (pairing key + its Ed25519 signature) and answers; returns (reply, session).
     `phone_identity_pub_b64` is the phone's identity key, or a list of acceptable keys (current + previous, during an
     identity rotation); `session.peer_identity` says which one signed."""
-    body = _open_hs(psk, "client", frame)
+    try:
+        body = _open_hs(psk, "client", frame)
+    except HandshakeError:
+        _reject_old_hello(psk, frame)   # raises VersionMismatch if that is what this is
+        raise
     if body.get("v") != VERSION:
-        raise HandshakeError(f"unsupported protocol version {body.get('v')!r} (need {VERSION}); update the phone app")
+        raise VersionMismatch(body.get("v"))
     candidates = [k for k in ([phone_identity_pub_b64] if isinstance(phone_identity_pub_b64, str) else phone_identity_pub_b64 or []) if k]
     if not candidates:
         raise HandshakeError("this pairing has no device identity key; pair the phone again")

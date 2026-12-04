@@ -8,7 +8,7 @@ flowchart LR
   subgraph Phone["Android app dev.phonebridge (Kotlin, no XML layouts)"]
     UI["MainActivity + PcPanels.kt<br/>tabs: Home, Device, Files, Screen, Apps, Terminal (unavailable), Ports, Servers, Security"]
     SVC["BridgeService (foreground service)<br/>message router"]
-    NET["Connection.kt: pinned TLS + v4 handshake<br/>SecureSession.kt: AES-256-GCM"]
+    NET["Connection.kt: pinned TLS + v5 handshake<br/>SecureSession.kt: AES-256-GCM"]
     FEAT["Sms/Mms, Calls, Media (files/photos), Video (MediaProjection/Camera2 + MediaCodec),<br/>UdpVideo, Clipboard, NotificationRelay, InputService (accessibility), ScreenSync/DisplayPower"]
     SEC["KeystoreVault, PcAccess (permission gate), SecurityPanel, PhoneAudit (signed log), Privacy"]
     UI --> SVC --> NET

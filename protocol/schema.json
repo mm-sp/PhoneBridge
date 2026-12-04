@@ -89,6 +89,16 @@
     "payload": {
       "type": "object",
       "description": "Type-specific body; see PROTOCOL.md section 4 for the shape expected per `type`."
+    },
+    "req": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{16,32}$",
+      "description": "req: set on a request. re: on its reply (PROTOCOL.md section 1k)."
+    },
+    "re": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{16,32}$",
+      "description": "req: set on a request. re: on its reply (PROTOCOL.md section 1k)."
     }
   },
   "additionalProperties": false

@@ -58,9 +58,9 @@ class Phone:
         except Exception:  # noqa: BLE001 - server hung up / sent the unpaired marker
             self.session = None
 
-    async def send(self, type_, payload=None):
+    async def send(self, type_, payload=None, re=None):
         self.seq += 1
-        self.w.write(crypto.pack_frame(self.cipher.encrypt(Envelope("control", type_, self.seq, payload or {}).to_json())))
+        self.w.write(crypto.pack_frame(self.cipher.encrypt(Envelope("control", type_, self.seq, payload or {}, re=re).to_json())))
         await self.w.drain()
 
     async def recv(self, timeout=3):
@@ -396,7 +396,14 @@ async def server_tests(tmp):
             cancelled.append(feature)
             raise
     server.ask_callback = pondering
-    await ph.send("apps.list", {})
+    async def asked(request, payload):   # some messages are only taken as the answer to the PC's own request
+        assert await server.send(dev.fingerprint, "control", request, payload)
+        got_request = await ph.recv()
+        assert got_request.type == request and got_request.req
+        return got_request.req
+
+    req = await asked("apps.list_request", {})
+    await ph.send("apps.list", {}, re=req)
     seen = [(await ph.recv()).type]
     while seen[-1] == "pong" and len(seen) < 10:
         seen.append((await ph.recv()).type)
@@ -437,7 +444,8 @@ async def server_tests(tmp):
 
     # photos vs files route by photo_id
     P.set_mode(pairing.PairedDevice.load(dev.fingerprint), "photos", P.DENY)
-    await ph.send("file.offer", {"transfer_id": "t", "photo_id": "p1", "size": 1})
+    req = await asked("photos.get", {"photo_id": "p1"})
+    await ph.send("file.offer", {"transfer_id": "t", "photo_id": "p1", "size": 1}, re=req)
     d3 = await ph.recv()
     check("a photo offer is judged as 'photos', not 'files'", d3.type == "permission.denied" and d3.payload["feature"] == "photos")
     check("a refused offer is named, so the phone can end that upload", d3.payload.get("transfer_id") == "t")

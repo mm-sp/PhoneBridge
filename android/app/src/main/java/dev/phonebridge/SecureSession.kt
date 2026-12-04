@@ -17,15 +17,15 @@ import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
 /**
- * Protocol v4 — mirrors linux/phonebridge/secure_session.py (change one, change the other).
+ * Protocol v5 — mirrors linux/phonebridge/secure_session.py (change one, change the other).
  * Ed25519 device identities + a per-connection ephemeral X25519 handshake: forward secrecy, mutual authentication
  * that the pairing key alone can't forge, per-direction keys, in-band rekeying, and data keys derived from the session.
  */
 object SecureSession {
-    const val VERSION = 4
+    const val VERSION = 5
     private val random = SecureRandom()
-    private val AAD_CLIENT = "phonebridge-v4|hs|phone>pc".toByteArray(Charsets.US_ASCII)
-    private val AAD_SERVER = "phonebridge-v4|hs|pc>phone".toByteArray(Charsets.US_ASCII)
+    private val AAD_CLIENT = "phonebridge-v5|hs|phone>pc".toByteArray(Charsets.US_ASCII)
+    private val AAD_SERVER = "phonebridge-v5|hs|pc>phone".toByteArray(Charsets.US_ASCII)
 
     class HandshakeException(message: String) : Exception(message)
 
@@ -48,7 +48,7 @@ object SecureSession {
     } catch (_: Exception) { false }
 
     /** Identity rotation: the OLD key vouches for the NEW one — same bytes as secure_session.rotation_message(). */
-    fun rotationMessage(fp: String, newPubB64: String) = "phonebridge-v4|rotate|$fp|$newPubB64".toByteArray(Charsets.UTF_8)
+    fun rotationMessage(fp: String, newPubB64: String) = "phonebridge-v5|rotate|$fp|$newPubB64".toByteArray(Charsets.UTF_8)
     fun signRotation(old: Identity, fp: String, newPubB64: String): String = Crypto.b64(old.sign(rotationMessage(fp, newPubB64)))
     fun verifyRotation(oldPubB64: String, fp: String, newPubB64: String, sigB64: String): Boolean = try {
         Ed25519PublicKeyParameters(Crypto.unb64(newPubB64), 0)   // throws unless it is a valid key
@@ -67,7 +67,7 @@ object SecureSession {
     fun fingerprint(pubB64: String): String = MessageDigest.getInstance("SHA-256").digest(Crypto.unb64(pubB64)).copyOf(16).toHex()
 
     private fun sha256(b: ByteArray) = MessageDigest.getInstance("SHA-256").digest(b)
-    private fun hsKey(psk: ByteArray) = hkdf(psk, null, "phonebridge-v4|handshake")
+    private fun hsKey(psk: ByteArray) = hkdf(psk, null, "phonebridge-v5|handshake")
 
     private fun seal(psk: ByteArray, aad: ByteArray, body: JSONObject): ByteArray {
         val nonce = ByteArray(12).also { random.nextBytes(it) }
@@ -85,10 +85,10 @@ object SecureSession {
     } catch (e: Exception) { throw HandshakeException("handshake did not authenticate") }
 
     private fun clientMsg(fp: String, tlsFp: String, eph: String, nonce: String) =
-        listOf("phonebridge-v4|client", fp, tlsFp.lowercase(), eph, nonce).joinToString("|").toByteArray(Charsets.UTF_8)
+        listOf("phonebridge-v5|client", fp, tlsFp.lowercase(), eph, nonce).joinToString("|").toByteArray(Charsets.UTF_8)
 
     private fun serverMsg(clientEph: String, clientN: String, fp: String, tlsFp: String, eph: String, nonce: String) =
-        listOf("phonebridge-v4|server", fp, tlsFp.lowercase(), clientEph, clientN, eph, nonce).joinToString("|").toByteArray(Charsets.UTF_8)
+        listOf("phonebridge-v5|server", fp, tlsFp.lowercase(), clientEph, clientN, eph, nonce).joinToString("|").toByteArray(Charsets.UTF_8)
 
     class ClientState(val psk: ByteArray, val fp: String, val tlsFp: String, val eph: X25519PrivateKeyParameters,
                       val ephB64: String, val nonce: String)
@@ -117,14 +117,14 @@ object SecureSession {
         val shared = ByteArray(agreement.agreementSize)
         agreement.calculateAgreement(X25519PublicKeyParameters(Crypto.unb64(eph), 0), shared, 0)
         // info = label || raw SHA-256 bytes of the signed server message (same as secure_session._master)
-        val master = hkdf(shared, st.psk, "phonebridge-v4|master|".toByteArray(Charsets.UTF_8) + sha256(signed))
+        val master = hkdf(shared, st.psk, "phonebridge-v5|master|".toByteArray(Charsets.UTF_8) + sha256(signed))
         return Session(master, sha256(signed).toHex().take(16))
     }
 
     /** Keys of one authenticated connection (phone role). */
     class Session(master: ByteArray, val sessionId: String) {
         private var master = master
-        val exporter: ByteArray = hkdf(master, null, "phonebridge-v4|exporter")
+        val exporter: ByteArray = hkdf(master, null, "phonebridge-v5|exporter")
         val cipher: Crypto.SessionCipher
         @Volatile var generation = 0
             private set
@@ -135,12 +135,12 @@ object SecureSession {
         private var recvSwitched = false
 
         init {
-            cipher = Crypto.SessionCipher(hkdf(master, null, "phonebridge-v4|c2s"), hkdf(master, null, "phonebridge-v4|s2c"))
+            cipher = Crypto.SessionCipher(hkdf(master, null, "phonebridge-v5|c2s"), hkdf(master, null, "phonebridge-v5|s2c"))
         }
 
         /** File/video data connections: same key both ways (direction AAD tells them apart). */
-        fun dataCipher(label: String) = Crypto.SessionCipher(hkdf(exporter, null, "phonebridge-v4|data|$label"))
-        val udpKey: ByteArray get() = hkdf(exporter, null, "phonebridge-v4|udp")
+        fun dataCipher(label: String) = Crypto.SessionCipher(hkdf(exporter, null, "phonebridge-v5|data|$label"))
+        val udpKey: ByteArray get() = hkdf(exporter, null, "phonebridge-v5|udp")
 
         /** The PC started a rekey: derive the next keys; the caller sends the ack under the OLD keys, then [commitSend]. */
         @Synchronized fun respondRekey(peerEphB64: String): String {
@@ -148,10 +148,10 @@ object SecureSession {
             val agreement = X25519Agreement(); agreement.init(mine)
             val shared = ByteArray(agreement.agreementSize)
             agreement.calculateAgreement(X25519PublicKeyParameters(Crypto.unb64(peerEphB64), 0), shared, 0)
-            val next = hkdf(shared, master, "phonebridge-v4|rekey|${generation + 1}")
+            val next = hkdf(shared, master, "phonebridge-v5|rekey|${generation + 1}")
             pendingMaster = next
-            pendingC2s = hkdf(next, null, "phonebridge-v4|c2s")
-            pendingS2c = hkdf(next, null, "phonebridge-v4|s2c")
+            pendingC2s = hkdf(next, null, "phonebridge-v5|c2s")
+            pendingS2c = hkdf(next, null, "phonebridge-v5|s2c")
             return Crypto.b64(mine.generatePublicKey().encoded)
         }
 

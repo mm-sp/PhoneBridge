@@ -115,7 +115,7 @@ class PairingException(msg: String) : Exception(msg)
  */
 object Pairing {
     private const val RFCOMM_CHANNEL = 4
-    private const val PROTOCOL_VERSION = 4   // v4: the PIN is verified with SPAKE2 (see Spake2.kt), not an HMAC proof
+    private const val PROTOCOL_VERSION = 5   // the PIN is verified with SPAKE2 (see Spake2.kt)
     private val SERVICE_UUID: UUID = UUID.fromString("b43c1e00-35ee-4b8a-9e3f-6c3f2a1b9d10")
 
     /** Pair from a scanned QR payload, or from just the PIN (`qr == null`). */

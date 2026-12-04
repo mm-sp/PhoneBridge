@@ -8,6 +8,7 @@ object Store {
 }
 
 class BridgeService {
+    fun forgetAnswers(feature: String): Unit = throw NotImplementedError("device only: $feature")
     fun onWithdrawn(feature: String): Unit = throw NotImplementedError("device only: $feature")
 
     companion object {

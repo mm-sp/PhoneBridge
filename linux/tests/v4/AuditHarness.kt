@@ -70,7 +70,7 @@ fun main(args: Array<String>) {
     ).withIndex()) {
         println("SENSITIVE $i ${Privacy.isSensitive(c.first, c.second)}")
     }
-    for (t in listOf("sms.send", "sms.send_mms", "call.dial", "call.action", "sms.get_thread", "file.offer", "files.get", "photos.list", "sms.send", "sms.list_threads", "call.dial", "contacts.list_request",
+    for (t in listOf("sms.send", "sms.send_mms", "call.dial", "call.action", "sms.get_thread", "file.offer", "files.get", "files.list", "photos.list", "sms.send", "sms.list_threads", "call.dial", "contacts.list_request",
         "mirror.start", "webcam.start", "mirror.input", "hotspot.request", "lock", "apps.launch", "clipboard.update", "notifications.sync",
         "ping", "device.info_request", "relay.config", "link.disconnect", "rekey", "identity.rotate", "session.end",
         "mirror.stop", "webcam.stop", "webcam.switch")) {
@@ -111,6 +111,19 @@ fun main(args: Array<String>) {
     waiting.open("s1/calls")   // opening again keeps what already waits
     println("WAIT_RELEASED ${waiting.close("s1/calls").joinToString(",")}")
     println("WAIT_CLOSED ${waiting.hold("s1/calls", "d")} ${waiting.close("s1/calls").size}")
+
+    // permissions: defaults, what an older "files" choice means for its parts, and what gets stored
+    fun parts(old: Map<String, PcAccess.Mode>) = (PcAccess.FILE_FEATURES + "photos").joinToString(",") { f -> PcAccess.resolve(f) { old[it] }.name }
+    println("FILES_NEW " + parts(emptyMap()))
+    for (m in PcAccess.Mode.values()) println("FILES_OLD_${m.name} " + parts(mapOf("files" to m)))
+    val old = mapOf("files" to PcAccess.Mode.ALLOW)
+    println("FILES_SET " + PcAccess.changes("files_upload", PcAccess.Mode.DENY) { old[it] }.entries.joinToString(",") { "${it.key}=${it.value}" })
+    println("FILES_SET_NEW " + PcAccess.changes("files_browse", PcAccess.Mode.ALLOW) { null }.entries.joinToString(",") { "${it.key}=${it.value}" })
+    val remembered = PcAccess.SessionAnswers()
+    remembered.record("s1", "files_upload", true)
+    remembered.record("s1", "files_browse", true)
+    remembered.forget("files_upload")
+    println("FORGET ${remembered.get("s1", "files_upload")} ${remembered.get("s1", "files_browse")}")
 
     val denial = PcAccess.denial("files", "file.offer", JSONObject().put("transfer_id", "t1").put("filename", "secret.txt"))
     println("DENIAL_OFFER " + denial.keys().asSequence().sorted().joinToString(",") + " " + denial.getString("transfer_id"))

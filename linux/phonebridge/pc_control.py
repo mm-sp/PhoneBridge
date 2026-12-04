@@ -40,6 +40,11 @@ def _input_cap(payload: dict) -> str | None:
     return "pc.mouse" if kind in _MOUSE_INPUT else None
 
 
+def _re(env) -> dict:
+    """How a reply names the request it answers; nothing for a message that carried no id."""
+    return {"re": env.req} if getattr(env, "req", None) else {}
+
+
 class PcControl:
     _control_ended: dict = {}   # (fingerprint, capability) -> times it was ended; replaced, never changed in place
     _held: frozenset = frozenset()   # pointer buttons a phone is holding down; replaced, never changed in place
@@ -299,7 +304,7 @@ class PcControl:
             if env.type == "pc.clipboard_get":   # answered to the request, so the phone can end it
                 self._server.audit(sec_ledger.DENIED, conn.fingerprint, feature=needed, message=env.type, mode="deny")
                 await conn.send("control", "pc.clipboard", {"id": self._clipboard_request_id(env.payload) or "",
-                                                            "state": "pending" if asking else "denied"})
+                                                            "state": "pending" if asking else "denied"}, **_re(env))
                 return
             if needed in ("pc.mouse", "pc.keyboard"):
                 # Not "denied": the phone would also end a screen view that is allowed.
@@ -308,7 +313,7 @@ class PcControl:
                     self._refusal_said = {**self._refusal_said, key: now + self.INPUT_REFUSAL_EVERY}
                     await conn.send("control", "pc.remote_status", {"state": "no_input", "message": message})
                 return
-            await conn.send("control", "pc.status", {"denied": True, "message": message})
+            await conn.send("control", "pc.status", {"denied": True, "message": message}, **_re(env))
 
         return wrapper
 
@@ -339,21 +344,21 @@ class PcControl:
 
     # ------------------------------------------------------------- info / ports / apps / files
 
-    async def _on_info(self, conn: DeviceConnection, _env) -> None:
-        await self._reply(conn, "pc.system", "pc.info", await self._off_thread(pc_info.pc_info))
+    async def _on_info(self, conn: DeviceConnection, env) -> None:
+        await self._reply(conn, env, "pc.system", "pc.info", await self._off_thread(pc_info.pc_info))
 
-    async def _on_ports(self, conn: DeviceConnection, _env) -> None:
+    async def _on_ports(self, conn: DeviceConnection, env) -> None:
         ports, ifaces = await asyncio.gather(self._off_thread(pc_info.listening_ports),
                                              self._off_thread(pc_info.interfaces))
-        await self._reply(conn, "pc.system", "pc.ports", {"ports": ports, "interfaces": ifaces})
+        await self._reply(conn, env, "pc.system", "pc.ports", {"ports": ports, "interfaces": ifaces})
 
-    async def _on_servers(self, conn: DeviceConnection, _env) -> None:
-        await self._reply(conn, "pc.system", "pc.servers", await self._off_thread(pc_info.servers))
+    async def _on_servers(self, conn: DeviceConnection, env) -> None:
+        await self._reply(conn, env, "pc.system", "pc.servers", await self._off_thread(pc_info.servers))
 
-    async def _reply(self, conn: DeviceConnection, cap: str, type_: str, payload: dict) -> None:
+    async def _reply(self, conn: DeviceConnection, env, cap: str, type_: str, payload: dict) -> None:
         """For answers that took a while to put together: nothing goes out if the capability ended meanwhile."""
         if self._allowed(conn.fingerprint, cap):
-            await conn.send("control", type_, payload)
+            await conn.send("control", type_, payload, **_re(env))
 
     async def _on_server_action(self, conn: DeviceConnection, env) -> None:
         p = env.payload
@@ -365,9 +370,9 @@ class PcControl:
         if self._allowed(conn.fingerprint, "pc.system"):   # the listing is more than managing Docker needs
             await self._on_servers(conn, env)
 
-    async def _on_apps(self, conn: DeviceConnection, _env) -> None:
+    async def _on_apps(self, conn: DeviceConnection, env) -> None:
         apps = await self._off_thread(pc_info.list_apps)
-        await self._reply(conn, "pc.apps", "pc.apps", {"apps": apps})
+        await self._reply(conn, env, "pc.apps", "pc.apps", {"apps": apps})
 
     async def _on_app_launch(self, conn: DeviceConnection, env) -> None:
         path = pc_info.desktop_file_path(str(env.payload.get("id", "")))
@@ -424,7 +429,7 @@ class PcControl:
             listing = await self._off_thread(self._list_shared, rel)
         except (OSError, ValueError) as exc:
             listing = {"path": "/", "entries": [], "error": self._files_unavailable(conn, exc)}
-        await self._reply(conn, "pc.files", "pc.files", listing)
+        await self._reply(conn, env, "pc.files", "pc.files", listing)
 
     def _open_shared(self, rel: str) -> shared_files.OpenedFile:
         with self._shared_root() as root:
@@ -438,7 +443,7 @@ class PcControl:
             opened = await self._off_thread(self._open_shared, rel)
         except (OSError, ValueError) as exc:
             self._files_unavailable(conn, exc)
-            await conn.send("control", "pc.status", {"message": "That file can't be sent"})
+            await conn.send("control", "pc.status", {"message": "That file can't be sent"}, **_re(env))
             return
         path = Path(rel)   # supplies the name only; the content comes from the open descriptor
         # Lands in the phone's Download/PhoneBridge (Files.receive on the phone).
@@ -451,7 +456,7 @@ class PcControl:
                 if self._control_ended.get(ended_key, 0) != ended_before:
                     raise file_transfer.TransferError(file_transfer.REVOKED_REASON)
                 await file_transfer.send_file(conn, path, extra_offer_fields={"from_pc": True}, opened=opened,
-                                              grant="pc_control")
+                                              grant="pc_control", **_re(env))
             except Exception as exc:  # noqa: BLE001
                 await conn.send("control", "pc.status", {"message": f"Couldn't send {path.name}: {exc}"})
             finally:
@@ -477,7 +482,7 @@ class PcControl:
             return
         now = time.monotonic()
         if now < self._clipboard_next.get(fp, 0.0):
-            await conn.send("control", "pc.clipboard", {"id": rid, "state": "busy"})
+            await conn.send("control", "pc.clipboard", {"id": rid, "state": "busy"}, **_re(env))
             return
         self._clipboard_next = {**self._clipboard_next, fp: now + self.CLIPBOARD_MIN_GAP}
 
@@ -494,7 +499,7 @@ class PcControl:
             else:
                 reply = {"state": "ok", "text": text}
             self._server.audit(sec_ledger.CLIPBOARD_READ, fp, result=reply["state"])
-            await conn.send("control", "pc.clipboard", {"id": rid, **reply})
+            await conn.send("control", "pc.clipboard", {"id": rid, **reply}, **_re(env))
 
         def read() -> bool:
             text = self._clipboard_text() if self._allowed(fp, "pc.clipboard.read") else None

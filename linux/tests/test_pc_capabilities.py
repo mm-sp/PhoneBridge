@@ -17,6 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from _grants import put
 
 from phonebridge import pairing, pc_control as pcmod  # noqa: E402
+from phonebridge.protocol import Envelope  # noqa: E402
 from phonebridge.security import permissions as P  # noqa: E402
 from phonebridge.security.capabilities import PC_CAPS  # noqa: E402
 
@@ -45,7 +46,7 @@ class Conn:
         self.sent: list = []
         self.write_lock = asyncio.Lock()
 
-    async def send(self, _channel, type_, payload):
+    async def send(self, _channel, type_, payload, re=None):
         self.sent.append((type_, payload))
 
     async def send_unlocked(self, channel, type_, payload):
@@ -186,9 +187,10 @@ async def main() -> int:
     check("no frame is sent after the screen grant is gone", conn.sent == [])
     only("pc.files")
     conn.sent.clear()
-    await pc._reply(conn, "pc.files", "pc.files", {})
+    asked = Envelope("control", "pc.files_list", 1, {}, req="r" * 22)
+    await pc._reply(conn, asked, "pc.files", "pc.files", {})
     only()
-    await pc._reply(conn, "pc.files", "pc.files", {})
+    await pc._reply(conn, asked, "pc.files", "pc.files", {})
     check("an answer put together before a revocation is not sent after it", len(conn.sent) == 1)
     pc._loop, pc._stream_conn = fake_loop, None
 
