@@ -79,11 +79,12 @@ object PcAccess {
 
     fun mode(ctx: Context, feature: String): Mode = resolve(feature) { stored(ctx, it) }
 
-    /** The mode in force, given what the owner has chosen ([chosen]: null where nothing was). A choice made before a
-     *  permission was split off still counts for the parts of it; nothing chosen is never turned into Allow. */
+    /** The mode in force, given what the owner has chosen ([chosen]: null where nothing was). A Deny made before a
+     *  permission was split off still counts for the parts of it; an older Allow or Ask makes each part start at Ask,
+     *  so nothing is allowed that wasn't allowed under its own name. */
     fun resolve(feature: String, chosen: (String) -> Mode?): Mode {
         chosen(feature)?.let { return it }
-        if (feature in FILE_FEATURES) chosen("files")?.let { return it }
+        if (feature in FILE_FEATURES && chosen("files") == Mode.DENY) return Mode.DENY   // else the default: Ask
         // The hotspot was part of remote control until 1.5.0: a Deny there stays a Deny.
         if (feature == "hotspot" && chosen("remote_control") == Mode.DENY) return Mode.DENY
         return DEFAULTS[feature] ?: Mode.ALLOW

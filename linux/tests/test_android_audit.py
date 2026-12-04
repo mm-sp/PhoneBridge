@@ -156,10 +156,15 @@ def main():
         check("the answer releases them in order", d.get("WAIT_RELEASED") == "a,b")
         check("…and nothing is held afterwards", d.get("WAIT_CLOSED") == "false 0")
         check("nothing chosen: listing, copying, saving and photos all ask", d.get("FILES_NEW") == "ASK,ASK,ASK,ASK")
-        for m in ("ALLOW", "ASK", "DENY"):
-            check(f"an older 'Files: {m.lower()}' carries to its three parts only", d.get(f"FILES_OLD_{m}") == f"{m},{m},{m},ASK")
+        for old, new in (("ALLOW", "ASK"), ("ASK", "ASK"), ("DENY", "DENY")):
+            check(f"an older 'Files: {old.lower()}' makes all three parts {new.lower()}, and leaves photos alone",
+                  d.get(f"FILES_OLD_{old}") == f"{new},{new},{new},ASK")
+        for old, rest in (("ALLOW", "ASK"), ("DENY", "DENY")):
+            check(f"setting one part after 'Files: {old.lower()}' doesn't move the other two, then or after a restart",
+                  d.get(f"MIGRATED_{old}") == d.get(f"AGAIN_{old}") == f"ALLOW,{rest},{rest},ASK")
+        check("a choice made on a part itself wins over the older one", d.get("OWN_CHOICE") == "DENY,DENY,ALLOW,ASK")
         check("denying one part keeps the others and leaves older versions the strictest",
-              d.get("FILES_SET") == "files_browse=ALLOW,files_download=ALLOW,files_upload=DENY,files=DENY")
+              d.get("FILES_SET") == "files_browse=ASK,files_download=ASK,files_upload=DENY,files=DENY")
         check("allowing one part never allows the others",
               d.get("FILES_SET_NEW") == "files_browse=ALLOW,files_download=ASK,files_upload=ASK,files=ASK")
         check("a changed permission forgets its earlier 'yes' only", d.get("FORGET") == "null true")

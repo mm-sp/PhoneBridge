@@ -119,6 +119,15 @@ fun main(args: Array<String>) {
     val old = mapOf("files" to PcAccess.Mode.ALLOW)
     println("FILES_SET " + PcAccess.changes("files_upload", PcAccess.Mode.DENY) { old[it] }.entries.joinToString(",") { "${it.key}=${it.value}" })
     println("FILES_SET_NEW " + PcAccess.changes("files_browse", PcAccess.Mode.ALLOW) { null }.entries.joinToString(",") { "${it.key}=${it.value}" })
+    // setting one part of an older Allow or Deny leaves the other two where migration puts them
+    for (m in listOf(PcAccess.Mode.ALLOW, PcAccess.Mode.DENY)) {
+        val before = mutableMapOf("files" to m)
+        before += PcAccess.changes("files_browse", PcAccess.Mode.ALLOW) { before[it] }
+        println("MIGRATED_${m.name} " + parts(before))
+        // reading the stored result again (a restart) changes nothing
+        println("AGAIN_${m.name} " + parts(before))
+    }
+    println("OWN_CHOICE " + parts(mapOf("files" to PcAccess.Mode.DENY, "files_upload" to PcAccess.Mode.ALLOW)))
     val remembered = PcAccess.SessionAnswers()
     remembered.record("s1", "files_upload", true)
     remembered.record("s1", "files_browse", true)
