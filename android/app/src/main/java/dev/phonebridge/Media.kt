@@ -292,7 +292,7 @@ object Files {
         val pc = Store.load(svc) ?: return
         val tid = offer.optString("transfer_id")
         val size = FilePolicy.offeredSize(offer.opt("size"))
-        val name = File(offer.optString("filename", "file")).name.ifEmpty { "file" }
+        val name = FilePolicy.safeName(offer.optString("filename", "file"))
         fun reject(reason: String) {
             svc.send("file.reject", JSONObject().put("transfer_id", tid).put("reason", reason))
         }

@@ -381,11 +381,17 @@ def _numbered(name: str, n: int) -> str:
     return stem + mark + suffix
 
 
+# Characters that reorder or hide what a name looks like ("exe.pdf" for "fdp.exe"): direction marks and overrides, the
+# zero-width space and the byte-order mark. Joiners stay: emoji and several scripts need them.
+_DISGUISES = frozenset("\u061c\u200b\u200e\u200f\u2028\u2029\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069\ufeff")
+
+
 def _safe_name(name: str) -> str:
-    """The name a received file is saved under: no path, no control characters, not hidden, at most 255 bytes."""
+    """The name a received file is saved under: no path, no control or direction characters, not hidden, at most 255
+    bytes."""
     name = unicodedata.normalize("NFC", str(name).encode("utf-8", "replace").decode("utf-8"))
     name = Path(name).name   # strip any path components the sender included
-    name = "".join("_" if unicodedata.category(c) == "Cc" or c == "/" else c for c in name)
+    name = "".join("_" if unicodedata.category(c) == "Cc" or c == "/" or c in _DISGUISES else c for c in name)
     bare = name.lstrip(".")
     name = "_" * (len(name) - len(bare)) + bare
     if not name:

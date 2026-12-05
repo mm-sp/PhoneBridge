@@ -109,6 +109,9 @@ def test_upload_name_rules():
     check("paths are stripped", ft._safe_name("../../etc/passwd") == "passwd")
     check("leading dots are replaced", ft._safe_name(".bashrc") == "_bashrc" and ft._safe_name("..") not in ("", ".."))
     check("control characters are replaced", ft._safe_name("a\nb\0c\x7f.txt") == "a_b_c_.txt")
+    check("a right-to-left override can't disguise the extension",
+          ft._safe_name("invoice\u202efdp.exe") == "invoice_fdp.exe" and ft._safe_name("a\u2066b\u200bc") == "a_b_c")
+    check("joiners that emoji need are kept", ft._safe_name("\U0001f468\u200d\U0001f469.jpg") == "\U0001f468\u200d\U0001f469.jpg")
     check("names are NFC", ft._safe_name("é.txt") == "é.txt")
     long = ft._safe_name("é" * 300 + ".jpg")
     check("255 bytes at most, extension kept", len(long.encode()) <= 255 and long.endswith(".jpg"))

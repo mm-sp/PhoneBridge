@@ -37,5 +37,8 @@ files = media[media.index("object Files {"):]
 check("every PC-supplied path goes through the policy",
       "FilePolicy.requestAllowed(rel)" in files and "FilePolicy.within(" in files)
 check("the destination of a file from the PC goes through the policy", "FilePolicy.uploadDir(inbox" in files)
+mine = [line for line in lines if " name: " in line]
+check("names from the PC are made safe", len(mine) == 6 and all(line.startswith("  ok") for line in mine))
+check("a received file is saved under the safe name", 'val name = FilePolicy.safeName(offer.optString("filename", "file"))' in media)
 print(f"{PASS} passed, {FAIL} failed")
 sys.exit(1 if FAIL else 0)
