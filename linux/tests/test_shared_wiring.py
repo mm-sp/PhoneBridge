@@ -92,6 +92,7 @@ def _control():
 
     control._off_thread = off_thread
     control._gate_cache = {}
+    control._sending = {}
     pairing.PairedDevice("cafe", "Test Phone", os.urandom(32), pc_grants={"pc.files": time.time() + 600}).save()
     return control
 

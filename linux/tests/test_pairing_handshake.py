@@ -25,6 +25,8 @@ PASS = 0
 FAIL = 0
 
 
+KEPT_IDENTITY: list = []   # set: the fake phone reuses this identity instead of making one
+
 def check(label: str, cond: bool) -> None:
     global PASS, FAIL
     if cond:
@@ -90,7 +92,7 @@ def run_handshake(pending, pin_guess, confirm=lambda name, code: True, identity=
             from phonebridge import secure_session
             phone_key = crypto.derive_session_key_v4(kp.private, crypto.public_from_b64(offer["pub"]), keys.ke)
             view["phone_key"] = phone_key
-            ident = secure_session.Identity.generate()
+            ident = KEPT_IDENTITY[0] if KEPT_IDENTITY else secure_session.Identity.generate()
             view["identity"] = ident
             if identity == "valid":
                 frame = {"id_pub": ident.public_b64}
@@ -193,8 +195,10 @@ def main() -> int:
               {d.fingerprint for d in pairing.PairedDevice.list_all()} == before and dev.fingerprint in before
               and pairing.PairedDevice.load(dev.fingerprint).identity_pub == dev.identity_pub)
     bt.PHONE_CONFIRM_DEADLINE = confirm_wait
+    KEPT_IDENTITY.append(view["identity"])   # the same phone again: its identity key stays across pairings
     again = pairing.PendingPairing(bt_addr=None, pc_name="PC")
     outr, _viewr = run_handshake(again, again.token)
+    KEPT_IDENTITY.clear()
     check("a pairing that completes replaces the phone's earlier one",
           [d.fingerprint for d in pairing.PairedDevice.list_all() if d.name == dev.name] == [outr["device"].fingerprint])
 

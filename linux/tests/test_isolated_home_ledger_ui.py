@@ -26,7 +26,7 @@ account.mkdir()
 (account / "audit.jsonl").write_text("untouched\n")
 keystore.DEFAULT_CONFIG_DIR = account
 appmod.GLib.timeout_add_seconds = lambda *_a: 0
-server = SimpleNamespace(audit=lambda *a, **k: None, ledger=None)
+server = SimpleNamespace(audit=lambda *a, **k: None, ledger=None, rotation_listeners=[])
 engine = SimpleNamespace(server=server, _maybe_anchor=lambda local, cfg: local, _verify_ledger=lambda _l: None,
                          _ask_permission=None, _prepare_shared_folder=lambda: False, _usb_tick=lambda: False)
 appmod.PhoneBridgeApp._start_security_engine(engine)
