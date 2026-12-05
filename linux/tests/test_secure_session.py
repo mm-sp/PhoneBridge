@@ -190,7 +190,7 @@ async def server_tests(tmp):
         if env.type == "rekey":
             eph = ph.session.respond_rekey(env.payload["eph"])
             ph.seq += 1
-            ack = ph.session.cipher.encrypt(Envelope("control", "rekey.ack", ph.seq, {"eph": eph}).to_json())
+            ack = ph.session.cipher.encrypt(Envelope("control", "rekey.ack", ph.seq, {"eph": eph, "gen": ph.session.generation + 1}).to_json())
             ph.w.write(crypto.pack_frame(ack)); await ph.w.drain()
             ph.session.commit_send()
         elif env.type == "rekey.done":

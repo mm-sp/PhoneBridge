@@ -231,10 +231,11 @@ keys with the v3 direction AAD. A pairing without `identity_pub`, a v3-style fir
 connection `...|data|video`, UDP video `HKDF(exporter, "phonebridge-v5|udp")`. A data connection or UDP datagram is only
 accepted while the control session that owns the exporter is live.
 
-**Rotation.** The PC starts a rekey after 1,000,000 frames or one hour: `rekey {eph}` (PC->phone), `rekey.ack {eph}`
+**Rotation.** The PC starts a rekey after 1,000,000 frames or one hour: `rekey {eph, gen}` (PC->phone), `rekey.ack {eph, gen}`
 (phone->PC, last frame under the old phone->PC key; the phone then sends with the new key), `rekey.done` (PC->phone, last
 frame under the old PC->phone key; the PC then sends with the new key). New master = `HKDF(X25519(e1,e2), salt=old master,
-info="phonebridge-v5|rekey|<generation>")`. The exporter is unchanged for the session.
+info="phonebridge-v5|rekey|<generation>")`. The exporter is unchanged for the session. `gen` is the next generation; the PC
+requires it echoed and closes the session if no `rekey.ack` arrives within 5 s.
 
 ## 1i. Session lifecycle: key confirmation, termination, identity rotation, cancelling, USB
 

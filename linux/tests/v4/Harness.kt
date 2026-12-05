@@ -37,7 +37,7 @@ fun main(args: Array<String>) {
         require(rk.getString("type") == "rekey") { "expected rekey, got $rk" }
         val eph = s.respondRekey(rk.getJSONObject("payload").getString("eph"))
         send(s.cipher.encrypt(JSONObject().put("ch", "control").put("type", "rekey.ack").put("seq", 2)
-            .put("payload", JSONObject().put("eph", eph)).toString().toByteArray()))
+            .put("payload", JSONObject().put("eph", eph).put("gen", s.generation + 1)).toString().toByteArray()))
         s.commitSend()
         val done = JSONObject(String(s.cipher.decrypt(recv())))
         require(done.getString("type") == "rekey.done") { "expected rekey.done, got $done" }

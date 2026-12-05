@@ -203,6 +203,8 @@ class DeviceConnection:
     _rekeying = False
     _rekeyed_at = float("-inf")
     REKEY_SPACING = 31.0   # the phone refuses a rekey less than 30 s after the last one
+    REKEY_ACK_S = 5.0      # unanswered for this long, the session is closed (EXM-3)
+    _rekey_timer = None
 
     async def maybe_rekey(self) -> None:
         if self.session is None or self._rekeying or not self.session.needs_rekey():
@@ -213,11 +215,22 @@ class DeviceConnection:
         async with self.write_lock:
             eph = self.session.start_rekey()
             await self.send_unlocked("control", "rekey", {"eph": eph, "gen": self.session.generation + 1})
+        self._rekey_timer = asyncio.get_running_loop().call_later(self.REKEY_ACK_S, self._rekey_unanswered)
+
+    def _rekey_unanswered(self) -> None:
+        if self._rekeying and self.session is not None:
+            log.warning("closing the session: no rekey.ack within %.0f s", self.REKEY_ACK_S)
+            self.close()
 
     async def on_rekey_ack(self, payload: dict) -> None:
         """Phone answered: switch our receive key, announce it under the old send key, then switch sending."""
         if not self._rekeying:
             raise ValueError("rekey.ack with no rekey pending")
+        gen = payload.get("gen")
+        if type(gen) is not int or gen != self.session.generation + 1:
+            raise ValueError("rekey.ack for a different key generation")
+        if self._rekey_timer is not None:
+            self._rekey_timer.cancel()
         async with self.write_lock:
             self.session.finish_rekey(str(payload["eph"]))
             await self.send_unlocked("control", "rekey.done", {})

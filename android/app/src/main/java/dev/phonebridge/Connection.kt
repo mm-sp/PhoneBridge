@@ -127,7 +127,7 @@ class Connection private constructor(private val socket: SSLSocket, pc: PairedPc
                     // The ack is the last frame under the old send key; then we switch to the new one (in order, under the lock).
                     writeLock.withLock {
                         val env = JSONObject().put("ch", "control").put("type", "rekey.ack").put("seq", seq.incrementAndGet())
-                            .put("payload", JSONObject().put("eph", eph))
+                            .put("payload", JSONObject().put("eph", eph).put("gen", s.generation + 1))
                         writeBlob(env.toString().toByteArray(Charsets.UTF_8))
                         s.commitSend()
                     }
