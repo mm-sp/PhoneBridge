@@ -102,8 +102,10 @@ class _DeviceCard:
         self._pc_control.set_tooltip_text("\n".join(lines) or "This phone can do nothing on this PC.")
         return True
 
-    def __init__(self, device: pairing.PairedDevice, on_forget, on_control, on_disconnect, on_hotspot=None, on_mount=None) -> None:
+    def __init__(self, device: pairing.PairedDevice, on_forget, on_control, on_disconnect, on_hotspot=None, on_mount=None,
+                 on_ask_status=None) -> None:
         self.device = device
+        self._status_shared = False
         self._on_hotspot = on_hotspot
         self.group = Adw.PreferencesGroup()
         self._status = Gtk.Label(css_classes=["status-pill"])
@@ -162,6 +164,14 @@ class _DeviceCard:
             hs_row.add_suffix(b)
         self.group.add(hs_row)
         self._hotspot_row = hs_row
+
+        # The phone shares its status only when its owner allows it; asking is something the user of this PC does.
+        self._ask_status_row = Adw.ActionRow(title="Phone status not shared",
+                                             subtitle="Battery, network and screen are shown once the phone allows it")
+        ask = Gtk.Button(label="Ask the phone", valign=Gtk.Align.CENTER, css_classes=["flat"])
+        ask.connect("clicked", lambda _b: on_ask_status and on_ask_status(device.fingerprint))
+        self._ask_status_row.add_suffix(ask)
+        self.group.add(self._ask_status_row)
 
         # Phone storage as a read-only folder in the file manager (FUSE).
         fm_row = Adw.ActionRow(title="Phone files in your file manager",
@@ -234,6 +244,9 @@ class _DeviceCard:
         for key, row in self._rows.items():
             row.set_visible(connected or key == "link")
         self._hotspot_row.set_sensitive(connected)
+        if not connected:
+            self._status_shared = False
+        self._ask_status_row.set_visible(connected and not self._status_shared)
         self._status.set_label("● Connected" if connected else "○ Offline")
         self._status.set_css_classes(["status-pill", "online" if connected else "offline"])
         if connected:
@@ -244,6 +257,8 @@ class _DeviceCard:
 
     def update(self, info: dict) -> None:
         self._info = info
+        self._status_shared = True
+        self._ask_status_row.set_visible(False)
         self._refresh_link()
         if info.get("name"):
             self._name.set_label(info.get("device_name") or info["name"])
@@ -325,8 +340,9 @@ class _DeviceCard:
 
 class DevicePage(Gtk.ScrolledWindow):
     def __init__(self, on_pair, on_forget, on_control, on_disconnect, on_hotspot=None, on_mount=None,
-                 on_relay=None) -> None:
+                 on_relay=None, on_ask_status=None) -> None:
         super().__init__(vexpand=True)
+        self._on_ask_status = on_ask_status
         self._on_hotspot = on_hotspot
         self._on_mount = on_mount
         self._on_disconnect = on_disconnect
@@ -376,7 +392,8 @@ class DevicePage(Gtk.ScrolledWindow):
     def add_device(self, device: pairing.PairedDevice) -> None:
         if device.fingerprint in self._cards:
             return
-        card = _DeviceCard(device, self._on_forget, self._on_control, self._on_disconnect, self._on_hotspot, self._on_mount)
+        card = _DeviceCard(device, self._on_forget, self._on_control, self._on_disconnect, self._on_hotspot, self._on_mount,
+                           self._on_ask_status)
         self._cards[device.fingerprint] = card
         # newest first, above the Pair button
         self._box.insert_child_after(card.widget, self._empty)

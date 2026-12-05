@@ -55,7 +55,7 @@ PHONE_PERMISSIONS = {
     "files": "Files", "photos": "Photos and videos", "notifications": "Notifications", "sms": "Messages (read)",
     "sms_send": "Sending messages", "calls": "Calls and contacts", "call_dial": "Placing calls",
     "clipboard": "Clipboard sync", "screen": "Screen mirroring and camera",
-    "remote_control": "Remote control of this phone", "apps": "Apps", "hotspot": "Hotspot",
+    "remote_control": "Remote control of this phone", "apps": "Apps", "hotspot": "Hotspot", "device_status": "Phone status",
 }
 # Refused requests the PC makes on its own: nothing to tell the user.
 _BACKGROUND_REQUESTS = {"screen.state_request"}
@@ -111,7 +111,8 @@ class MainWindow(Adw.ApplicationWindow):
                                        on_control=self._set_active_phone,
                                        on_disconnect=lambda fp: self._disconnect_phone(fp),
                                        on_hotspot=self._request_hotspot,
-                                       on_mount=self._mount_phone, on_relay=self._configure_relay)
+                                       on_mount=self._mount_phone, on_relay=self._configure_relay,
+                                       on_ask_status=self._ask_phone_status)
         self._mounts: dict[str, object] = {}
         self._notifications_page = NotificationsPage(
             on_action=self._on_notification_action,
@@ -466,7 +467,6 @@ class MainWindow(Adw.ApplicationWindow):
         self._sync.link_kind = link if connected else ""
         self._banner.set_revealed(not self._connected)
         if connected:
-            self._net_thread.run_coro(self._server.send(fingerprint, "control", "device.info_request", {}))
             if self._active_fp not in self._connected or self._active_fp == fingerprint:
                 self._set_active_phone(fingerprint)  # first phone, or the active one came back
         elif fingerprint == self._active_fp:
@@ -613,6 +613,10 @@ class MainWindow(Adw.ApplicationWindow):
 
     HOTSPOT_ANSWER_SECONDS = 180   # the phone's owner has to approve first
     _hotspot_asked: tuple[str, float] | None = None
+
+    def _ask_phone_status(self, fingerprint: str) -> None:
+        self._net_thread.run_coro(self._server.send(fingerprint, "control", "device.info_request", {}))
+        self.toast("Asked. Answer on the phone if it shows a question.")
 
     def _request_hotspot(self, action: str) -> None:
         fp = self._fingerprint()

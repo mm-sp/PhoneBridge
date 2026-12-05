@@ -1,6 +1,11 @@
 # Changelog
 
 ## 1.5.0 - unreleased
+- **Changed, privacy:** the phone's status (model, Android version, battery, network, screen and volume state) now needs
+  the "Phone status" permission on the phone, Ask by default. After upgrading, the PC's Device page shows nothing about
+  the phone until you press "Ask the phone" and allow it, or set the permission to Allow.
+- Connecting no longer requests messages, call history or contacts; they are asked for when you open their page.
+- Phone: the Terminal tab, which the PC always refused, is gone.
 - PC: "Sync automatically" for the clipboard is now off until you turn it on, and the choice is remembered. Upgrading
   users who relied on automatic PC-to-phone copying need to switch it on once.
 - Phone: opening PhoneBridge no longer sends the clipboard by itself; it goes after you first touch the screen, so

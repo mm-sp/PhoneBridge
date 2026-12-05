@@ -109,7 +109,16 @@ win._select_sidebar("calls")
 pump()
 check("opening Calls asks for the history and contacts", ASKS_FOR_MESSAGES <= asked())
 win._select_sidebar("device")
+card = win._device_page._cards[FIRST]
+check("connecting does not ask the phone for its status; the button to ask is shown",
+      "device.info_request" not in asked() and card._ask_status_row.get_visible())
+win._ask_phone_status(FIRST)
+pump()
+check("pressing it asks", "device.info_request" in asked())
+card.update({"name": "Pixel", "battery_pct": 5})
+check("once the phone has sent its status the button goes", not card._ask_status_row.get_visible())
 disconnect(FIRST)
+check("offline there is nothing to ask", not card._ask_status_row.get_visible())
 server.sent.clear()
 
 

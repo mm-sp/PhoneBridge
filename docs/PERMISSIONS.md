@@ -23,6 +23,8 @@ Security screens apply on top of the Android permissions.
 Each is Allow, Ask or Deny. Files (list, copy, save), photos, messages, calls, remote control, the hotspot, screen and
 camera, apps, clipboard writes and notification buttons start at Ask. Notification mirroring starts at Allow, and also
 needs Android's notification access. Device details start at Deny and are shared only on Allow.
+"Phone status" (model, Android version, battery, whether on Wi-Fi or running a hotspot, screen and volume state) starts
+at Ask: nothing of it is sent until you say yes, and the PC asks only when you press "Ask the phone" there.
 Sending a text, placing a call, the hotspot, copying a file and saving a file ask every time; the others remember your
 answer until the PC disconnects. To move many files at once, set that permission to Allow for the time being.
 A waiting question is shown as a notification and inside the app and expires after 45 seconds. After a Deny or no

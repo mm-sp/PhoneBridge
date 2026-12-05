@@ -378,7 +378,8 @@ class BridgeService : Service() {
 
     /** Whether data covered by the permission [feature] may go to the PC right now (see [PcAccess.mayShare]). */
     fun mayShare(feature: String) =
-        PcAccess.mayShare(PcAccess.mode(this, feature), askAnswers.get(conn?.session?.sessionId ?: "", feature))
+        PcAccess.mayShare(PcAccess.mode(this, feature), askAnswers.get(conn?.session?.sessionId ?: "", feature),
+            feature in PcAccess.NEEDS_YES)
 
     private fun maySend(type: String) = PcAccess.sharedFeature(type)?.let { mayShare(it) } ?: true
 
@@ -605,7 +606,14 @@ class BridgeService : Service() {
                 Store.setIdentity(this, accepted)
                 PhoneAudit.log(this, "identity.rotated", "who" to "phone", "new_fp" to SecureSession.fingerprint(accepted.pubB64))
             }
-            "device.info_request" -> sendDeviceInfo()
+            "device.info_request" -> {
+                sendDeviceInfo()
+                // Screen and volume state are part of the same permission: nothing was sent before the yes.
+                inOrder {
+                    send("screen.state", ScreenControl.state(this))
+                    send("volume.state", ScreenControl.volumeState(this))
+                }
+            }
             "notifications.sync" -> worker.execute { NotificationRelay.instance?.sendAll() ?: send("notifications.unavailable") }
             "notification.action" -> NotificationRelay.instance?.handleAction(p)
             "clipboard.update" -> {

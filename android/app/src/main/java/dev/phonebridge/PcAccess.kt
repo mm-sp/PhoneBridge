@@ -23,6 +23,7 @@ object PcAccess {
         "files_browse" to "Files: list them", "files_download" to "Files: copy them to the PC",
         "files_upload" to "Files: save files from the PC", "photos" to "Photos and videos", "notifications" to "Notifications",
         "notification_actions" to "Notification buttons and replies",
+        "device_status" to "Phone status: model, battery, network state, screen and volume",
         "device_info" to "Device details: network names, storage, memory (shared only when set to Allow)",
         "sms" to "Messages (read)", "sms_send" to "Sending messages", "calls" to "Calls and contacts",
         "call_dial" to "Placing calls", "clipboard" to "Clipboard sync",
@@ -37,7 +38,7 @@ object PcAccess {
     private val DEFAULTS = mapOf("sms" to Mode.ASK, "sms_send" to Mode.ASK, "calls" to Mode.ASK, "call_dial" to Mode.ASK,
         "remote_control" to Mode.ASK, "hotspot" to Mode.ASK, "files_browse" to Mode.ASK, "files_download" to Mode.ASK,
         "files_upload" to Mode.ASK, "photos" to Mode.ASK, "screen" to Mode.ASK, "apps" to Mode.ASK,
-        "clipboard" to Mode.ASK, "notification_actions" to Mode.ASK, "device_info" to Mode.DENY)
+        "clipboard" to Mode.ASK, "notification_actions" to Mode.ASK, "device_status" to Mode.ASK, "device_info" to Mode.DENY)
 
     /** Features where "Ask" means ask for EVERY request (with what is being requested), not once per connection:
      *  sending a message or placing a call costs money and can't be undone, and a yes for one file is not a yes for
@@ -46,6 +47,7 @@ object PcAccess {
 
     /** Which feature a PC->phone message belongs to (null = housekeeping or a reply, needs no permission). */
     fun featureFor(type: String): String? = when {
+        type == "device.info_request" -> "device_status"
         type == "files.list" -> "files_browse"
         type == "files.get" -> "files_download"
         type == "file.offer" -> "files_upload"
@@ -73,12 +75,17 @@ object PcAccess {
     fun sharedFeature(type: String): String? = when (type) {
         "sms.new", "sms.thread_list", "sms.thread_messages" -> "sms"
         "call.ringing", "call.state", "calls.history", "contacts.list" -> "calls"
+        "device.info", "screen.state", "volume.state" -> "device_status"
         else -> null
     }
 
     /** False when nothing of a permission may leave the phone, pushed or already being answered: it is Deny, or it is Ask
      *  and the user refused its prompt ([answer], for this connection). An unanswered Ask doesn't stop what is pushed. */
-    fun mayShare(mode: Mode, answer: Boolean?) = mode == Mode.ALLOW || (mode == Mode.ASK && answer != false)
+    fun mayShare(mode: Mode, answer: Boolean?, needsYes: Boolean = false) =
+        mode == Mode.ALLOW || (mode == Mode.ASK && if (needsYes) answer == true else answer != false)
+
+    /** Shared only after a yes: for these, a question nobody has answered sends nothing. */
+    val NEEDS_YES = setOf("device_status")
 
     private fun prefs(ctx: Context) = ctx.applicationContext.getSharedPreferences("pc_access", Context.MODE_PRIVATE)
 
@@ -131,7 +138,7 @@ object PcAccess {
      *  prompt for their permission is open they wait for its answer. Nothing else does: input, calls, messages and other
      *  actions must not run later than the user expects, and are refused until there is an answer. */
     private val CAN_WAIT = setOf("sms.list_threads", "sms.get_thread", "calls.history_request", "contacts.list_request",
-        "notifications.sync", "photos.list", "files.list", "apps.list_request")
+        "notifications.sync", "photos.list", "files.list", "apps.list_request", "device.info_request")
 
     fun canWait(type: String) = type in CAN_WAIT
 

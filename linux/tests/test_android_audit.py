@@ -110,16 +110,22 @@ def main():
                        "sms.get_thread": "sms"})
         for t, f in expect.items():
             check(f"{t} is gated as '{f}'", feats.get(t) == f)
-        for t in ("ping", "device.info_request", "relay.config", "link.disconnect", "rekey", "identity.rotate", "session.end"):
+        for t in ("ping", "relay.config", "link.disconnect", "rekey", "identity.rotate", "session.end"):
             check(f"{t} (housekeeping) needs no permission", feats.get(t) == "null")
         for t in ("mirror.stop", "webcam.stop"):
             check(f"{t} is never blocked (it only takes access away)", feats.get(t) == "null")
+        check("asking for the phone's status needs its own permission", feats.get("device.info_request") == "device_status")
         check("webcam.switch is gated as 'screen'", feats.get("webcam.switch") == "screen")
         print("2b. what the phone may send the PC is covered by the same permissions")
         for t in ("sms.new", "sms.thread_list", "sms.thread_messages"):
             check(f"{t} stays on the phone when 'Messages (read)' is Deny", shared.get(t) == "sms")
         for t in ("call.ringing", "call.state", "calls.history", "contacts.list"):
             check(f"{t} stays on the phone when 'Calls and contacts' is Deny", shared.get(t) == "calls")
+        for t in ("device.info", "screen.state", "volume.state"):
+            check(f"{t} is covered by the phone-status permission", shared.get(t) == "device_status")
+        check("phone status leaves only on Allow or after a yes, never while the question is unanswered",
+              d.get("STRICT") == "true false false false true false" and d.get("NEEDS_YES") == "device_status"
+              and d.get("STATUS_DEFAULT") == "ASK")
         for t in ("sms.sent", "sms.mms_status", "permission.denied", "error", "ping"):
             check(f"{t} (the answer to something the PC did) is not held back", shared.get(t) == "null")
         check("Allow shares", d.get("MAY_ALLOW") == "true true true")

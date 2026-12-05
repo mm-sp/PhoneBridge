@@ -78,13 +78,19 @@ fun main(args: Array<String>) {
     }
 
     for (t in listOf("sms.new", "sms.thread_list", "sms.thread_messages", "call.ringing", "call.state", "calls.history",
-        "contacts.list", "sms.sent", "sms.mms_status", "permission.denied", "error", "ping")) {
+        "contacts.list", "device.info", "screen.state", "volume.state", "sms.sent", "sms.mms_status", "permission.denied", "error", "ping")) {
         println("SHARED $t ${PcAccess.sharedFeature(t)}")
     }
 
     for (m in PcAccess.Mode.values()) {
         println("MAY_$m " + listOf(null, true, false).joinToString(" ") { PcAccess.mayShare(m, it).toString() })
     }
+
+    println("STRICT " + listOf(PcAccess.Mode.ALLOW to null, PcAccess.Mode.ASK to null, PcAccess.Mode.ASK to false,
+        PcAccess.Mode.DENY to true, PcAccess.Mode.ASK to true, PcAccess.Mode.DENY to null)
+        .joinToString(" ") { PcAccess.mayShare(it.first, it.second, needsYes = true).toString() })
+    println("NEEDS_YES " + PcAccess.NEEDS_YES.joinToString(","))
+    println("STATUS_DEFAULT " + PcAccess.resolve("device_status") { null }.name)
 
     val answers = PcAccess.SessionAnswers()
     answers.record("s1", "sms", true)
