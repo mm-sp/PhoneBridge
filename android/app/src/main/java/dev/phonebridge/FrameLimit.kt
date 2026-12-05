@@ -42,3 +42,16 @@ class PreviewBudget(private var left: Int = FrameLimit.PREVIEW_CHARS) {
         return picture
     }
 }
+
+/** [text] in pieces of at most [max] UTF-16 units, never splitting one character (such as an emoji) between two. */
+fun typedPieces(text: String, max: Int = 1000): List<String> {
+    val out = ArrayList<String>()
+    var start = 0
+    while (start < text.length) {
+        var end = minOf(start + max, text.length)
+        if (end < text.length && end - start > 1 && text[end - 1].isHighSurrogate()) end--
+        out.add(text.substring(start, end))
+        start = end
+    }
+    return out
+}

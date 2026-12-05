@@ -18,3 +18,4 @@ PanelCatalog.kt
 RateLimits.kt
 PromptText.kt
 StepAside.kt
+FrameLimit.kt

@@ -87,7 +87,7 @@ async def main():
 
     print("an unproven video connection")
     ok_reader, ok_writer = await dial()
-    await asyncio.wait_for(phone_connect(ok_reader, ok_writer, "beef", key, ident, server.cert_fingerprint), 3)
+    phone_session = await asyncio.wait_for(phone_connect(ok_reader, ok_writer, "beef", key, ident, server.cert_fingerprint), 3)
     await asyncio.sleep(0.2)
     transport.FIRST_FRAME_TIMEOUT, real_first = 1.0, transport.FIRST_FRAME_TIMEOUT
     r, w = await dial()
@@ -113,6 +113,20 @@ async def main():
     await asyncio.sleep(0.2)
     check("idle strangers take none of the proven video places", not server._video_proven.get("beef"))  # noqa: SLF001
     for w in idle:
+        w.close()
+    # more proven video connections than there are places, as after repeated network drops that leave some half dead
+    video = phone_session.data_cipher("video")
+    proven = []
+    for _ in range(transport.MAX_VIDEO_CONNECTIONS + 1):
+        r, w = await dial()
+        blob = video.encrypt(b"frame")
+        w.write(b"beef:video\n" + len(blob).to_bytes(4, "big") + blob)
+        proven.append((r, w))
+        await asyncio.sleep(0.1)
+    check("a newer video connection replaces the oldest rather than being refused",
+          await closed(proven[0][0]) and len(server._video_proven["beef"]) == transport.MAX_VIDEO_CONNECTIONS  # noqa: SLF001
+          and not await closed(proven[-1][0], 0.3))
+    for _r, w in proven:
         w.close()
     transport.FIRST_FRAME_TIMEOUT = real_first
     capped_server.MAX_PER_ADDRESS, capped_server.HANDSHAKE_SECONDS = real_cap, real_wait

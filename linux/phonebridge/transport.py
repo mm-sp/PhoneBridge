@@ -333,7 +333,7 @@ class ControlChannelServer:
         self._handlers: dict[str, list[Handler]] = {}
         self._connections: dict[str, DeviceConnection] = {}
         self._video_sinks: dict[str, VideoSink] = {}
-        self._video_proven: dict[str, set] = {}
+        self._video_proven: dict[str, dict] = {}
         self._video_writers: dict[str, set] = {}   # open TCP video connections, so revocation can close them
         self._video_policy: dict[str, tuple[float, str]] = {}   # fingerprint -> (valid until, "screen" mode)
         self._connection_listeners: list[ConnectionListener] = []
@@ -1014,7 +1014,7 @@ class ControlChannelServer:
         log.info("video connection opened: %s (%s)", device.name, fingerprint)
         first = True
         writers = self._video_writers.setdefault(fingerprint, set())   # all, so that revocation can close them
-        proven = self._video_proven.setdefault(fingerprint, set())     # those that sent a frame under the session key
+        proven = self._video_proven.setdefault(fingerprint, {})        # those that sent a frame, oldest first
         writers.add(writer)
 
         async def read(limit: int) -> bytes:
@@ -1040,9 +1040,11 @@ class ControlChannelServer:
                     first = False
                     authenticated()
                     # only proven ones count: idle strangers must not be able to use up the places
-                    if len(proven) >= MAX_VIDEO_CONNECTIONS:
-                        break
-                    proven.add(writer)
+                    while len(proven) >= MAX_VIDEO_CONNECTIONS:   # the oldest is likeliest to be dead: it makes way
+                        oldest = next(iter(proven))
+                        del proven[oldest]
+                        oldest.close()
+                    proven[writer] = None
                     self.video_transport[fingerprint] = "tcp"
                 if self._connections.get(fingerprint) is not owner:
                     break   # its session ended or was replaced: a new one opens its own video connection
@@ -1053,5 +1055,5 @@ class ControlChannelServer:
             log.info("video connection closed: %s (%s)", device.name, exc)
         finally:
             writers.discard(writer)
-            proven.discard(writer)
+            proven.pop(writer, None)
             writer.close()
