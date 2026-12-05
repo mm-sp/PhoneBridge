@@ -57,6 +57,66 @@ def test_discovery_no_hostname_in_advertisement():
           and all(r[2] == mdns._NO_REVERSE and r[3] == sent[0][6] for r in records))
 
 
+def test_advertisement_recovers():
+    state = {"state": 2, "alive": "/group1", "groups": 0, "refuse": None}
+    calls: list = []
+    addresses = [(2, "192.168.1.5"), (3, "10.0.0.7")]
+    real = mdns.interface_addresses
+    mdns.interface_addresses = lambda: list(addresses)
+
+    class Bus:
+        def call_sync(self, _name, path, _iface, method, params, *_a):
+            value = None
+            if method == "EntryGroupNew":
+                state["groups"] += 1
+                state["alive"] = value = f"/group{state['groups']}"
+            elif path != state["alive"]:
+                raise OSError("no such object")
+            elif method == "GetState":
+                value = state["state"]
+            elif method == "AddAddress" and params.unpack()[0] == state["refuse"]:
+                raise OSError("interface refused")
+            calls.append((method, params.unpack() if params is not None else None))
+            return type("Reply", (), {"unpack": lambda self: (value,)})()
+
+    def done(method):
+        return [c[1] for c in calls if c[0] == method]
+
+    try:
+        publisher = mdns.Publisher(Bus(), 1234, "ab" * 32)
+        publisher.refresh()
+        calls.clear()
+        publisher.refresh()
+        check("nothing is republished while nothing changed", not done("Commit"))
+        addresses[:] = [(2, "192.168.9.9")]
+        publisher.refresh()
+        check("a network change republishes the new address only",
+              [r[4] for r in done("AddAddress")] == ["192.168.9.9"] and len(done("Commit")) == 1)
+        calls.clear()
+        name, state["state"] = publisher.host, 3
+        publisher.refresh()
+        state["state"] = 2
+        check("a name collision is answered with another random name",
+              publisher.host != name and done("AddService")[0][6] == publisher.host and len(done("Commit")) == 1)
+        calls.clear()
+        state["alive"] = None   # avahi-daemon restarted: the old group is gone
+        publisher.refresh()
+        check("a restarted daemon gets a new group and the advertisement again",
+              state["groups"] == 2 and len(done("Commit")) == 1)
+        calls.clear()
+        addresses[:] = [(2, "192.168.1.5"), (3, "10.0.0.7")]
+        state["refuse"] = 3
+        publisher.refresh()
+        check("one refused interface does not hide the others",
+              [s[0] for s in done("AddService")] == [2] and len(done("Commit")) == 1)
+        calls.clear()
+        addresses[:] = []
+        publisher.refresh()
+        check("with no network the old records are withdrawn", done("Reset") != [] and not done("Commit"))
+    finally:
+        mdns.interface_addresses = real
+
+
 def test_pc_names_sent_to_phones():
     name = display_name.display_name("abcd1234")
     check("the default name is generic", name == "Linux PC abcd" and socket.gethostname() not in name)
