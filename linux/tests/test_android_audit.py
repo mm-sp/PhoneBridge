@@ -57,7 +57,7 @@ def main():
     stdlib = jars("kotlin-stdlib-2*.jar")[0]
     run_cp = f"{stdlib}:{bc[-1]}:{js[-1]}"
     with tempfile.TemporaryDirectory() as tmp:
-        srcs = [str(ANDROID / n) for n in ("PhoneAudit.kt", "PcAccess.kt", "PendingPrompts.kt", "SecureSession.kt", "Crypto.kt", "Privacy.kt", "RelayAuth.kt")]
+        srcs = [str(ANDROID / n) for n in ("PhoneAudit.kt", "PcAccess.kt", "PromptText.kt", "PendingPrompts.kt", "SecureSession.kt", "Crypto.kt", "Privacy.kt", "RelayAuth.kt")]
         # PhoneAudit/PcAccess reference Store and BridgeService; v4/Stubs.kt stands in for them (never called here).
         r = subprocess.run([java, "-cp", kcp, "org.jetbrains.kotlin.cli.jvm.K2JVMCompiler", "-no-stdlib", "-no-reflect",
                             "-cp", f"{run_cp}:{sdk[-1]}", "-d", f"{tmp}/out", *srcs, str(HERE / "v4/Stubs.kt"),
@@ -178,7 +178,7 @@ def main():
         check("an explicit choice is never changed by the new defaults", d.get("CHOSEN_KEPT") == ",".join(["ALLOW"] * 5))
         check("denied notifications deny replying too; allowed ones don't allow it", d.get("REPLY_DENY") == "DENY ASK")
         check("text from the PC can't add lines or turn the writing around in a question",
-              d.get("DETAIL") == "aAllow lasts: neverbc")
+              d.get("DETAIL") == "“aAllow lasts: neverbc”")
         check("a changed permission forgets its earlier 'yes' only", d.get("FORGET") == "null true")
         check("a refused offer is named by its transfer id, not its file name",
               d.get("DENIAL_OFFER") == "feature,transfer_id,type t1")

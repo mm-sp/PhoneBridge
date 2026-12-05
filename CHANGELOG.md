@@ -6,6 +6,11 @@
   the phone until you press "Ask the phone" and allow it, or set the permission to Allow.
 - Connecting no longer requests messages, call history or contacts; they are asked for when you open their page.
 - Phone: the Terminal tab, which the PC always refused, is gone.
+- Phone: the question from the PC is no longer rewritten every second (screen readers started it over), the last ten
+  seconds and expiry are announced, names sent by the PC are shown in quotes, button and text colours meet 4.5:1
+  contrast, and below Android 12 "Allow" is only in the app, not on the notification (it worked on a locked screen).
+- Both: limits on how often the other side may send each kind of message, kept across reconnects. Sending many files
+  at once is slowed to stay inside them.
 - PC: "Sync automatically" for the clipboard is now off until you turn it on, and the choice is remembered. Upgrading
   users who relied on automatic PC-to-phone copying need to switch it on once.
 - Phone: opening PhoneBridge no longer sends the clipboard by itself; it goes after you first touch the screen, so

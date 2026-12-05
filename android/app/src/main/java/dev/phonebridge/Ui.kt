@@ -23,8 +23,9 @@ object Ui {
     val STROKE = Color.parseColor("#2C3850")
     val TEXT = Color.parseColor("#E8EDF5")
     val TEXT2 = Color.parseColor("#B7C1D3")
-    val MUTED = Color.parseColor("#7F8BA0")
+    val MUTED = Color.parseColor("#97A3B8")
     val ACCENT = Color.parseColor("#4C8DFF")
+    val ACCENT_FILL = Color.parseColor("#2467D1")   // behind white text: ACCENT itself is too light for it
     val ACCENT_SOFT = Color.parseColor("#1E3358")
     val GREEN = Color.parseColor("#3DD68C")
     val WARN = Color.parseColor("#F5A524")
@@ -60,7 +61,7 @@ object Ui {
         b.setPadding(dp(ctx, 16), 0, dp(ctx, 16), 0)
         val r = dp(ctx, 12).toFloat()
         val (bg, fg) = when (kind) {
-            Kind.PRIMARY -> ACCENT to Color.WHITE
+            Kind.PRIMARY -> ACCENT_FILL to Color.WHITE
             Kind.SECONDARY -> SURFACE2 to TEXT
             Kind.DANGER -> Color.parseColor("#3A1E25") to RED
             Kind.GHOST -> Color.TRANSPARENT to ACCENT

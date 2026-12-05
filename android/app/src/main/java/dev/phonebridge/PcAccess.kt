@@ -181,17 +181,21 @@ object PcAccess {
         s.filter { !it.isISOControl() && Character.getType(it).toByte() !in
             setOf(Character.FORMAT, Character.LINE_SEPARATOR, Character.PARAGRAPH_SEPARATOR) }
 
-    private fun detailOf(type: String, p: JSONObject): String = when (type) {
-        "sms.send" -> "to ${p.optString("number")}"
-        "sms.send_mms" -> "to " + (p.optJSONArray("numbers")?.let { a -> (0 until a.length()).joinToString(", ") { a.optString(it) } } ?: p.optString("number"))
-        "call.dial" -> "to ${p.optString("number")}"
-        "files.list" -> "folder /${p.optString("path").take(80)}"
-        "files.get" -> p.optString("path").take(80)
-        "file.offer" -> p.optString("filename").take(80) + " (${p.optLong("size")} bytes) into Download/PhoneBridge" +
-            p.optString("dest_path").trim('/').take(80).let { if (it.isEmpty()) "" else "/$it" }
-        "apps.launch" -> p.optString("pkg").take(80)
-        "webcam.start" -> "${p.optString("facing", "back").take(8)} camera"
-        else -> ""
+    private fun detailOf(type: String, p: JSONObject): String {
+        fun q(s: String) = PromptText.quoted(s)
+        return when (type) {
+            "sms.send" -> "to ${q(p.optString("number"))}"
+            "sms.send_mms" -> "to " + q(p.optJSONArray("numbers")?.let { a -> (0 until a.length()).joinToString(", ") { a.optString(it) } }
+                ?: p.optString("number"))
+            "call.dial" -> "to ${q(p.optString("number"))}"
+            "files.list" -> "folder ${q("/" + p.optString("path"))}"
+            "files.get" -> q(p.optString("path"))
+            "file.offer" -> q(p.optString("filename")) + " (${p.optLong("size")} bytes) into Download/PhoneBridge" +
+                p.optString("dest_path").trim('/').let { if (it.isEmpty()) "" else ", folder ${q(it)}" }
+            "apps.launch" -> q(p.optString("pkg"))
+            "webcam.start" -> "${q(p.optString("facing", "back").take(8))} camera"
+            else -> ""
+        }
     }
 
     /** Blocks (never call on the connection's reader thread) until the user answers or 45 s pass. Returns the answer,
@@ -217,7 +221,8 @@ object PcAccess {
         val notification = Notification.Builder(app, BridgeService.CHANNEL_ALERTS)
             .setSmallIcon(android.R.drawable.ic_lock_lock)
             .setContentTitle(if (feature in ASK_EVERY_TIME) "Allow the PC to do this? ($label $detail)".trim() else "Allow the PC to use “$label”?")
-            .setContentText(if (feature in ASK_EVERY_TIME) "Your paired PC is asking. You will be asked again next time."
+            .setContentText(if (!PromptText.allowOnNotification(android.os.Build.VERSION.SDK_INT)) "Tap to open PhoneBridge and answer."
+                            else if (feature in ASK_EVERY_TIME) "Your paired PC is asking. You will be asked again next time."
                             else "Your paired PC is asking. This lasts until it disconnects.")
             .setAutoCancel(true)
             // Opens the app, where the same question is shown in full. Marked automatic so the PC isn't told to open.
@@ -225,7 +230,8 @@ object PcAccess {
                 Intent(app, MainActivity::class.java).putExtra(MainActivity.EXTRA_ORIGIN, "auto"),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
             .setVisibility(Notification.VISIBILITY_PRIVATE)
-            .addAction(button("Allow", true))
+            // Below Android 12 a notification button works on a locked screen, so Allow is only in the app there.
+            .apply { if (PromptText.allowOnNotification(android.os.Build.VERSION.SDK_INT)) addAction(button("Allow", true)) }
             .addAction(button("Deny", false))
             .build()
         val id = 7000 + (key.hashCode() and 0xfff)

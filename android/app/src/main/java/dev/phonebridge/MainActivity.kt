@@ -127,27 +127,47 @@ class MainActivity : Activity() {
         }
     }
 
+    private var promptCountdown: TextView? = null
+    private var promptWarned = false
+
     private fun closePrompt() {
         promptShown = null
+        promptCountdown = null
         promptDialog?.dismiss()
         promptDialog = null
     }
 
     private fun showPendingPrompt() {
         val live = PcAccess.prompts.live()
-        if (promptShown != null && live.none { it === promptShown }) closePrompt()   // answered, expired or withdrawn
+        promptShown?.let { shown ->
+            if (live.none { it === shown }) {   // answered elsewhere, expired or withdrawn
+                if (shown.deadline <= android.os.SystemClock.elapsedRealtime()) say(PromptText.EXPIRED)
+                closePrompt()
+            }
+        }
         val p = promptShown ?: live.firstOrNull { it.key !in laterPrompts } ?: return
         val seconds = maxOf(0L, (p.deadline - android.os.SystemClock.elapsedRealtime()) / 1000)
-        val pc = Store.load(this)?.name ?: "your paired PC"
-        val lasts = if (p.feature in PcAccess.ASK_EVERY_TIME) "this one time only" else "until the PC disconnects"
-        val text = "PC: $pc\nWants: ${PcAccess.FEATURES[p.feature] ?: p.feature}" +
-            (if (p.detail.isEmpty()) "" else "\nWhat: ${p.detail}") +
-            "\nAllow lasts: $lasts\nTo take it back: set it to Deny under PC access.\n\nExpires in $seconds s"
-        promptDialog?.let { it.setMessage(text); return }
+        promptCountdown?.let { countdown ->
+            countdown.text = PromptText.countdown(seconds)
+            PromptText.warning(seconds, promptWarned)?.let { promptWarned = true; countdown.announceForAccessibility(it) }
+            return
+        }
         promptShown = p
+        promptWarned = false
+        val label = PcAccess.FEATURES[p.feature] ?: p.feature
+        // The countdown has a view of its own that screen readers skip: rewriting the question every second would make
+        // TalkBack start reading it again.
+        val countdown = TextView(this).apply {
+            text = PromptText.countdown(seconds)
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            setPadding(dp(24), 0, dp(24), 0)
+        }
+        promptCountdown = countdown
         val dialog = AlertDialog.Builder(this)
-            .setTitle("Allow this PC request?")
-            .setMessage(text)
+            .setTitle(PromptText.title(label))
+            .setMessage(PromptText.body(Store.load(this)?.name ?: "your paired PC", label, p.detail,
+                p.feature in PcAccess.ASK_EVERY_TIME))
+            .setView(countdown)
             .setPositiveButton("Allow") { _, _ -> PcAccess.answer(p.key, true); closePrompt() }
             .setNegativeButton("Deny") { _, _ -> PcAccess.answer(p.key, false); closePrompt() }
             .setNeutralButton("Later") { _, _ -> laterPrompts.add(p.key); closePrompt() }
@@ -157,6 +177,11 @@ class MainActivity : Activity() {
         dialog.show()
         // Another app drawn over the button must not be able to collect the tap.
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).filterTouchesWhenObscured = true
+    }
+
+    private fun say(message: String) {
+        Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+        window.decorView.announceForAccessibility(message)
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {

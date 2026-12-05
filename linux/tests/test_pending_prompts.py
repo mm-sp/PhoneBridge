@@ -48,7 +48,8 @@ def main():
     app = (APP / "MainActivity.kt").read_text()
     service = (APP / "BridgeService.kt").read_text()
     check("the app shows the waiting question with the PC, the request, how long Allow lasts and how to undo it",
-          all(s in app for s in ("PC: $pc", "Wants: ", "Allow lasts: ", "To take it back", "Expires in")))
+          all(s in (APP / "PromptText.kt").read_text() for s in ("PC: $pc", "Wants: ", "Allow lasts: ", "To change your answer", "Expires in"))
+          and "PromptText.body(" in app and "PromptText.countdown(" in app)
     info = (APP / "DeviceInfo.kt").read_text()
     basic = info[:info.index("if (!detailed) {")]
     check("without the Device details permission no network name, carrier, custom name or storage is collected",

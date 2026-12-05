@@ -16,3 +16,4 @@ PinnedTrust.kt
 LaunchGate.kt
 PanelCatalog.kt
 RateLimits.kt
+PromptText.kt
