@@ -169,9 +169,9 @@ def main() -> int:
           any("MainActivity declaration" in p for p in problems(text.replace('android:name=".MainActivity"', 'android:name=".Other"'))))
     check("an unparsable manifest is rejected", bool(problems("<manifest")))
 
-    print(f"\n{PASS} passed, {FAIL} failed")
     print("export inventory")
     test_manifest_export_inventory()
+    print(f"\n{PASS} passed, {FAIL} failed")
     return 1 if FAIL else 0
 
 
