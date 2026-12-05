@@ -1,17 +1,19 @@
 # Release readiness
 
-## 1.5.0 (unreleased), 4 December 2026
+## 1.5.0 (unreleased), 5 December 2026
 
 **Verdict: not ready to release.**
 
-Run the PC test suite (strict, including the JVM-compiled Kotlin tests), the protocol fuzzer, Android lint and the debug
-and unsigned release builds on the commit you intend to release. Still missing, whatever those show:
+Run the PC test suite (strict, including the JVM-compiled Kotlin tests), the protocol fuzzer, Android lint, the builds
+and the shared-folder bind-mount check on the commit you intend to release. Still missing, whatever those show:
 
-- a device test of both apps on the current code (protocol 5, phone permissions, in-app approval, launch and boot
-  behaviour; the boot receiver is no longer exported and that has not been tried on any device);
+- a test of the final build on a physical phone (permissions, transfers, mirroring, camera, hotspot, relay, lock screen,
+  TalkBack, restart);
 - a relay test between two real networks;
-- a signed build with its checks, and an upgrade test from 1.4.0;
-- the owner's approval. No independent security audit has been done.
+- the boot receiver on a second Android image;
+- an upgrade test from 1.4.0 with a signed build on a device;
+- the security plan's release gates, which are not all met;
+- an independent security review, and the owner's approval.
 
 ---
 

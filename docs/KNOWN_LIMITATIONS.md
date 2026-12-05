@@ -1,6 +1,7 @@
 # Known limitations (1.5.0 in preparation)
 
-- Tested on few devices. **The 1.5.0 changes have not been tested on a phone yet.**
+- Tested on few devices. **The final 1.5.0 changes have not been tested on a physical phone**; some were run on an
+  Android 14 emulator.
 - No independent human security review. Planned hardening work is not complete.
 - PC and phone app must be updated together.
 - File sharing needs Linux 5.6 or newer. Uploads from the phone: 2 GiB per file, 4 GiB in `Incoming`, two at a time.
@@ -14,7 +15,16 @@
 - Joining the phone's hotspot has never been tried against a real access point.
 - The temporary hotspot connection is removed once the PC is off that network, checked every 15 seconds, so a short signal loss also removes it (ask for the hotspot again). If the app is killed, it stays in NetworkManager's memory until the next start of the app or a restart of the PC.
 - The Android main screen is landscape-only.
-- The Terminal tab is unavailable.
+- There is no terminal.
+- Opening the PC app starts screen mirroring by itself (automatic app sync), so the phone asks for "Screen mirroring and
+  camera" soon after it connects.
+- Message limits: a PC that is rate limited has its messages dropped without saying which; limits are held in memory
+  (a restart of the app clears them). Prompt cool-downs after a refusal are shorter than the security plan's.
+- "Disconnect" on the PC holds the phone off for ten minutes; the notification has no Reconnect button of its own
+  (open the app and tap Connect).
+- The certificate check trusts exactly the certificate saved at pairing; it ignores expiry and host name. A new PC
+  certificate means pairing again.
+- TalkBack has not been tried on a device.
 - A private-network, VPN or Tailscale relay works only if the phone owner approves private addresses for it.
 - PC permissions: only shared files can be granted "forever". A grant given on the PC while the phone is offline applies to its next connection. In the several-at-once window every time limit is at most 60 minutes. Docker listing is part of "system
   details". Not yet tried with a real phone.

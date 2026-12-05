@@ -640,3 +640,11 @@ the first reply that names its outstanding request, on the same connection, with
 
 `link.disconnect` (PC to phone, Android): the phone ends the session and does not reconnect for exactly 600 s. The wait is
 held in memory only; the owner's Connect, a restart or a new pairing end it. A repeat during the wait does not extend it.
+
+## Message limits
+
+Each side limits what it accepts from the other, per paired device and across reconnects; the numbers are in
+`linux/phonebridge/security/ratelimit.py` and `RateLimits.kt`. Over a limit a message is dropped (a `file.offer` is
+answered with `file.reject`, reason `rate_limited`); drops in three windows in a row end the session with
+`session.end` and refuse the device for 60 s. More than 30 sessions in 600 s are refused for 300 s. A `rekey` that is
+pending, has the wrong generation or comes within 30 s of the last one ends the session.
