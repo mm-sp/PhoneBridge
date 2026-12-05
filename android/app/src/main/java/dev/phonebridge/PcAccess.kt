@@ -188,7 +188,7 @@ object PcAccess {
             "sms.send_mms" -> "to " + q(p.optJSONArray("numbers")?.let { a -> (0 until a.length()).joinToString(", ") { a.optString(it) } }
                 ?: p.optString("number"))
             "call.dial" -> "to ${q(p.optString("number"))}"
-            "files.list" -> "folder ${q("/" + p.optString("path"))}"
+            "files.list" -> "folder ${q("/" + p.optString("path").trimStart('/'))}"
             "files.get" -> q(p.optString("path"))
             "file.offer" -> q(p.optString("filename")) + " (${p.optLong("size")} bytes) into Download/PhoneBridge" +
                 p.optString("dest_path").trim('/').let { if (it.isEmpty()) "" else ", folder ${q(it)}" }

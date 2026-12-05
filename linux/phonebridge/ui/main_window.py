@@ -953,7 +953,8 @@ class MainWindow(Adw.ApplicationWindow):
         self._webcam_page.stop_if_running()
         self._sync.adopt_manual_start()   # no-op when the sync controller itself started this
         self._server.set_video_sink(fingerprint, self._on_mirror_frame)
-        self._send("screen.state_request", {})
+        # No screen.state_request: it needs the phone's "Remote control" permission, which watching the screen does not.
+        # The phone reports its screen state by itself when "Phone status" allows it.
         app = self._mirror_page.app
         return self._send("mirror.start", {"app": app} if app else {})
 
