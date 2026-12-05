@@ -1,6 +1,8 @@
 # Changelog
 
 ## 1.5.0 - unreleased
+- Revoking a phone also deletes uploads it had left unfinished.
+- A key renewal is dropped, closing the session, if the phone answers with the wrong generation or not within 5 s.
 - The PC names every phone permission in its messages, and clears the phone's readings when it disconnects.
 - **Changed, privacy:** the phone's status (model, Android version, battery, network, screen and volume state) now needs
   the "Phone status" permission on the phone, Ask by default. After upgrading, the PC's Device page shows nothing about

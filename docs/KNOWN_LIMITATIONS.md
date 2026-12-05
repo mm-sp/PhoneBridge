@@ -16,6 +16,8 @@
 - The temporary hotspot connection is removed once the PC is off that network, checked every 15 seconds, so a short signal loss also removes it (ask for the hotspot again). If the app is killed, it stays in NetworkManager's memory until the next start of the app or a restart of the PC.
 - The Android main screen is landscape-only.
 - There is no terminal.
+- The PC's network advertisement calls itself just "PhoneBridge", but the system's mDNS service still publishes it
+  under this computer's `.local` host name, so others on the same network can see that name.
 - Opening the PC app starts screen mirroring by itself (automatic app sync), so the phone asks for "Screen mirroring and
   camera" soon after it connects.
 - Message limits: a PC that is rate limited has its messages dropped without saying which; limits are held in memory
