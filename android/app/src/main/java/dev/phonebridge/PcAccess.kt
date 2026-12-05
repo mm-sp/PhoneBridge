@@ -85,7 +85,7 @@ object PcAccess {
         mode == Mode.ALLOW || (mode == Mode.ASK && if (needsYes) answer == true else answer != false)
 
     /** Shared only after a yes: for these, a question nobody has answered sends nothing. */
-    val NEEDS_YES = setOf("device_status", "sms", "calls", "clipboard")
+    val NEEDS_YES = setOf("device_status", "sms", "calls", "clipboard", "notifications")
 
     /** Whether the PC may act on a notification: only on one it was actually sent and that may still be shared; replying
      *  or pressing its buttons only if those were sent too (they aren't when its text is hidden). */

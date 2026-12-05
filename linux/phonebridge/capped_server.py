@@ -39,6 +39,7 @@ class CappedTLSServer:
     async def _accept(self) -> None:
         loop = asyncio.get_running_loop()
         while True:
+            await asyncio.sleep(0)   # accepting from a full backlog never yields by itself: a flood would stall the loop
             try:
                 conn, address = await loop.sock_accept(self._sock)
             except OSError as exc:

@@ -22,6 +22,7 @@ import uuid
 
 from . import correlation, secure_session, crypto, peer_policy, tls_identity
 from . import capped_server
+from .netutil import spawn
 from .security import ledger as sec_ledger, permissions as perms
 from .security.ratelimit import CLOSE, OK, RateLimiter, bucket_for
 from .security.throttle import AuthThrottle
@@ -332,6 +333,7 @@ class ControlChannelServer:
         self._handlers: dict[str, list[Handler]] = {}
         self._connections: dict[str, DeviceConnection] = {}
         self._video_sinks: dict[str, VideoSink] = {}
+        self._video_proven: dict[str, set] = {}
         self._video_writers: dict[str, set] = {}   # open TCP video connections, so revocation can close them
         self._video_policy: dict[str, tuple[float, str]] = {}   # fingerprint -> (valid until, "screen" mode)
         self._connection_listeners: list[ConnectionListener] = []
@@ -374,6 +376,10 @@ class ControlChannelServer:
         ended = pairing_mod.end_session_grants(fingerprint)
         if ended:
             self.audit(sec_ledger.PERMISSION, fingerprint, action="session_grants_ended", features=",".join(ended))
+
+    def _forgotten_elsewhere(self, loop, fingerprint: str) -> None:
+        """A pairing removed outside revoke() (the phone paired again): end what it had here too. Any thread."""
+        loop.call_soon_threadsafe(lambda: spawn(self.revoke(fingerprint, "repaired")))
 
     async def revoke(self, fingerprint: str, reason: str = "user") -> bool:
         """Forget a phone: delete its pairing + session key and drop any live connection."""
@@ -650,6 +656,8 @@ class ControlChannelServer:
         ctx.minimum_version = ssl.TLSVersion.TLSv1_2 if os.environ.get("PHONEBRIDGE_ALLOW_TLS12") == "1" else ssl.TLSVersion.TLSv1_3
         tls_identity.load_cert_chain(ctx)
         self.ssl_context = ctx
+        running = asyncio.get_running_loop()
+        pairing_mod.on_replaced[:] = [lambda fp: self._forgotten_elsewhere(running, fp)]
         self._server = await capped_server.CappedTLSServer.start("0.0.0.0", self.port, ctx, self._handle_client)  # nosec B104 - LAN service; peer_policy drops non-LAN sources
         log.info("control channel listening on :%d (cert fingerprint %s)", self.port, fp)
         try:
@@ -1005,7 +1013,8 @@ class ControlChannelServer:
         ip = peer[0] if peer else "?"
         log.info("video connection opened: %s (%s)", device.name, fingerprint)
         first = True
-        writers = self._video_writers.setdefault(fingerprint, set())
+        writers = self._video_writers.setdefault(fingerprint, set())   # all, so that revocation can close them
+        proven = self._video_proven.setdefault(fingerprint, set())     # those that sent a frame under the session key
         writers.add(writer)
 
         async def read(limit: int) -> bytes:
@@ -1030,8 +1039,10 @@ class ControlChannelServer:
                 if first:   # state changes only once the peer has proven it holds the session key
                     first = False
                     authenticated()
-                    if len(writers) > MAX_VIDEO_CONNECTIONS:
+                    # only proven ones count: idle strangers must not be able to use up the places
+                    if len(proven) >= MAX_VIDEO_CONNECTIONS:
                         break
+                    proven.add(writer)
                     self.video_transport[fingerprint] = "tcp"
                 if self._connections.get(fingerprint) is not owner:
                     break   # its session ended or was replaced: a new one opens its own video connection
@@ -1042,4 +1053,5 @@ class ControlChannelServer:
             log.info("video connection closed: %s (%s)", device.name, exc)
         finally:
             writers.discard(writer)
+            proven.discard(writer)
             writer.close()

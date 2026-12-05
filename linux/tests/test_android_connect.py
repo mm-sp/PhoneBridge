@@ -593,7 +593,9 @@ def main():
     rotate = member((ANDROID / "BridgeService.kt").read_text(encoding="utf-8"), "fun rotateIdentity()")
     check("the app doesn't call a new identity key sent without a connection, and offers a waiting one again",
           0 <= rotate.find("conn ?: return false") < rotate.find("pendingIdentity.offer(") < rotate.find('send("identity.rotate"')
-          and rotate.count("Identity.generate()") == 1 and "{ SecureSession.Identity.generate() }" in rotate)
+          and rotate.count("Identity.generate()") == 1
+          # a new key is made only when none waits, in memory or on disk, and is on disk before it is sent
+          and "Store.pendingIdentity(this) ?: SecureSession.Identity.generate().also { Store.setPendingIdentity(this, it) }" in rotate)
     print(f"\n{PASS} passed, {FAIL} failed")
     return 1 if FAIL else 0
 

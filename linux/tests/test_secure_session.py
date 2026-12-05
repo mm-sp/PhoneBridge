@@ -325,6 +325,12 @@ async def rotation_tests(tmp):
           S.verify_rotation(known_pc["pub"], fp, env.payload["new_pub"], env.payload["sig"], env.payload["counter"]))
     check("a forged notice (new key signing for itself) would not verify",
           not S.verify_rotation(env.payload["new_pub"], fp, "AAAA", env.payload["sig"], env.payload["counter"]))
+    try:
+        pairing.rotate_pc_identity()   # this phone hasn't acknowledged the change yet
+        again = True
+    except pairing.RotationPending:
+        again = False
+    check("a second change waits until every phone has the first", not again)
     check("test_rotation_counter_monotonic: the PC's number waits for the acknowledgement",
           env.payload["counter"] == 1 and pairing.PairedDevice.load(fp).pc_rotations == 0)
     await ph4.send("identity.rotated", {"new_pub": env.payload["new_pub"]})

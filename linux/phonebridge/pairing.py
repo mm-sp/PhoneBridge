@@ -90,12 +90,23 @@ def pc_identity_for(device):
     return prev if prev is not None and prev.public_b64 == device.pc_pub_acked else cur
 
 
+class RotationPending(Exception):
+    """Phones that have not yet heard of the last identity change (the message names them)."""
+
+
 def rotate_pc_identity():
     """Replaces this PC's identity key. The old one is kept (in the keystore) to authenticate phones that haven't heard
     about the change yet; it is deleted once all of them acknowledged. Returns (old_identity, new_identity)."""
     from .secure_session import Identity
 
     old = pc_identity()
+    # Only one previous key is kept: a second change would leave a phone that missed the first unable to connect.
+    waiting = [d.name for d in PairedDevice.list_all() if d.pc_pub_acked not in (None, old.public_b64)]
+    if waiting:
+        raise RotationPending(", ".join(waiting))
+    for device in PairedDevice.list_all():
+        if device.pc_pub_acked is None:   # paired before rotation existed: it holds the current key
+            PairedDevice.update(device.fingerprint, pc_pub_acked=old.public_b64)
     store = _keystore()
     old.save(store, PREV_IDENTITY_KEY)
     new = Identity.generate()
@@ -399,6 +410,9 @@ def keep_restrictions(device: PairedDevice) -> None:
             device.permissions.setdefault("clipboard_out", other.permissions["clipboard_out"])
 
 
+on_replaced: list = []   # called with the fingerprint of a record removed because its phone paired again
+
+
 def remove_stale_pairings(keep: PairedDevice) -> list[str]:
     """Re-pairing the same phone creates a new key/fingerprint; the old record can never
     connect again, so drop records of the same phone: same name AND same identity key (a second phone of the same
@@ -409,6 +423,8 @@ def remove_stale_pairings(keep: PairedDevice) -> list[str]:
                 and keep.identity_pub in (other.identity_pub, other.identity_pub_prev)):
             forget_device(other.fingerprint)
             removed.append(other.fingerprint)
+            for hook in on_replaced:
+                hook(other.fingerprint)
     return removed
 
 

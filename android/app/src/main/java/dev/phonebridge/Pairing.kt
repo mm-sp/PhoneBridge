@@ -61,7 +61,7 @@ object Store {
             .putString("session_key_enc", KeystoreVault.seal(pc.sessionKey, "session-key:${pc.fingerprint}"))
             .remove("session_key")
             .putString("pc_identity_pub", pc.pcIdentityPub)
-            .remove("pc_identity_prev").remove("pc_rotations").remove("own_rotations")
+            .remove("pc_identity_prev").remove("pc_rotations").remove("own_rotations").remove("pending_identity_enc")
             .putString("lan_ip", pc.lanIp)
             .putInt("lan_port", pc.lanPort)
             .putString("cert_fingerprint", pc.certFingerprint)
@@ -88,6 +88,17 @@ object Store {
     fun pcRotations(ctx: Context) = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getInt("pc_rotations", 0)
     fun ownRotations(ctx: Context) = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getInt("own_rotations", 0)
 
+    /** A new identity key the PC has been sent and not yet acknowledged (sealed like the current one). */
+    fun pendingIdentity(ctx: Context): SecureSession.Identity? =
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("pending_identity_enc", null)?.let {
+            runCatching { SecureSession.Identity.fromRaw(KeystoreVault.open(it, "identity-pending")) }.getOrNull()
+        }
+
+    fun setPendingIdentity(ctx: Context, key: SecureSession.Identity) {
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putString("pending_identity_enc", KeystoreVault.seal(key.priv.encoded, "identity-pending")).commit()
+    }
+
     /** The PC signed with its new key: the one before it is no longer accepted. */
     fun retirePreviousPcIdentity(ctx: Context) {
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove("pc_identity_prev").apply()
@@ -97,7 +108,8 @@ object Store {
     @Synchronized fun setIdentity(ctx: Context, fresh: SecureSession.Identity) {
         ctx.getSharedPreferences("identity", Context.MODE_PRIVATE).edit()
             .putString("ed25519_enc", KeystoreVault.seal(fresh.priv.encoded, "identity-ed25519")).apply()
-        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putInt("own_rotations", ownRotations(ctx) + 1).apply()
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putInt("own_rotations", ownRotations(ctx) + 1)
+            .remove("pending_identity_enc").apply()
     }
 
     /** Called when discovery finds the PC at a new address (DHCP gave it another IP). */

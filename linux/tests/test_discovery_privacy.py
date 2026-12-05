@@ -47,7 +47,7 @@ def test_discovery_no_hostname_in_advertisement():
         mdns.interface_addresses = real_addresses
         mdns._keepalive.clear()
     everything = repr(sent) + "".join(bytes(t).decode() for s in sent for t in s[-1])
-    check("its name is just PhoneBridge", sent and sent[0][3] == "PhoneBridge")
+    check("its name is generic", sent and re.fullmatch(r"PhoneBridge-[0-9a-f]{4}", sent[0][3]))
     check("the host name is nowhere in it", socket.gethostname() not in everything + repr(records))
     hosts = {s[6] for s in sent}
     check("the target is a random name, not left to Avahi to fill with the host name",

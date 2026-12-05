@@ -782,7 +782,7 @@ class KeyCaptureView(ctx: Context, private val onText: (String) -> Unit, private
         // Newlines from the keyboard mean Enter.
         val parts = t.split("\n")
         parts.forEachIndexed { i, part ->
-            if (part.isNotEmpty()) onText(part)
+            part.chunked(1000).forEach { onText(it) }   // the PC types at most this much per message
             if (i < parts.size - 1) onKey("Return")
         }
     }

@@ -15,6 +15,8 @@ from __future__ import annotations
 import logging
 import secrets
 import socket
+import threading
+import time
 
 log = logging.getLogger("phonebridge.mdns")
 
@@ -51,9 +53,10 @@ def _publish(bus, group: str, host: str, port: int, txt: list, addresses: list) 
     call("Reset")
     for index, address in addresses:
         call("AddAddress", GLib.Variant("(iiuss)", (index, _INET, _NO_REVERSE, host, address)))
-        # No host name on the network: a generic service name (Avahi renames a duplicate) and our random target.
+        # No host name on the network: a generic service name (with a random tail: nothing renames a duplicate for
+        # us here) and our random target.
         call("AddService", GLib.Variant("(iiussssqaay)",
-                                        (index, _INET, 0, "PhoneBridge", SERVICE_TYPE, "", host, port, txt)))
+                                        (index, _INET, 0, f"PhoneBridge-{host[3:7]}", SERVICE_TYPE, "", host, port, txt)))
     if addresses:
         call("Commit")
 
@@ -71,11 +74,9 @@ def advertise(port: int, cert_fingerprint: str) -> bool:
         group = reply.unpack()[0]
         txt = [list(f"cert={cert_fingerprint[:16]}".encode()), list(b"v=2")]
         host = f"pb-{secrets.token_hex(6)}.local"
-        published = [interface_addresses()]
-        _publish(bus, group, host, port, txt, published[0])
-        _keepalive.extend([bus, group])
+        published: list = [None]
 
-        def refresh() -> bool:
+        def refresh() -> None:
             addresses = interface_addresses()
             if addresses != published[0]:
                 try:
@@ -83,9 +84,15 @@ def advertise(port: int, cert_fingerprint: str) -> bool:
                     published[0] = addresses
                 except Exception as exc:  # noqa: BLE001 - tried again next time
                     log.info("mDNS addresses not updated (%s)", type(exc).__name__)
-            return True
 
-        GLib.timeout_add_seconds(REFRESH_SECONDS, refresh)
+        def keep_current() -> None:   # its own thread: `ip` and D-Bus may take seconds
+            while group in _keepalive:
+                time.sleep(REFRESH_SECONDS)
+                refresh()
+
+        _keepalive.extend([bus, group])
+        refresh()
+        threading.Thread(target=keep_current, name="mdns-refresh", daemon=True).start()
         log.info("advertising %s on :%d over mDNS", SERVICE_TYPE, port)
         return True
     except Exception as exc:  # noqa: BLE001 - no GI, no Avahi, no system bus

@@ -93,8 +93,8 @@ Regression tests for all of these: `tests/test_audit_fixes.py` (31), `test_udp_v
 * **Phone-side "ask":** shown as a notification; with notifications disabled for PhoneBridge the request times out as *deny*.
   On connect the PC's GUI asks for messages, calls and contacts, so a fresh connection can raise several prompts at once.
   **Deny** also stops what the phone would send by itself (new texts, call state, call history), and so does refusing the
-  **Ask** prompt, for that connection. While an Ask is unanswered, new texts, call details and clipboard text are not sent;
-  notifications, which start at Allow, are.
+  **Ask** prompt, for that connection. While an Ask is unanswered, new texts, call details and clipboard text are not sent,
+  nor are notifications if you set them to Ask (they start at Allow).
 * **Local log trust anchor:** the plain local ledger detects edits, deletions and reordering; replacing a whole log with a new
   valid chain is only caught if you enable the optional anchoring (`anchor.json`).
 * **Android 8–9** cannot speak TLS 1.3 and are refused unless `PHONEBRIDGE_ALLOW_TLS12=1`. Android lint also lists

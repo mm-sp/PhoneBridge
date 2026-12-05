@@ -339,8 +339,8 @@ class PcControl:
         # screen capture feeding the old link must end then too.
         if not connected or (self._stream_conn is not None and self._stream_conn is not conn):
             GLib.idle_add(self._stop_screen)
-        if not connected:   # dropped, revoked or "disconnect all": nothing of it stays pressed
-            GLib.idle_add(self._release_buttons)
+        # Dropped, revoked, "disconnect all" or replaced by a new connection: nothing of the old one stays pressed.
+        GLib.idle_add(self._release_buttons)
 
     # ------------------------------------------------------------- terminal (unavailable)
 
@@ -468,9 +468,11 @@ class PcControl:
         ended_before = self._control_ended.get(ended_key, 0)
         try:
             opened = await self._off_thread(self._open_shared, rel)
-        except (OSError, ValueError) as exc:
-            self._files_unavailable(conn, exc)
+        except BaseException as exc:
             self._sending[conn.fingerprint] -= 1
+            if not isinstance(exc, (OSError, ValueError)):
+                raise
+            self._files_unavailable(conn, exc)
             await conn.send("control", "pc.status", {"message": "That file can't be sent"}, **_re(env))
             return
         path = Path(rel)   # supplies the name only; the content comes from the open descriptor

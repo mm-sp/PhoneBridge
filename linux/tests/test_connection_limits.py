@@ -105,6 +105,15 @@ async def main():
     await asyncio.sleep(0.2)
     check("a file data connection for nothing is not left uncounted or open", await closed(r) or sum(server._pending.values()) == 1)  # noqa: SLF001
     w.close()
+    idle = []
+    for _ in range(transport.MAX_VIDEO_CONNECTIONS + 1):
+        r, w = await dial()
+        w.write(b"beef:video\n")
+        idle.append(w)
+    await asyncio.sleep(0.2)
+    check("idle strangers take none of the proven video places", not server._video_proven.get("beef"))  # noqa: SLF001
+    for w in idle:
+        w.close()
     transport.FIRST_FRAME_TIMEOUT = real_first
     capped_server.MAX_PER_ADDRESS, capped_server.HANDSHAKE_SECONDS = real_cap, real_wait
     ok_writer.close()

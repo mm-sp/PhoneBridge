@@ -359,7 +359,10 @@ class BridgeService : Service() {
         val link = conn ?: return false
         val pc = Store.load(this) ?: return false
         val old = pc.identity ?: return false
-        val fresh = pendingIdentity.offer(pc.fingerprint, link) { SecureSession.Identity.generate() }
+        val fresh = pendingIdentity.offer(pc.fingerprint, link) {
+            // kept on disk before it is sent: if the PC takes it and this process dies, it is still ours to install
+            Store.pendingIdentity(this) ?: SecureSession.Identity.generate().also { Store.setPendingIdentity(this, it) }
+        }
             ?: return true   // already on its way
         send("identity.rotate", JSONObject().put("new_pub", fresh.pubB64)
             .put("counter", Store.ownRotations(this) + 1)
@@ -663,10 +666,15 @@ class BridgeService : Service() {
                 else send("identity.rotated", JSONObject().put("new_pub", newPub))
             }
             // The PC accepted our new identity key.
-            "identity.rotated" -> pendingIdentity.acknowledged({ it.pubB64 == p.optString("new_pub") }) { accepted ->
-                Store.setIdentity(this, accepted)
-                PhoneAudit.log(this, "identity.rotated", "who" to "phone", "new_fp" to SecureSession.fingerprint(accepted.pubB64))
-                notifyKeyChange("This phone's identity key was changed and the PC accepted it.")
+            "identity.rotated" -> {
+                val newPub = p.optString("new_pub")
+                // the waiting key, from memory or (after a restart) from disk
+                Store.pendingIdentity(this)?.takeIf { it.pubB64 == newPub }?.let { accepted ->
+                    pendingIdentity.acknowledged({ it.pubB64 == newPub }) { }
+                    Store.setIdentity(this, accepted)
+                    PhoneAudit.log(this, "identity.rotated", "who" to "phone", "new_fp" to SecureSession.fingerprint(accepted.pubB64))
+                    notifyKeyChange("This phone's identity key was changed and the PC accepted it.")
+                }
             }
             "device.info_request" -> {
                 sendDeviceInfo()

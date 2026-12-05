@@ -264,7 +264,11 @@ class SecurityPage(Gtk.ScrolledWindow):
         return self._net.run_coro(coro)
 
     def _on_rotate_identity(self, _b) -> None:
-        n = self._run(self._server.rotate_pc_identity()).result(timeout=10)
+        try:
+            n = self._run(self._server.rotate_pc_identity()).result(timeout=10)
+        except pairing.RotationPending as exc:
+            self._toast(f"Not yet: {exc} has not received the last new key. Connect it first, or revoke it.")
+            return
         self._toast(f"New identity key created; {n} connected phone(s) updated, the rest on their next connection")
         self.refresh()
 
