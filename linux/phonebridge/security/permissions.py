@@ -28,6 +28,9 @@ FEATURES = {
     "apps": "Application integration",
     "remote": "Connect from other networks (through your relay)",
 }
+# These two are decided before anything could be asked (the clipboard is sent as it changes, the relay session as it
+# arrives), so they are on or off. A stored "ask" from before counts as "deny".
+NO_ASK = ("clipboard_out", "remote")
 # What a phone may write to this PC (a file, its clipboard) is asked about until the owner chooses otherwise.
 ASK_BY_DEFAULT = ("files", "clipboard")
 DEFAULTS = {f: ASK if f in ASK_BY_DEFAULT else ALLOW for f in FEATURES} | {c: DENY for c in PC_CAPS}
@@ -72,7 +75,8 @@ def mode_of(device, feature: str) -> str:
         return ALLOW if device.pc_active(feature) else DENY
     if feature == ALL_PC:
         return ALLOW if device.pc_control_active() else DENY
-    return device.permissions.get(feature, DEFAULTS[feature])
+    mode = device.permissions.get(feature, DEFAULTS[feature])
+    return DENY if mode == ASK and feature in NO_ASK else mode
 
 
 # Called as hook(device, feature, mode) after every change, so the app can record it in the audit ledger.
@@ -84,6 +88,8 @@ def set_mode(device, feature: str, mode: str, duration: int | None = None) -> No
         raise ValueError(f"unknown feature {feature!r}")
     if mode not in MODES:
         raise ValueError(f"mode must be one of {MODES}")
+    if mode == ASK and feature in NO_ASK:
+        raise ValueError(f"{feature} is either on or off")
     from ..pairing import PairedDevice
 
     if feature in PC_CAPS or feature == ALL_PC:

@@ -238,6 +238,16 @@ async def main() -> int:
     check("a grants field of the wrong type doesn't lose the pairing or grant anything",
           loaded is not None and loaded.pc_grants == {})
 
+    for feature in ("clipboard_out", "remote"):   # no prompt exists for these: on or off
+        stored = pairing.PairedDevice("ab", "x", b"k" * 32, permissions={feature: "ask"})
+        check(f"a stored Ask for {feature} refuses", P.mode_of(stored, feature) == P.DENY)
+        try:
+            P.set_mode(stored, feature, P.ASK)
+            refused = False
+        except ValueError:
+            refused = True
+        check(f"…and Ask can't be set for {feature}", refused)
+
     print(f"\n{PASS} passed, {FAIL} failed")
     return 1 if FAIL else 0
 

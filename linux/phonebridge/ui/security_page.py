@@ -222,10 +222,11 @@ class SecurityPage(Gtk.ScrolledWindow):
                 exp.add_row(self._row("Active session", f"{conn.session_id[:12]}…  ·  encrypted", "network-transmit-receive-symbolic"))
             for feature, label in P.FEATURES.items():
                 combo = Adw.ComboRow(title=label, model=Gtk.StringList.new(
-                    _MODE_LABELS if feature not in PC_CAPS else ["Allow", "Deny"]))
+                    ["Allow", "Deny"] if feature in PC_CAPS or feature in P.NO_ASK else _MODE_LABELS))
                 mode = P.mode_of(dev, feature)
-                if feature in PC_CAPS:
-                    combo.set_tooltip_text(PC_CAPS[feature][1])
+                if feature in PC_CAPS or feature in P.NO_ASK:
+                    if feature in PC_CAPS:
+                        combo.set_tooltip_text(PC_CAPS[feature][1])
                     combo.set_selected(0 if mode == P.ALLOW else 1)
                 else:
                     combo.set_selected(_MODES.index(mode))
@@ -284,7 +285,8 @@ class SecurityPage(Gtk.ScrolledWindow):
         if dev is None:
             return
         idx = combo.get_selected()
-        mode = (P.ALLOW if idx == 0 else P.DENY) if feature in PC_CAPS else _MODES[idx]
+        two = feature in PC_CAPS or feature in P.NO_ASK
+        mode = (P.ALLOW if idx == 0 else P.DENY) if two else _MODES[idx]
         if feature in PC_CAPS and mode == P.ALLOW:   # nothing is switched on until a time has been chosen
             self._chooser = pc_control_dialog.ask_how_long(
                 self.get_root(), dev, feature, lambda minutes: self._grant_pc_control(fingerprint, feature, minutes),
