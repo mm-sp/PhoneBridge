@@ -45,6 +45,16 @@ object PcAccess {
      *  the next. */
     val ASK_EVERY_TIME = setOf("sms_send", "call_dial", "hotspot", "files_download", "files_upload")
 
+    /** PC->phone messages that need no permission: housekeeping, replies to what this phone asked, stopping, and
+     *  `relay.config`, which is only a proposal the owner has to approve. A type that is neither here nor mapped by
+     *  [featureFor] has no rule and is refused. */
+    val EXEMPT = setOf("ping", "pong", "session.end", "link.disconnect", "identity.rotate", "identity.rotated",
+        "permission.denied", "file.accept", "file.reject", "file.cancel", "file.done", "relay.config",
+        "mirror.stop", "webcam.stop", "sync.command", "sync.ack", "pc.clipboard", "pc.permissions", "pc.screen_frame") +
+        PanelCatalog.TAB_REPLIES
+
+    fun hasRule(type: String) = type in EXEMPT || featureFor(type) != null
+
     /** Which feature a PC->phone message belongs to (null = housekeeping or a reply, needs no permission). */
     fun featureFor(type: String): String? = when {
         type == "device.info_request" -> "device_status"

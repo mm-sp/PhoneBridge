@@ -41,7 +41,7 @@ ALL_PC = "remote_control"
 
 # Message types that need no permission (connection housekeeping and status the user must always see).
 EXEMPT = {"ping", "pong", "device.info", "device.unpair", "error", "load.progress", "file.accept", "file.reject", "file.cancel", "identity.rotate", "identity.rotated", "session.end",
-          "file.saved", "relay.config", "relay.status", "hotspot.state", "screen.state", "volume.state"}
+          "file.saved", "relay.config", "relay.status", "hotspot.state", "screen.state", "volume.state", "permission.denied"}
 
 
 def feature_for(msg_type: str, payload: dict | None = None) -> str | None:
@@ -68,6 +68,11 @@ def feature_for(msg_type: str, payload: dict | None = None) -> str | None:
     if msg_type.startswith("apps."):
         return "apps"
     return None
+
+
+def has_rule(msg_type: str) -> bool:
+    """False for a type that nothing here covers: it is refused, whether or not something would handle it."""
+    return msg_type in EXEMPT or feature_for(msg_type) is not None
 
 
 def mode_of(device, feature: str) -> str:

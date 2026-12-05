@@ -482,6 +482,10 @@ class ControlChannelServer:
     async def _authorize(self, conn: "DeviceConnection", envelope: Envelope) -> bool:
         """Zero-trust check: every phone->PC message is mapped to a feature and checked against the device's
         current policy (re-read each time, so a change in the UI applies immediately)."""
+        if not perms.has_rule(envelope.type):
+            self.audit(sec_ledger.DENIED, conn.fingerprint, feature="protocol", message=envelope.type[:64],
+                       reason="unmapped")
+            return False
         feature = perms.feature_for(envelope.type, envelope.payload)
         if feature is None or feature == "remote_control":   # remote control is enforced (and audited) by PcControl
             return True

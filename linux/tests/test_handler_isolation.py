@@ -40,7 +40,7 @@ async def main():
     async def broken(conn, env):
         raise KeyError(env.payload["secret"])
 
-    server.on("test.broken", broken)
+    server.on("load.progress", broken)
     await server.start()
     serving = asyncio.ensure_future(server.serve_forever())
     port = server._server.sockets[0].getsockname()[1]  # noqa: SLF001
@@ -64,12 +64,12 @@ async def main():
     handler = logging.StreamHandler(logged)
     logging.getLogger("phonebridge").addHandler(handler)
     for _ in range(transport.MAX_HANDLER_ERRORS - 1):
-        await send("test.broken", {"secret": "do-not-log-this"})
+        await send("load.progress", {"secret": "do-not-log-this"})
     await send("ping", {})
     check("the session survives a failing handler", (await recv()).type == "pong")
     check("the log names the message and error, not its contents",
-          "test.broken failed: KeyError" in logged.getvalue() and "do-not-log-this" not in logged.getvalue())
-    await send("test.broken", {"secret": "x"})
+          "load.progress failed: KeyError" in logged.getvalue() and "do-not-log-this" not in logged.getvalue())
+    await send("load.progress", {"secret": "x"})
     try:
         await asyncio.wait_for(r.read(), 3)
         ended = True

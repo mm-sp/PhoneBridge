@@ -628,6 +628,8 @@ Call audio on the PC needs no protocol: the PC connects the phone's Bluetooth au
 HFP headset profile for the length of the call (`call_audio.py`). MMS can be viewed (section 4d) and sent (section 4e).
 
 
+A message type that neither side's permission table names is refused and recorded (`reason=unmapped`).
+
 ## 6. Screen sync (`sync.command` / `sync.ack`)
 
 Session-level commands layered on mirroring (section 1b) to open each app from the other, confirm frames and manage the phone's

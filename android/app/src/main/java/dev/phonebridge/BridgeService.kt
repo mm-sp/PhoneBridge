@@ -493,6 +493,11 @@ class BridgeService : Service() {
             return
         }
         if (wanted && PcAccess.mode(this, "files_upload") != PcAccess.Mode.DENY) { dispatchAllowed(c, env); return }
+        if (!PcAccess.hasRule(type)) {   // nothing says this may be done, so it is not
+            Log.w(TAG, "refused a message with no rule: ${type.take(64)}")
+            PhoneAudit.log(this, "access.denied", "message" to type.take(64), "reason" to "unmapped")
+            return
+        }
         // Stopping a stream, and a hotspot request that is nothing known or only stops it, are handled without asking.
         val free = type == "mirror.stop" || type == "webcam.stop" || (type == "hotspot.request" &&
             (HotspotPolicy.action(p.opt("action")) == null || !HotspotPolicy.needsPermission(p.opt("action"))))
