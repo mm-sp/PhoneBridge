@@ -589,6 +589,20 @@ class BridgeService : Service() {
         }
     }
 
+    /** What the owner answered an "Ask" for [feature] in the current connection, null if nothing yet. */
+    fun sessionAnswer(feature: String): Boolean? = askAnswers.get(conn?.session?.sessionId ?: "", feature)
+
+    /** Raises the prompt for [feature] and remembers the answer for this connection. Does not block or run anything. */
+    fun askInBackground(feature: String, detail: String) {
+        val c = conn ?: return
+        val sid = c.session?.sessionId ?: return
+        if (askAnswers.get(sid, feature) != null || PcAccess.isPending(feature)) return
+        askPool.execute {
+            val answer = runCatching { PcAccess.ask(this, feature, detail) }.getOrNull()
+            if (c === conn && !c.closed) askAnswers.record(sid, feature, answer)
+        }
+    }
+
     /** A permission was changed: what "Ask" remembered for it no longer holds. */
     /** After a permission change: earlier answers and open questions about it no longer count. */
     fun forgetAnswers(feature: String) {
@@ -603,6 +617,7 @@ class BridgeService : Service() {
             if (n > 0) PhoneAudit.log(this, "access.revoked", "feature" to feature, "transfers" to n)
         }
         if (feature == "screen") main.post { video.stopAll() }
+        if (feature == RemoteScreenExecutor.PERMISSION) screenSync.display.restore("the permission was switched off")
         if (feature == "hotspot") main.post { Hotspot.stopLocal() }
     }
 

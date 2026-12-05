@@ -98,7 +98,7 @@ def main():
             elif line.startswith(" FAIL"):
                 fk += 1
         check("Kotlin unit + Python-vector checks all pass", p.returncode == 0 and fk == 0 and kp >= 40)
-        screen = (ANDROID / "ScreenSync.kt").read_text(encoding="utf-8")
+        screen = (ANDROID / "ScreenSync.kt").read_text(encoding="utf-8") + (ANDROID / "RemoteScreenExecutor.kt").read_text()
         service = (ANDROID / "BridgeService.kt").read_text(encoding="utf-8")
         check("no decision in ScreenSync reads the sender's origin", "c.origin" not in screen and "ScreenPolicy.mayBlank(" in screen
               and "ScreenPolicy.mayStart(" in screen)

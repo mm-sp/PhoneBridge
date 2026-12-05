@@ -34,3 +34,7 @@ answer it is not asked again for 30 seconds; at most five questions wait at once
 
 PC permissions given to the phone are described in `protocol/PROTOCOL.md`: only shared files can be stored; the rest are
 short and end with the connection.
+
+**Screen sync** (phone, Ask by default): needed before the PC's sync commands may open PhoneBridge on the phone,
+start mirroring that way, dim the display or record it as off, or draw the mirroring probe. Stopping, and turning the
+display back on, never need it.

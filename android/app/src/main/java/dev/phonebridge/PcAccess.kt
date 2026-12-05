@@ -29,6 +29,7 @@ object PcAccess {
         "call_dial" to "Placing calls", "clipboard" to "Clipboard sync",
         "screen" to "Screen mirroring and camera", "remote_control" to "Remote control of this phone", "apps" to "Apps",
         "hotspot" to "Hotspot: start it and give the PC its password",
+        "screen_sync" to "Screen sync: open PhoneBridge and dim or turn off the display (a PC you trust for USB debugging can still do that itself)",
     )
 
     /** The three parts of what was one "Files" permission until 1.5.0 (stored as "files"). */
@@ -38,7 +39,8 @@ object PcAccess {
     private val DEFAULTS = mapOf("sms" to Mode.ASK, "sms_send" to Mode.ASK, "calls" to Mode.ASK, "call_dial" to Mode.ASK,
         "remote_control" to Mode.ASK, "hotspot" to Mode.ASK, "files_browse" to Mode.ASK, "files_download" to Mode.ASK,
         "files_upload" to Mode.ASK, "photos" to Mode.ASK, "screen" to Mode.ASK, "apps" to Mode.ASK,
-        "clipboard" to Mode.ASK, "notification_actions" to Mode.ASK, "device_status" to Mode.ASK, "device_info" to Mode.DENY)
+        "clipboard" to Mode.ASK, "notification_actions" to Mode.ASK, "device_status" to Mode.ASK, "device_info" to Mode.DENY,
+        "screen_sync" to Mode.ASK)
 
     /** Features where "Ask" means ask for EVERY request (with what is being requested), not once per connection:
      *  sending a message or placing a call costs money and can't be undone, and a yes for one file is not a yes for
