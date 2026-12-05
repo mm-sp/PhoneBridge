@@ -105,6 +105,67 @@ def test_upload_same_name_race_no_overwrite():
     check("…and every content survives", sorted(int(r.read_bytes()) for r in results) == list(range(40)))
 
 
+def test_upload_same_name_two_offers_forty_times():
+    wrong = 0
+    for _ in range(40):
+        d = fresh()
+        parts = [part_in(d, b"one"), part_in(d, b"two")]
+        threads = [threading.Thread(target=ft._store, args=(p, d, "same.txt")) for p in parts]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        wrong += sorted(p.read_bytes() for p in d.iterdir()) != [b"one", b"two"]
+    check("two offers for one name make exactly two files, 40 times over", wrong == 0)
+
+
+def streamed(size: int, chunks: list, dest: Path, between=None):
+    """Runs the real receiving loop on `chunks` as the data connection would deliver them; returns (error, partial)."""
+    real, left = ft._read_incoming, list(chunks)
+    part = ft._partial_dir(dest) / f".pb-{os.urandom(4).hex()}.part"
+
+    async def read(_reader, _cipher):
+        if between and len(left) < len(chunks):
+            between()
+        return left.pop(0)
+
+    async def run():
+        inb = ft._Inbound(payload={"size": size, "filename": "s.bin"}, device_fp="cafe", dest_dir=dest, part_path=part,
+                          offset=0, on_progress=None, session_id="s1")
+        await ft._stream_inbound(inb, None, None, None)
+
+    ft._read_incoming = read
+    try:
+        asyncio.run(run())
+        return "", part
+    except ft.TransferError as exc:
+        return str(exc), part
+    finally:
+        ft._read_incoming = real
+
+
+def test_upload_size_cap_while_streaming():
+    d = fresh()
+    why, part = streamed(8, [b"12345", b"67890"], d)
+    check("bytes past the offered size end the transfer", "more bytes" in why and not list(d.glob("s.bin")))
+    check("…and are never written", part.stat().st_size == 5)
+    part.unlink()
+
+
+def test_upload_quota_while_streaming():
+    incoming = shared_layout.ensure_layout().incoming
+    real, step = ft.INCOMING_QUOTA_BYTES, ft.RECHECK_BYTES
+    ft.INCOMING_QUOTA_BYTES, ft.RECHECK_BYTES = 1000, 4
+    try:
+        why, part = streamed(12, [b"1234", b"5678", b"9012"], incoming,
+                             between=lambda: (incoming / "grew").write_bytes(b"x" * 999))
+        check("a folder that fills during the transfer ends it", "full" in why)
+        check("…and the partial is deleted", not part.exists() and not (incoming / "s.bin").exists())
+    finally:
+        ft.INCOMING_QUOTA_BYTES, ft.RECHECK_BYTES = real, step
+        (incoming / "grew").unlink(missing_ok=True)
+
+
 def test_upload_name_rules():
     check("paths are stripped", ft._safe_name("../../etc/passwd") == "passwd")
     check("leading dots are replaced", ft._safe_name(".bashrc") == "_bashrc" and ft._safe_name("..") not in ("", ".."))
@@ -238,6 +299,31 @@ def test_partial_deleted_on_cancel():
     ft._IN.clear()
     check("the partial is in Temporary", part.parent == temporary)
     check("cancel deletes it", not part.exists())
+
+
+def test_partial_deleted_on_revoke():
+    temporary = shared_layout.ensure_layout().temporary
+
+    async def run():
+        conn = _Conn()
+        await offer(conn, shared_layout.layout().incoming, 10)
+        part = ft._IN["t1"].part_path
+        part.write_bytes(b"half")
+        ft.revoke_transfers("cafe")
+        await asyncio.sleep(0.05)
+        return part
+
+    part = asyncio.run(run())
+    ft._IN.clear()
+    check("revoking deletes a running upload's partial", not part.exists())
+    mine, other = (temporary / (ft._part_prefix(fp) + "k.part") for fp in ("cafe", "beef"))
+    mine.write_bytes(b"left"), other.write_bytes(b"left")
+    ft.revoke_transfers("cafe", "files")
+    check("switching one permission off keeps an interrupted upload for a retry", mine.exists())
+    ft.revoke_transfers("cafe")
+    check("revoking the phone deletes what it left behind, and no one else's", not mine.exists() and other.exists())
+    ft.revoke_transfers()
+    check("disconnecting everything deletes all of them", not other.exists())
 
 
 def test_partial_startup_sweep():

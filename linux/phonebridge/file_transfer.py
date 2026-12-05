@@ -122,6 +122,21 @@ def purge_stale_partials(dest_dir: Path, max_age: float = STALE_PARTIAL_SECONDS)
     return n
 
 
+def _part_prefix(device_fp: str) -> str:
+    """How one phone's partial files are named: another phone can't resume them, and revoking finds them."""
+    return f".pb-{hashlib.sha256(device_fp.encode()).hexdigest()[:12]}-"
+
+
+def _discard_partials(fingerprint: str | None) -> None:
+    """Deletes what an interrupted upload left for a later retry; `fingerprint` None means every phone's."""
+    try:
+        folder = shared_layout.layout().temporary
+        for part in folder.glob(f"{_part_prefix(fingerprint) if fingerprint else '.pb-'}*.part"):
+            part.unlink(missing_ok=True)
+    except (OSError, shared_files.PathRejected) as exc:
+        log.warning("could not delete partial uploads: %s", getattr(exc, "strerror", None) or type(exc).__name__)
+
+
 def _partial_dir(dest_dir: Path) -> Path:
     """Where partials for `dest_dir` are written: the shared folder keeps them out of Incoming, in Temporary."""
     shared = shared_layout.layout()
@@ -199,6 +214,8 @@ def revoke_transfers(fingerprint: str | None = None, kind: str | None = None) ->
                     continue
             _stop(t if table is _OUT else None, t if table is _IN else None, REVOKED_REASON)
             stopped.append(tid)
+    if kind is None:   # the access itself is gone: nothing may wait to be resumed either
+        _discard_partials(fingerprint)
     return stopped
 
 
@@ -245,7 +262,7 @@ def _claim_part(dest_dir: Path, device_fp: str, key: str, tid: str, session_id: 
                 source_path) -> tuple[Path, bool]:
     """(partial file, may a later attempt resume it) for a new incoming transfer. Two transfers must never write one
     partial: each checks only the bytes it received, so the mix would be saved as a good file."""
-    stem = f".pb-{hashlib.sha256(device_fp.encode()).hexdigest()[:12]}-{key}"   # one phone can't resume another's
+    stem = _part_prefix(device_fp) + key
     part = dest_dir / f"{stem}.part"
     for other in list(_IN.values()):
         if other.part_path != part or other.done.done():
