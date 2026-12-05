@@ -93,7 +93,7 @@ class BridgeService : Service() {
         lastStopReason = null
         when (intent?.action) {
             ACTION_RECONNECT -> { later { dropIfRepaired() }; wake() }
-            ACTION_CONNECT -> { Store.setPaused(this, false); wake() }
+            ACTION_CONNECT -> { Store.setPaused(this, false); stepAside.clear(); wake() }
             ACTION_UNPAIR -> worker.execute {
                 // Tell the PC to forget us too, so neither side keeps a dead pairing.
                 PhoneAudit.log(this, "device.unpaired")
@@ -157,6 +157,14 @@ class BridgeService : Service() {
                 stopQuietly((if (pcBusy) "${pc.name} is still connected to another phone" else "Couldn't reach ${pc.name}") +
                     ", so PhoneBridge stopped. Tap Connect to PC to try again.")
                 return
+            }
+            val aside = stepAside.remainingMs()
+            if (aside > 0) {
+                setState(State.DISCONNECTED, "${pc.name} asked this phone to step aside. It reconnects in about " +
+                    "${(aside + 59_999) / 60_000} min; tap Connect to PC to reconnect now.")
+                downSince = System.currentTimeMillis()   // waiting as asked is not "couldn't reach the PC"
+                sleepUntilWoken(aside.coerceAtMost(30_000))
+                continue
             }
             val heldOff = rates.blockedFor(pc.fingerprint)
             if (heldOff > 0) {
@@ -312,6 +320,7 @@ class BridgeService : Service() {
     }
 
     private var wakeHolds = 0
+    private val stepAside = StepAside { android.os.SystemClock.elapsedRealtime() }
 
     /** Keeps the CPU awake for a transfer/stream. Always pair with [releaseWake]. */
     fun holdWake() = synchronized(this) {
@@ -616,8 +625,8 @@ class BridgeService : Service() {
             }
             "ping" -> send("pong")
             "link.disconnect" -> {
-                // The PC asked us to step aside (e.g. to let another phone connect).
-                Store.setPaused(this, true)
+                // The PC asked us to step aside (e.g. to let another phone connect). Ten minutes, never a stored pause.
+                PhoneAudit.log(this, if (stepAside.requested()) "link.disconnect.received" else "link.disconnect.ignored")
                 c.close()
             }
 

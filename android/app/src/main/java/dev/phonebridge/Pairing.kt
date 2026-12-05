@@ -91,7 +91,7 @@ object Store {
             .putString("lan_ip", ip).putInt("lan_port", port).apply()
     }
 
-    /** Set when the PC sends link.disconnect: stay off until the user taps Connect. */
+    /** Set only by the owner (emergency disconnect): stay off until they tap Connect. */
     fun isPaused(ctx: Context) = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean("paused", false)
 
     fun setPaused(ctx: Context, paused: Boolean) {

@@ -319,8 +319,8 @@ class MainWindow(Adw.ApplicationWindow):
         dialog.present()
 
     def _disconnect_phone(self, fingerprint: str) -> None:
-        """Ask the phone to stay disconnected (until "Connect" is tapped on it), so another
-        paired phone can take over."""
+        """Ask the phone to step aside for ten minutes (sooner if "Connect" is tapped on it), so another paired phone
+        can take over."""
         conn = self._server.get_connection(fingerprint)
         if conn is None:
             return
@@ -332,7 +332,7 @@ class MainWindow(Adw.ApplicationWindow):
                 conn.close()
 
         self._net_thread.run_coro(go())
-        self.toast(f"Disconnected {self._phone_name(fingerprint)}")
+        self.toast(f"Disconnected {self._phone_name(fingerprint)}. It reconnects after about 10 minutes unless you pause it there.")
 
     def _on_device_paired(self, device: pairing.PairedDevice) -> None:
         self._device_page.sync_with_disk()

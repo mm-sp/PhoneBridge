@@ -6,6 +6,8 @@
   the phone until you press "Ask the phone" and allow it, or set the permission to Allow.
 - Connecting no longer requests messages, call history or contacts; they are asked for when you open their page.
 - Phone: the Terminal tab, which the PC always refused, is gone.
+- **Changed:** "Disconnect" on the PC no longer switches the phone off until you tap Connect; the phone stays away for
+  ten minutes (or until you tap Connect, or it restarts).
 - Phone: the question from the PC is no longer rewritten every second (screen readers started it over), the last ten
   seconds and expiry are announced, names sent by the PC are shown in quotes, button and text colours meet 4.5:1
   contrast, and below Android 12 "Allow" is only in the app, not on the notification (it worked on a locked screen).

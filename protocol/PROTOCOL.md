@@ -638,3 +638,5 @@ still blank the screen itself. Full description: `docs/SCREEN_SYNC.md`.
 the owner's approval) or `denied`. The permission is checked again right before `text` is sent. The phone acts only on
 the first reply that names its outstanding request, on the same connection, within 30 s.
 
+`link.disconnect` (PC to phone, Android): the phone ends the session and does not reconnect for exactly 600 s. The wait is
+held in memory only; the owner's Connect, a restart or a new pairing end it. A repeat during the wait does not extend it.
