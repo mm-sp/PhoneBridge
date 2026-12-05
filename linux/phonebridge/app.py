@@ -115,7 +115,7 @@ class PhoneBridgeApp(Adw.Application):
         except Exception:  # noqa: BLE001
             logging.getLogger("phonebridge.security").exception("audit ledger unavailable; continuing without it")
         for fingerprint, dropped in pairing.migrate_stored_grants():   # saved by an older version: ask again
-            self.server.audit(sec_ledger.PERMISSION, fingerprint, action="permission.migrated",
+            self.server.audit(ledger.PERMISSION, fingerprint, action="permission.migrated",
                               features=",".join(dropped))
         permissions.on_change.append(lambda dev, feat, mode: self.server.audit(
             ledger.PERMISSION, dev.fingerprint, feature=feat, mode=mode))
@@ -127,7 +127,7 @@ class PhoneBridgeApp(Adw.Application):
         GLib.timeout_add_seconds(15, self._usb_tick)
 
     def _notify_rotation(self, fingerprint, who: str) -> bool:
-        device = PairedDevice.load(fingerprint) if fingerprint else None
+        device = pairing.PairedDevice.load(fingerprint) if fingerprint else None
         note = Gio.Notification.new("Security key changed")
         note.set_body("This PC has a new identity key. Paired phones are told over their encrypted connection."
                       if who == "pc" else f"{device.name if device else 'A paired phone'} changed its identity key.")

@@ -29,8 +29,25 @@ appmod.GLib.timeout_add_seconds = lambda *_a: 0
 server = SimpleNamespace(audit=lambda *a, **k: None, ledger=None, rotation_listeners=[])
 engine = SimpleNamespace(server=server, _maybe_anchor=lambda local, cfg: local, _verify_ledger=lambda _l: None,
                          _ask_permission=None, _prepare_shared_folder=lambda: False, _usb_tick=lambda: False)
+import json
+pairing.PairedDevice("cafe", "Old Phone", b"k" * 32).save()
+saved = pairing.DEVICES_DIR / "cafe.json"
+record = json.loads(saved.read_text())
+record["pc_grants"] = {"pc.mouse": 4000000000.0}   # as an older version stored it
+saved.write_text(json.dumps(record))
+audited: list = []
+server.audit = lambda *a, **k: audited.append((a, k))
 appmod.PhoneBridgeApp._start_security_engine(engine)
+check("starting with a grant saved by an older version works, drops it and records that",
+      [k.get("action") for _a, k in audited] == ["permission.migrated"]
+      and "pc.mouse" not in json.loads(saved.read_text())["pc_grants"])
 here = pairing.DEVICES_DIR.parent
+sent: list = []
+shown = SimpleNamespace(send_notification=lambda ident, note: sent.append(ident))
+pairing.PairedDevice("beef", "Test Phone", b"k" * 32).save()
+for fingerprint, who in (("beef", "phone"), (None, "pc")):
+    appmod.PhoneBridgeApp._notify_rotation(shown, fingerprint, who)
+check("a key change by either side raises a desktop notification", sent == ["rotation-phone", "rotation-pc"])
 check("HOME is isolated for this test", Path.home() in here.parents)
 check("a ledger was started under HOME", server.ledger is not None and server.ledger._path == here / "audit.jsonl")  # noqa: SLF001
 server.ledger.append("security.error", None, error="probe")
