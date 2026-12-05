@@ -174,8 +174,13 @@ class DeviceConnection:
     async def send_pc_rotation(self, signer, new_pub: str) -> None:
         from . import secure_session
 
+        device = PairedDevice.load(self.fingerprint)
+        if device is None:
+            return
+        counter = device.pc_rotations + 1   # unchanged until the phone acknowledges, so a repeat is the same notice
         await self.send("control", "identity.rotate", {
-            "new_pub": new_pub, "sig": secure_session.sign_rotation(signer, self.fingerprint, new_pub)})
+            "new_pub": new_pub, "counter": counter,
+            "sig": secure_session.sign_rotation(signer, self.fingerprint, new_pub, counter)})
 
     async def recv_raw_plain(self) -> bytes:
         header = await self._reader.readexactly(crypto.FRAME_LEN_BYTES)
@@ -328,6 +333,7 @@ class ControlChannelServer:
         self._video_writers: dict[str, set] = {}   # open TCP video connections, so revocation can close them
         self._video_policy: dict[str, tuple[float, str]] = {}   # fingerprint -> (valid until, "screen" mode)
         self._connection_listeners: list[ConnectionListener] = []
+        self.rotation_listeners: list = []   # called with (fingerprint or None, "pc" | "phone")
         self._server: asyncio.AbstractServer | None = None
         self._discovery: asyncio.DatagramTransport | None = None
         self._udp_video = None
@@ -560,19 +566,43 @@ class ControlChannelServer:
             except ConnectionError:
                 pass
         pairing_mod.finish_rotation_if_done()
+        self._tell_rotation(None, "pc")
         return n
+
+    def _tell_rotation(self, fingerprint: str | None, who: str) -> None:
+        """An identity key changed: whoever shows notices (the app) is told."""
+        for listener in self.rotation_listeners:
+            try:
+                listener(fingerprint, who)
+            except Exception:  # noqa: BLE001
+                log.exception("rotation notice failed")
 
     async def _on_phone_rotate(self, conn: "DeviceConnection", env: Envelope) -> None:
         """The phone replaces its identity key; the old key signed for the new one."""
         from . import secure_session
 
-        device = PairedDevice.load(conn.fingerprint)
         new, sig = str(env.payload.get("new_pub", "")), str(env.payload.get("sig", ""))
-        if device is None or not device.identity_pub or not secure_session.verify_rotation(device.identity_pub, conn.fingerprint, new, sig):
+        counter = env.payload.get("counter")
+        outcome = ["refused"]
+
+        def apply(device) -> None:   # under the record's lock: the check and the new counter are one step
+            if (new == device.identity_pub and counter == device.phone_rotations and device.identity_pub_prev
+                    and secure_session.verify_rotation(device.identity_pub_prev, conn.fingerprint, new, sig, counter)):
+                outcome[0] = "repeat"   # already applied: our acknowledgement was lost
+            elif (device.identity_pub and new != device.identity_pub and type(counter) is int
+                    and counter == device.phone_rotations + 1
+                    and secure_session.verify_rotation(device.identity_pub, conn.fingerprint, new, sig, counter)):
+                device.identity_pub_prev, device.identity_pub = device.identity_pub, new
+                device.identity_prev_at, device.phone_rotations = time.time(), counter
+                outcome[0] = "applied"
+
+        PairedDevice.mutate(conn.fingerprint, apply)
+        if outcome[0] == "refused":
             self.audit(sec_ledger.SECURITY_ERROR, conn.fingerprint, error="bad_identity_rotation")
             return
-        PairedDevice.update(conn.fingerprint, identity_pub_prev=device.identity_pub, identity_pub=new, identity_prev_at=time.time())
-        self.audit(sec_ledger.IDENTITY_ROTATED, conn.fingerprint, who="phone", new_fp=secure_session.fingerprint_of(new))
+        if outcome[0] == "applied":
+            self.audit(sec_ledger.IDENTITY_ROTATED, conn.fingerprint, who="phone", new_fp=secure_session.fingerprint_of(new))
+            self._tell_rotation(conn.fingerprint, "phone")
         await conn.send("control", "identity.rotated", {"new_pub": new})
 
     async def _on_pc_rotation_ack(self, conn: "DeviceConnection", env: Envelope) -> None:
@@ -580,7 +610,11 @@ class ControlChannelServer:
         new = str(env.payload.get("new_pub", ""))
         if device is None or new != pc_identity().public_b64:
             return
-        PairedDevice.update(conn.fingerprint, pc_pub_acked=new)
+        def acknowledged(d) -> None:
+            if d.pc_pub_acked != new:
+                d.pc_pub_acked, d.pc_rotations = new, d.pc_rotations + 1
+
+        PairedDevice.mutate(conn.fingerprint, acknowledged)
         pairing_mod.finish_rotation_if_done()
 
     def _fail(self, ip: str) -> bool:

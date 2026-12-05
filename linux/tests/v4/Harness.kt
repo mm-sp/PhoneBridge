@@ -47,8 +47,9 @@ fun main(args: Array<String>) {
         println("AFTER " + String(s.cipher.decrypt(recv())))
         println("EXPORTER2 " + toHex(s.exporter))
         // identity rotation, both directions (args: new PC pub, Python's signature over it, a new phone pub)
-        println("ROT_VERIFY " + SecureSession.verifyRotation(pcPub, fp, args[6], args[7]))
-        println("ROT_FORGED " + SecureSession.verifyRotation(identity.pubB64, fp, args[6], args[7]))
-        println("ROT_SIGN " + SecureSession.signRotation(identity, fp, args[8]))
+        println("ROT_VERIFY " + SecureSession.verifyRotation(pcPub, fp, args[6], args[7], 1))
+        println("ROT_REPLAY " + SecureSession.verifyRotation(pcPub, fp, args[6], args[7], 2))
+        println("ROT_FORGED " + SecureSession.verifyRotation(identity.pubB64, fp, args[6], args[7], 1))
+        println("ROT_SIGN " + SecureSession.signRotation(identity, fp, args[8], 1))
     }
 }

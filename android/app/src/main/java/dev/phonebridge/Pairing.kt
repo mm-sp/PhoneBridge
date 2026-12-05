@@ -23,6 +23,8 @@ data class PairedPc(
     val pcIdentityPub: String = "",
     /** This phone's identity (private key held only in Android-Keystore-wrapped storage). */
     val identity: SecureSession.Identity? = null,
+    /** The PC identity key before its last rotation, until the PC has signed with the new one. */
+    val pcIdentityPrev: String = "",
 )
 
 object Store {
@@ -44,6 +46,7 @@ object Store {
             sessionKey = sessionKey,
             pcIdentityPub = p.getString("pc_identity_pub", "")!!,
             identity = identity(ctx),
+            pcIdentityPrev = p.getString("pc_identity_prev", "")!!,
             lanIp = p.getString("lan_ip", "")!!,
             lanPort = p.getInt("lan_port", 28100),
             certFingerprint = p.getString("cert_fingerprint", "")!!,
@@ -58,6 +61,7 @@ object Store {
             .putString("session_key_enc", KeystoreVault.seal(pc.sessionKey, "session-key:${pc.fingerprint}"))
             .remove("session_key")
             .putString("pc_identity_pub", pc.pcIdentityPub)
+            .remove("pc_identity_prev").remove("pc_rotations").remove("own_rotations")
             .putString("lan_ip", pc.lanIp)
             .putInt("lan_port", pc.lanPort)
             .putString("cert_fingerprint", pc.certFingerprint)
@@ -75,14 +79,25 @@ object Store {
     }
 
     /** The PC rotated its identity key (and the old key vouched for it): remember the new one. */
-    fun setPcIdentity(ctx: Context, newPub: String) {
-        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString("pc_identity_pub", newPub).apply()
+    fun setPcIdentity(ctx: Context, newPub: String, counter: Int) {
+        val p = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        p.edit().putString("pc_identity_prev", p.getString("pc_identity_pub", ""))
+            .putString("pc_identity_pub", newPub).putInt("pc_rotations", counter).apply()
+    }
+
+    fun pcRotations(ctx: Context) = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getInt("pc_rotations", 0)
+    fun ownRotations(ctx: Context) = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getInt("own_rotations", 0)
+
+    /** The PC signed with its new key: the one before it is no longer accepted. */
+    fun retirePreviousPcIdentity(ctx: Context) {
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove("pc_identity_prev").apply()
     }
 
     /** This phone rotated its own identity key and the PC acknowledged: switch to the new one. */
     @Synchronized fun setIdentity(ctx: Context, fresh: SecureSession.Identity) {
         ctx.getSharedPreferences("identity", Context.MODE_PRIVATE).edit()
             .putString("ed25519_enc", KeystoreVault.seal(fresh.priv.encoded, "identity-ed25519")).apply()
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putInt("own_rotations", ownRotations(ctx) + 1).apply()
     }
 
     /** Called when discovery finds the PC at a new address (DHCP gave it another IP). */

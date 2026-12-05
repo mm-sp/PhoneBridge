@@ -221,6 +221,17 @@ def main():
             check("another PC gets a key of its own", d.get("OTHER_PC") == "key3")
             check("a key that couldn't be stored keeps waiting", d.get("AFTER_FAILURE") == "key3")
 
+        built = K.compile(tc, [ANDROID / "PendingRotation.kt", HERE / "rotation/Harness.kt"], Path(tmp) / "rule")
+        check("the phone's rotation rule compiles on the JVM", built.ok)
+        if built.ok:
+            ran = K.run(tc, Path(tmp) / "rule", "HarnessKt")
+            d = dict(line.split(" ", 1) for line in ran.stdout.splitlines() if " " in line)
+            check("the next notice, signed by the trusted key, is applied", d.get("next") == "apply")
+            check("test_rotation_replay_rejected (phone): replayed, skipped and forged notices are refused",
+                  d.get("replay") == d.get("skipped") == d.get("forged") == "refuse")
+            check("a repeat of the applied notice is only acknowledged", d.get("repeat") == "ack_again")
+            check("test_rotation_old_key_cannot_rotate (phone)", d.get("oldkey") == "refuse")
+
         # Uploads that can no longer finish (TransferWatch.kt): the link is gone, or the PC takes nothing more.
         built = K.compile(tc, [ANDROID / "TransferWatch.kt", HERE / "connect/UploadHarness.kt"], Path(tmp) / "upload")
         check("Android TransferWatch.kt compiles on the JVM", built.ok)

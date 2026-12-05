@@ -102,7 +102,7 @@ def main():
                 res["error"] = repr(exc)
 
         new_pc, new_phone = S.Identity.generate(), S.Identity.generate()
-        pc_sig = S.sign_rotation(pc_id, fp, new_pc.public_b64)
+        pc_sig = S.sign_rotation(pc_id, fp, new_pc.public_b64, 1)
         t = threading.Thread(target=pc_side); t.start()
         p = subprocess.run([java, "-cp", f"{tmp}/out:{run_cp}", "HarnessKt", str(port), psk.hex(), fp, tls, priv_raw.hex(),
                             pc_id.public_b64, new_pc.public_b64, pc_sig, new_phone.public_b64],
@@ -136,9 +136,11 @@ def main():
             check("Kotlin verifies a PC rotation notice signed by Python's old key", out.get("ROT_VERIFY") == "true")
             check("Kotlin rejects the same notice checked against the wrong key", out.get("ROT_FORGED") == "false")
             check("Python verifies a phone rotation signed by Kotlin's old key",
-                  S.verify_rotation(phone_id.public_b64, fp, new_phone.public_b64, out.get("ROT_SIGN", "")))
+                  S.verify_rotation(phone_id.public_b64, fp, new_phone.public_b64, out.get("ROT_SIGN", ""), 1))
             check("…and rejects it for a different new key",
-                  not S.verify_rotation(phone_id.public_b64, fp, new_pc.public_b64, out.get("ROT_SIGN", "")))
+                  not S.verify_rotation(phone_id.public_b64, fp, new_pc.public_b64, out.get("ROT_SIGN", ""), 1))
+            check("test_rotation_replay_rejected (Kotlin): the notice doesn't verify under another number",
+                  out.get("ROT_REPLAY") == "false")
     print(f"\n{PASS} passed, {FAIL} failed")
     return 1 if FAIL else 0
 

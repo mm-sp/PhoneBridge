@@ -120,9 +120,19 @@ class PhoneBridgeApp(Adw.Application):
         permissions.on_change.append(lambda dev, feat, mode: self.server.audit(
             ledger.PERMISSION, dev.fingerprint, feature=feat, mode=mode))
         self.server.ask_callback = self._ask_permission
+        self.server.rotation_listeners.append(
+            lambda fp, who: GLib.idle_add(self._notify_rotation, fp, who))
         self._prepare_shared_folder()
         GLib.timeout_add_seconds(3600, self._prepare_shared_folder)
         GLib.timeout_add_seconds(15, self._usb_tick)
+
+    def _notify_rotation(self, fingerprint, who: str) -> bool:
+        device = PairedDevice.load(fingerprint) if fingerprint else None
+        note = Gio.Notification.new("Security key changed")
+        note.set_body("This PC has a new identity key. Paired phones are told over their encrypted connection."
+                      if who == "pc" else f"{device.name if device else 'A paired phone'} changed its identity key.")
+        self.send_notification(f"rotation-{who}", note)
+        return False
 
     def _prepare_shared_folder(self) -> bool:
         """At start and hourly: the shared folder exists and abandoned partial uploads are gone."""

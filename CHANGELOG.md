@@ -66,6 +66,8 @@
 - **Changed, security (phone app): files and photos ask first.** Browsing the phone's files, downloading from it, sending files to it and reading its photos are four separate settings, each starting at Ask. If you had set the old files permission to Deny, all three stay Deny; otherwise, including an earlier Allow, all three start at Ask. A file you fetch from the PC using the phone app needs no extra prompt.
 - **Changed, security (phone app):** the PC can no longer open or list hidden files and folders on the phone, and a file sent from the PC lands in the phone's `Download/PhoneBridge` (or a folder inside it), whatever folder the PC asked for.
 - **Changed, privacy:** the PC keeps no clipboard history unless you turn on "Keep history". A history saved by an earlier version is left untouched until you choose to keep, export or delete it; its entries no longer expire by themselves.
+- Identity key changes are numbered (a replayed notice is refused) and both devices notify you. A lost
+  acknowledgement can no longer leave the phone unable to reconnect.
 - System details are two permissions now: basic (name, system, memory, storage) and detailed (everything else).
 - Discovery: the PC's host name is no longer in its network announcements (they point at a random name), its pairing
   messages or its system panel. Phones see "Linux PC xxxx" or the name you choose.

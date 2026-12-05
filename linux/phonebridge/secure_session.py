@@ -107,19 +107,22 @@ def verify_signature(public_b64: str, signature: bytes, message: bytes) -> bool:
         return False
 
 
-def rotation_message(fp: str, new_pub_b64: str) -> bytes:
-    return f"phonebridge-v5|rotate|{fp}|{new_pub_b64}".encode()
+def rotation_message(fp: str, old_pub_b64: str, counter: int, new_pub_b64: str) -> bytes:
+    """Binds the pairing, the key being replaced and the rotation's number, so a notice can be used once only."""
+    return f"phonebridge-v5|rotate|{fp}|{fingerprint_of(old_pub_b64)}|{counter}|{new_pub_b64}".encode()
 
 
-def sign_rotation(old_identity: "Identity", fp: str, new_pub_b64: str) -> str:
+def sign_rotation(old_identity: "Identity", fp: str, new_pub_b64: str, counter: int) -> str:
     """Identity rotation: the OLD key vouches for the NEW one (sent over an authenticated session)."""
-    return _b64(old_identity.sign(rotation_message(fp, new_pub_b64)))
+    return _b64(old_identity.sign(rotation_message(fp, old_identity.public_b64, counter, new_pub_b64)))
 
 
-def verify_rotation(old_pub_b64: str, fp: str, new_pub_b64: str, sig_b64: str) -> bool:
+def verify_rotation(old_pub_b64: str, fp: str, new_pub_b64: str, sig_b64: str, counter) -> bool:
+    if type(counter) is not int or not 0 < counter < 2 ** 31:
+        return False
     try:
         Ed25519PublicKey.from_public_bytes(_unb64(new_pub_b64))   # must be a valid key
-        return verify_signature(old_pub_b64, _unb64(sig_b64), rotation_message(fp, new_pub_b64))
+        return verify_signature(old_pub_b64, _unb64(sig_b64), rotation_message(fp, old_pub_b64, counter, new_pub_b64))
     except (ValueError, TypeError):
         return False
 

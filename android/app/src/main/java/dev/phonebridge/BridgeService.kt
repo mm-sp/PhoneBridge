@@ -194,6 +194,7 @@ class BridgeService : Service() {
             if (!stillPaired(pc)) { c.endSession("repaired"); continue }   // paired anew meanwhile: use the new pairing
             connectedTo = pc.fingerprint
             conn = c
+            if (c.session?.pcUsedPrevious == false) Store.retirePreviousPcIdentity(this)
             PhoneAudit.log(this, "session.start", "session" to (c.session?.sessionId ?: ""), "relayed" to Relay.active)
             setState(State.CONNECTED, "Connected to ${pc.name}" + if (Relay.active) " (through the relay)" else "")
             onConnected()
@@ -361,7 +362,8 @@ class BridgeService : Service() {
         val fresh = pendingIdentity.offer(pc.fingerprint, link) { SecureSession.Identity.generate() }
             ?: return true   // already on its way
         send("identity.rotate", JSONObject().put("new_pub", fresh.pubB64)
-            .put("sig", SecureSession.signRotation(old, pc.fingerprint, fresh.pubB64)))
+            .put("counter", Store.ownRotations(this) + 1)
+            .put("sig", SecureSession.signRotation(old, pc.fingerprint, fresh.pubB64, Store.ownRotations(this) + 1)))
         return true
     }
 
@@ -542,6 +544,20 @@ class BridgeService : Service() {
         send("permission.denied", PcAccess.denial(feature, type, env.optJSONObject("payload") ?: JSONObject()), replyTo(env))
     }
 
+    private fun notifyKeyChange(text: String) {
+        val open = android.app.PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java),
+            android.app.PendingIntent.FLAG_IMMUTABLE)
+        runCatching {
+            getSystemService(android.app.NotificationManager::class.java).notify(7302,
+                android.app.Notification.Builder(this, CHANNEL_ALERTS)
+                    .setSmallIcon(android.R.drawable.ic_lock_lock)
+                    .setContentTitle("Security key changed")
+                    .setContentText(text)
+                    .setStyle(android.app.Notification.BigTextStyle().bigText(text))
+                    .setContentIntent(open).setAutoCancel(true).build())
+        }
+    }
+
     private fun notifyRelayProposal() {
         val open = android.app.PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java),
             android.app.PendingIntent.FLAG_IMMUTABLE)
@@ -634,18 +650,23 @@ class BridgeService : Service() {
                 // The PC announces a new identity key, vouched for by the one we already trust (PROTOCOL.md 1h).
                 val pc = Store.load(this)
                 val newPub = p.optString("new_pub")
-                if (pc != null && SecureSession.verifyRotation(pc.pcIdentityPub, pc.fingerprint, newPub, p.optString("sig"))) {
-                    Store.setPcIdentity(this, newPub)
+                val counter = p.optInt("counter", 0)
+                val outcome = if (pc == null) RotationRule.REFUSE else RotationRule.decide(
+                    pc.pcIdentityPub, pc.pcIdentityPrev, Store.pcRotations(this), newPub, counter,
+                ) { key -> SecureSession.verifyRotation(key, pc.fingerprint, newPub, p.optString("sig"), counter) }
+                if (outcome == RotationRule.APPLY) {
+                    Store.setPcIdentity(this, newPub, counter)
                     PhoneAudit.log(this, "identity.rotated", "who" to "pc", "new_fp" to SecureSession.fingerprint(newPub))
-                    send("identity.rotated", JSONObject().put("new_pub", newPub))
-                } else {
-                    Log.w(TAG, "ignored an identity rotation that the trusted PC key did not sign")
+                    notifyKeyChange("Your PC has a new identity key. The change was signed by the key it had before.")
                 }
+                if (outcome == RotationRule.REFUSE) Log.w(TAG, "ignored an identity rotation that the trusted PC key did not sign")
+                else send("identity.rotated", JSONObject().put("new_pub", newPub))
             }
             // The PC accepted our new identity key.
             "identity.rotated" -> pendingIdentity.acknowledged({ it.pubB64 == p.optString("new_pub") }) { accepted ->
                 Store.setIdentity(this, accepted)
                 PhoneAudit.log(this, "identity.rotated", "who" to "phone", "new_fp" to SecureSession.fingerprint(accepted.pubB64))
+                notifyKeyChange("This phone's identity key was changed and the PC accepted it.")
             }
             "device.info_request" -> {
                 sendDeviceInfo()

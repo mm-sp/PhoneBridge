@@ -32,3 +32,18 @@ class PendingRotation<K : Any> {
         sentOver = null
     }
 }
+
+/** What to do with a signed notice that the PC has a new identity key. Pure, tested on a JVM. */
+object RotationRule {
+    const val APPLY = "apply"
+    const val ACK_AGAIN = "ack_again"
+    const val REFUSE = "refuse"
+
+    /** [verify] checks the notice's signature against the given key. */
+    fun decide(trusted: String, previous: String, done: Int, newPub: String, counter: Int, verify: (String) -> Boolean) = when {
+        // already applied: our acknowledgement was lost and the PC repeats the same notice
+        newPub == trusted && counter == done && previous.isNotEmpty() && verify(previous) -> ACK_AGAIN
+        newPub != trusted && counter == done + 1 && verify(trusted) -> APPLY
+        else -> REFUSE
+    }
+}

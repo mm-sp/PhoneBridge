@@ -48,11 +48,13 @@ object SecureSession {
     } catch (_: Exception) { false }
 
     /** Identity rotation: the OLD key vouches for the NEW one — same bytes as secure_session.rotation_message(). */
-    fun rotationMessage(fp: String, newPubB64: String) = "phonebridge-v5|rotate|$fp|$newPubB64".toByteArray(Charsets.UTF_8)
-    fun signRotation(old: Identity, fp: String, newPubB64: String): String = Crypto.b64(old.sign(rotationMessage(fp, newPubB64)))
-    fun verifyRotation(oldPubB64: String, fp: String, newPubB64: String, sigB64: String): Boolean = try {
+    fun rotationMessage(fp: String, oldPubB64: String, counter: Int, newPubB64: String) =
+        "phonebridge-v5|rotate|$fp|${fingerprint(oldPubB64)}|$counter|$newPubB64".toByteArray(Charsets.UTF_8)
+    fun signRotation(old: Identity, fp: String, newPubB64: String, counter: Int): String =
+        Crypto.b64(old.sign(rotationMessage(fp, old.pubB64, counter, newPubB64)))
+    fun verifyRotation(oldPubB64: String, fp: String, newPubB64: String, sigB64: String, counter: Int): Boolean = counter > 0 && try {
         Ed25519PublicKeyParameters(Crypto.unb64(newPubB64), 0)   // throws unless it is a valid key
-        verify(oldPubB64, Crypto.unb64(sigB64), rotationMessage(fp, newPubB64))
+        verify(oldPubB64, Crypto.unb64(sigB64), rotationMessage(fp, oldPubB64, counter, newPubB64))
     } catch (_: Exception) { false }
 
     fun hkdf(ikm: ByteArray, salt: ByteArray?, info: String, n: Int = 32): ByteArray = hkdf(ikm, salt, info.toByteArray(Charsets.UTF_8), n)
@@ -104,13 +106,16 @@ object SecureSession {
     }
 
     /** Step 2: verifies the PC (pairing key AND its Ed25519 signature, bound to the TLS cert) and derives the session. */
-    fun clientFinish(st: ClientState, frame: ByteArray, pcIdentityPubB64: String): Session {
+    fun clientFinish(st: ClientState, frame: ByteArray, pcIdentityPubB64: String, previousPubB64: String = ""): Session {
         if (pcIdentityPubB64.isEmpty()) throw HandshakeException("this pairing has no PC identity key; pair again")
         val body = open(st.psk, AAD_SERVER, frame)
         if (body.optInt("v") != VERSION) throw HandshakeException("unsupported protocol version")
         val eph = body.optString("eph"); val n = body.optString("n")
         val signed = serverMsg(st.ephB64, st.nonce, st.fp, st.tlsFp, eph, n)
-        if (!verify(pcIdentityPubB64, Crypto.unb64(body.optString("sig")), signed)) {
+        // The key replaced last is still accepted until the PC has signed with the new one: if our acknowledgement of a
+        // rotation was lost, the PC goes on signing with it.
+        val usedPrevious = !verify(pcIdentityPubB64, Crypto.unb64(body.optString("sig")), signed)
+        if (usedPrevious && (previousPubB64.isEmpty() || !verify(previousPubB64, Crypto.unb64(body.optString("sig")), signed))) {
             throw HandshakeException("the PC's signature is invalid (wrong or impersonated PC)")
         }
         val agreement = X25519Agreement(); agreement.init(st.eph)
@@ -118,11 +123,13 @@ object SecureSession {
         agreement.calculateAgreement(X25519PublicKeyParameters(Crypto.unb64(eph), 0), shared, 0)
         // info = label || raw SHA-256 bytes of the signed server message (same as secure_session._master)
         val master = hkdf(shared, st.psk, "phonebridge-v5|master|".toByteArray(Charsets.UTF_8) + sha256(signed))
-        return Session(master, sha256(signed).toHex().take(16))
+        return Session(master, sha256(signed).toHex().take(16)).also { it.pcUsedPrevious = usedPrevious }
     }
 
     /** Keys of one authenticated connection (phone role). */
     class Session(master: ByteArray, val sessionId: String) {
+        /** The PC signed the handshake with the identity key it had before its last rotation. */
+        var pcUsedPrevious = false
         private var master = master
         val exporter: ByteArray = hkdf(master, null, "phonebridge-v5|exporter")
         val cipher: Crypto.SessionCipher

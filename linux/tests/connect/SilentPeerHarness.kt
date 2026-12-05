@@ -13,6 +13,7 @@ class PairedPc(
     val lanPort: Int,
     val certFingerprint: String,
     val pcIdentityPub: String,
+    val pcIdentityPrev: String = "",
     val identity: SecureSession.Identity? = null,
 )
 

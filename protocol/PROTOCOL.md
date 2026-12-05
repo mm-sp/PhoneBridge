@@ -246,7 +246,11 @@ requires it echoed and closes the session if no `rekey.ack` arrives within 5 s.
   real phone. The Android app's first frame is `device.info`.
 * **Termination.** `session.end {reason}` is an authenticated close (`closed`, `revoked`, `disconnect_all`, `unpaired`,
   `emergency`, `app_stopped`). A link that ends without one is recorded as *abrupt* (reset or truncation).
-* **Identity rotation.** `identity.rotate {new_pub, sig}` where `sig = Ed25519_old("phonebridge-v5|rotate|<fp>|<new_pub>")`
+* **Identity rotation.** `identity.rotate {new_pub, counter, sig}` where
+  `sig = Ed25519_old("phonebridge-v5|rotate|<fp>|<fingerprint of the old key>|<counter>|<new_pub>")` and `counter` is one
+  more than the rotations the receiver has applied from that side (a repeat of the last one is only acknowledged; any
+  other number is refused). Both sides show a notice. The phone also accepts the PC's previous key in a handshake until
+  the PC has signed with the new one,
   is accepted in either direction; the receiver replies `identity.rotated {new_pub}`. The PC keeps a rotated phone's previous
   key acceptable until the phone signs in with the new one (and, while the phone still signs in with the previous key,
   repeats `identity.rotated` after each handshake in case the first one was lost), and signs a phone's handshake with the

@@ -201,6 +201,9 @@ class PairedDevice:
     # The PC identity public key this phone last acknowledged; if it differs from the PC's current one the PC still
     # signs handshakes with the previous key and tells the phone about the new one in-session (see transport).
     pc_pub_acked: str | None = None
+    # How many identity rotations each side of this pairing has completed; each notice must carry the next number.
+    phone_rotations: int = 0
+    pc_rotations: int = 0
     # feature -> "allow" | "deny" | "ask" (security/permissions.py); missing features use the defaults.
     permissions: dict = field(default_factory=dict)
 
@@ -245,6 +248,8 @@ class PairedDevice:
                     "identity_pub_prev": self.identity_pub_prev,
                     "identity_prev_at": self.identity_prev_at,
                     "pc_pub_acked": self.pc_pub_acked,
+                    "phone_rotations": self.phone_rotations,
+                    "pc_rotations": self.pc_rotations,
                     "permissions": self.permissions,
                 },
                 indent=2,
@@ -307,6 +312,8 @@ class PairedDevice:
             identity_pub_prev=obj.get("identity_pub_prev"),
             identity_prev_at=obj.get("identity_prev_at"),
             pc_pub_acked=obj.get("pc_pub_acked"),
+            phone_rotations=int(obj.get("phone_rotations") or 0),
+            pc_rotations=int(obj.get("pc_rotations") or 0),
             permissions=_clipboard_split(
                 {k: v for k, v in (obj.get("permissions") or {}).items() if v in ("allow", "deny", "ask")}),
             bt_addr=obj.get("bt_addr"),

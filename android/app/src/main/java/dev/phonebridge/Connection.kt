@@ -146,7 +146,7 @@ class Connection private constructor(private val socket: SSLSocket, pc: PairedPc
         val (hello, state) = SecureSession.clientHello(pc.sessionKey, pc.fingerprint, pc.certFingerprint, identity)
         writePlainFrame(hello)   // sealed only by the handshake layer
         maxFrame = RelayDialer.MAX_HANDSHAKE_FRAME
-        val s = SecureSession.clientFinish(state, readFramePlain(), pc.pcIdentityPub)
+        val s = SecureSession.clientFinish(state, readFramePlain(), pc.pcIdentityPub, pc.pcIdentityPrev)
         maxFrame = Int.MAX_VALUE
         session = s
         cipher = s.cipher
