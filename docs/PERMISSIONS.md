@@ -25,6 +25,8 @@ camera, apps, clipboard writes and notification buttons start at Ask. Notificati
 needs Android's notification access. Device details start at Deny and are shared only on Allow.
 "Phone status" (model, Android version, battery, whether on Wi-Fi or running a hotspot, screen and volume state) starts
 at Ask: nothing of it is sent until you say yes, and the PC asks only when you press "Ask the phone" there.
+New texts, calls as they ring and clipboard changes are likewise sent only after a yes or on Allow; with Ask, the
+question appears when the PC asks for messages or calls, or sends its clipboard.
 Sending a text, placing a call, the hotspot, copying a file and saving a file ask every time; the others remember your
 answer until the PC disconnects. To move many files at once, set that permission to Allow for the time being.
 A waiting question is shown as a notification and inside the app and expires after 45 seconds. After a Deny or no

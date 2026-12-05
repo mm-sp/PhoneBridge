@@ -401,10 +401,12 @@ def keep_restrictions(device: PairedDevice) -> None:
 
 def remove_stale_pairings(keep: PairedDevice) -> list[str]:
     """Re-pairing the same phone creates a new key/fingerprint; the old record can never
-    connect again, so drop records with the same phone name. Returns removed fingerprints."""
+    connect again, so drop records of the same phone: same name AND same identity key (a second phone of the same
+    model has the same name; its pairing is not this one's to remove). Returns removed fingerprints."""
     removed = []
     for other in PairedDevice.list_all():
-        if other.fingerprint != keep.fingerprint and other.name == keep.name:
+        if (other.fingerprint != keep.fingerprint and other.name == keep.name and keep.identity_pub
+                and keep.identity_pub in (other.identity_pub, other.identity_pub_prev)):
             forget_device(other.fingerprint)
             removed.append(other.fingerprint)
     return removed

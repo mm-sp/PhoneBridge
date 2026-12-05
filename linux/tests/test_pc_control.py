@@ -179,6 +179,12 @@ async def main_async() -> int:
         control_module.GLib.idle_add = real_idle
     check("a connection ending releases held mouse buttons", "_release_buttons" in released)
 
+    print("2d. bounded sends")
+    pc._sending["cafe"] = control_module.MAX_SENDS_PER_PHONE
+    busy = await ask("pcfiles.get", {"path": "x"})
+    check("a phone can't hold more than a few files open", busy.type == "pc.status" and "Too many" in busy.payload["message"])
+    pc._sending.clear()
+
     print("3. apps")
     apps = await ask("pc.apps_request")
     check("pc.apps returns a list", apps.type == "pc.apps" and isinstance(apps.payload.get("apps"), list))

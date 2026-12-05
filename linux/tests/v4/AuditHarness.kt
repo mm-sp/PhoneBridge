@@ -89,6 +89,10 @@ fun main(args: Array<String>) {
     println("STRICT " + listOf(PcAccess.Mode.ALLOW to null, PcAccess.Mode.ASK to null, PcAccess.Mode.ASK to false,
         PcAccess.Mode.DENY to true, PcAccess.Mode.ASK to true, PcAccess.Mode.DENY to null)
         .joinToString(" ") { PcAccess.mayShare(it.first, it.second, needsYes = true).toString() })
+    println("ACT " + listOf(
+        PcAccess.mayActOnNotification("dismiss", true, false, true), PcAccess.mayActOnNotification("reply", true, true, true),
+        PcAccess.mayActOnNotification("reply", true, false, true), PcAccess.mayActOnNotification("open", false, false, true),
+        PcAccess.mayActOnNotification("action:0", true, true, false)).joinToString(" "))
     println("NEEDS_YES " + PcAccess.NEEDS_YES.joinToString(","))
     println("STATUS_DEFAULT " + PcAccess.resolve("device_status") { null }.name)
 

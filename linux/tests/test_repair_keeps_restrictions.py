@@ -25,6 +25,8 @@ def device(fp, name):
 
 
 old = device("a" * 16, "My Phone")
+old = pairing.PairedDevice.update("a" * 16, identity_pub="phone-key")
+twin = device("d" * 16, "My Phone")   # a second phone of the same model
 P.set_mode(old, "clipboard", P.DENY)
 P.set_mode(old, "files", P.ASK)
 P.set_mode(old, "clipboard_out", P.ALLOW)
@@ -43,9 +45,11 @@ check("an Ask carries over", P.mode_of(loaded, "files") == P.ASK)
 check("an Allow is not copied (it is the default anyway)", "sms" not in loaded.permissions)
 check("no PC permission is carried", P.mode_of(loaded, "pc.files") == P.DENY and not loaded.pc_grants)
 check("another phone's choices don't leak in", P.mode_of(loaded, "calls") == P.ALLOW)
+loaded.identity_pub = "phone-key"
 pairing.remove_stale_pairings(loaded)
 check("…and it still holds after the old record is removed",
       pairing.PairedDevice.load("a" * 16) is None and P.mode_of(pairing.PairedDevice.load("c" * 16), "clipboard") == P.DENY)
+check("a same-named phone with another identity keeps its pairing", pairing.PairedDevice.load("d" * 16) is not None)
 src = open(pairing.__file__, encoding="utf-8").read()
 check("pairing completion applies it before saving", "keep_restrictions(device)\n        device.save()" in src)
 

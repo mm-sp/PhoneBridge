@@ -18,6 +18,7 @@ class NotificationRelay : NotificationListenerService() {
     private val iconCache = java.util.concurrent.ConcurrentHashMap<String, String>()
     /** Ids of the notifications this phone has put into a message for the PC. */
     private val sentIds: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+    private val buttonIds: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()   // sent with their buttons
 
     override fun onListenerConnected() {
         instance = this
@@ -51,6 +52,7 @@ class NotificationRelay : NotificationListenerService() {
             json.put("actions", JSONArray())   // no reply box for a notification whose text the PC may not see
         }
         sentIds.add(sbn.key)
+        if (json.optBoolean("hidden")) buttonIds.remove(sbn.key) else buttonIds.add(sbn.key)
         return json
     }
 
@@ -59,6 +61,7 @@ class NotificationRelay : NotificationListenerService() {
         // The id alone names the app, so it only goes out if the PC may know it, or already does (so a notification shown
         // there before sharing was switched off still disappears).
         val known = sentIds.remove(sbn.key)
+        buttonIds.remove(sbn.key)
         if (!known && !shareable(sbn)) return
         svc.inOrder { svc.send("notification.removed", JSONObject().put("id", sbn.key)) }
     }
@@ -77,9 +80,18 @@ class NotificationRelay : NotificationListenerService() {
 
     fun handleAction(p: JSONObject) {
         val key = p.optString("id")
-        when (p.optString("action_id")) {
+        val action = p.optString("action_id")
+        if (action == "dismiss_all") {   // everything the PC was shown, not everything on the phone
+            sentIds.toList().forEach { runCatching { cancelNotification(it) } }
+            return
+        }
+        val current = runCatching { activeNotifications.firstOrNull { it.key == key } }.getOrNull()
+        if (!PcAccess.mayActOnNotification(action, key in sentIds, key in buttonIds, current != null && shareable(current))) {
+            PhoneAudit.log(this, "access.denied", "feature" to "notification_actions", "message" to "notification.action")
+            return
+        }
+        when (action) {
             "dismiss" -> runCatching { cancelNotification(key) }
-            "dismiss_all" -> runCatching { cancelAllNotifications() }
             "open" -> runCatching {
                 activeNotifications.firstOrNull { it.key == key }?.notification?.contentIntent?.send()
             }

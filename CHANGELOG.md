@@ -68,6 +68,10 @@
 - **Changed, privacy:** the PC keeps no clipboard history unless you turn on "Keep history". A history saved by an earlier version is left untouched until you choose to keep, export or delete it; its entries no longer expire by themselves.
 - Identity key changes are numbered (a replayed notice is refused) and both devices notify you. A lost
   acknowledgement can no longer leave the phone unable to reconnect.
+- Messages, call details and clipboard text are no longer sent while their "Ask" question is unanswered.
+- The PC can act only on notifications it was actually sent.
+- Re-pairing removes only the same phone's old record, not another phone of the same model.
+- Limits on unauthenticated connections, files being sent at once, and text typed per message.
 - System details are two permissions now: basic (name, system, memory, storage) and detailed (everything else).
 - Discovery: the PC's host name is no longer in its network announcements (they point at a random name), its pairing
   messages or its system panel. Phones see "Linux PC xxxx" or the name you choose.

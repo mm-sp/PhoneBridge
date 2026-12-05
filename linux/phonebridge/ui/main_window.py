@@ -1030,7 +1030,7 @@ class MainWindow(Adw.ApplicationWindow):
     def _clipboard_off(fingerprint: str) -> bool:
         """"Clipboard sync" set to Deny for this phone stops both directions, as the phone's own setting does."""
         device = pairing.PairedDevice.load(fingerprint)
-        return device is not None and permissions.mode_of(device, "clipboard_out") == permissions.DENY
+        return device is None or permissions.mode_of(device, "clipboard_out") == permissions.DENY   # no pairing: nothing goes
 
     def _send_clipboard_to_phone(self, text: str) -> None:
         fp = self._fingerprint()

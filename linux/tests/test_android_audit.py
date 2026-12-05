@@ -124,8 +124,10 @@ def main():
         for t in ("device.info", "screen.state", "volume.state"):
             check(f"{t} is covered by the phone-status permission", shared.get(t) == "device_status")
         check("phone status leaves only on Allow or after a yes, never while the question is unanswered",
-              d.get("STRICT") == "true false false false true false" and d.get("NEEDS_YES") == "device_status"
+              d.get("STRICT") == "true false false false true false" and d.get("NEEDS_YES") == "device_status,sms,calls,clipboard"
               and d.get("STATUS_DEFAULT") == "ASK")
+        check("the PC acts only on notifications it was sent, that may still be shared, with buttons only if sent",
+              d.get("ACT") == "true true false false false")
         for t in ("sms.sent", "sms.mms_status", "permission.denied", "error", "ping"):
             check(f"{t} (the answer to something the PC did) is not held back", shared.get(t) == "null")
         check("Allow shares", d.get("MAY_ALLOW") == "true true true")

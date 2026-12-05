@@ -46,6 +46,7 @@ def _re(env) -> dict:
 
 
 MAX_TYPED_CHARS = 1000   # per pc.input message
+MAX_SENDS_PER_PHONE = 4
 
 class PcControl:
     _control_ended: dict = {}   # (fingerprint, capability) -> times it was ended; replaced, never changed in place
@@ -64,6 +65,7 @@ class PcControl:
         self._screen_request = 0  # only the newest screen request may start a stream; "stop" cancels a pending one
         self._portal_refused_at = float("-inf")
         self._gate_cache: dict[str, tuple[bytes, dict]] = {}
+        self._sending: dict[str, int] = {}   # fingerprint -> files being sent to it now
         # PC-side approval: an async callable (device, capability) -> minutes granted (0 = refused,
         # pairing.PC_CONTROL_FOREVER = until revoked). The GUI shows the prompt.
         # Without one (tests, headless) a phone's request simply stays refused.
@@ -457,6 +459,10 @@ class PcControl:
             return root.open_file(rel)
 
     async def _on_files_get(self, conn: DeviceConnection, env) -> None:
+        if self._sending.get(conn.fingerprint, 0) >= MAX_SENDS_PER_PHONE:   # each holds a file open until it is taken
+            await conn.send("control", "pc.status", {"message": "Too many files are already being sent"}, **_re(env))
+            return
+        self._sending[conn.fingerprint] = self._sending.get(conn.fingerprint, 0) + 1
         rel = str(env.payload.get("path", "")).lstrip("/")
         ended_key = (conn.fingerprint, "pc.files")
         ended_before = self._control_ended.get(ended_key, 0)
@@ -464,6 +470,7 @@ class PcControl:
             opened = await self._off_thread(self._open_shared, rel)
         except (OSError, ValueError) as exc:
             self._files_unavailable(conn, exc)
+            self._sending[conn.fingerprint] -= 1
             await conn.send("control", "pc.status", {"message": "That file can't be sent"}, **_re(env))
             return
         path = Path(rel)   # supplies the name only; the content comes from the open descriptor
@@ -482,6 +489,7 @@ class PcControl:
                 await conn.send("control", "pc.status", {"message": f"Couldn't send {path.name}: {exc}"})
             finally:
                 opened.close()
+                self._sending[conn.fingerprint] -= 1
 
         spawn(go())
 
