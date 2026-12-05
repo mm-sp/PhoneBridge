@@ -32,6 +32,7 @@ async def main():
     control = pc_control.PcControl.__new__(pc_control.PcControl)
     control._server = types.SimpleNamespace(audit=lambda *a, **k: audits.append((a, k)), get_connection=lambda fp: None)
     control._control_ended = {}
+    control._sending = {}
     control._allowed = lambda _fp, _cap: True   # permission is not what is tested here: the paths are
     async def off(fn, *args): return fn(*args)
     control._off_thread = off
