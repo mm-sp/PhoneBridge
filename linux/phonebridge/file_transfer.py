@@ -668,7 +668,7 @@ async def _stream_inbound(inb: _Inbound, reader, writer, cipher) -> None:
 
 # ------------------------------------------------------------------ server-side plumbing
 
-async def handle_data_connection(device, tid: str, offset: int, reader, writer, cipher) -> None:
+async def handle_data_connection(device, tid: str, offset: int, reader, writer, cipher, authenticated=lambda: None) -> None:
     """Called by the control server for an ident of the form "<fp>:file:<tid>:<offset>"; `cipher` is the key the
     control session derives for this transfer (secure_session.Session.data_cipher)."""
     out = _OUT.get(tid)
@@ -677,6 +677,7 @@ async def handle_data_connection(device, tid: str, offset: int, reader, writer, 
         auth = await asyncio.wait_for(_read_frame(reader, cipher), 15)
         if auth != AUTH_PREFIX + tid.encode():
             raise TransferError("bad data-connection handshake")
+        authenticated()   # from here it no longer counts among the unauthenticated connections
         if out is not None and out.device_fp == device.fingerprint and not out.started.done():
             out.started.set_result(True)
             out.writer = writer

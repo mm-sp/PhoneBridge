@@ -613,8 +613,8 @@ async def main_async() -> int:
     served: list[str] = []   # data connections the PC has finished with
     serve_data = file_transfer.handle_data_connection
 
-    async def watched(device_, tid_x, *rest) -> None:
-        await serve_data(device_, tid_x, *rest)
+    async def watched(device_, tid_x, *rest, **kwargs) -> None:
+        await serve_data(device_, tid_x, *rest, **kwargs)
         served.append(tid_x)
 
     async def let_go(tid_x: str) -> bool:
@@ -631,7 +631,7 @@ async def main_async() -> int:
         return task, tid_x, reader_, writer_
 
     limit = file_transfer.STALL_TIMEOUT
-    file_transfer.handle_data_connection = watched
+    file_transfer.handle_data_connection = watched   # (same signature, passed through)
     try:
         file_transfer.STALL_TIMEOUT = 0.6
         send, tid_h, r, w = await offer_huge()   # …and the phone never reads from it

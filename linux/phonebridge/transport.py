@@ -21,6 +21,7 @@ import time
 import uuid
 
 from . import correlation, secure_session, crypto, peer_policy, tls_identity
+from . import capped_server
 from .security import ledger as sec_ledger, permissions as perms
 from .security.ratelimit import CLOSE, OK, RateLimiter, bucket_for
 from .security.throttle import AuthThrottle
@@ -52,6 +53,7 @@ VERSION_MARKER = b"PBVERSION "
 MAX_HANDLER_ERRORS = 5
 # Connections that have not authenticated yet, at once: from one address and in all.
 MAX_PENDING_PER_ADDRESS, MAX_PENDING = 16, 64
+MAX_FIRST_VIDEO_FRAME, MAX_VIDEO_CONNECTIONS = 2 * 1024 * 1024, 4   # per phone, after authentication
 ASK_REFUSED_SECONDS = 60   # after a "no" or no answer, not asked again for this long, even on a new connection
 # What the open prompt is about (a file name), for the dialog.
 ASK_DETAIL: contextvars.ContextVar[str] = contextvars.ContextVar("ask_detail", default="")
@@ -648,7 +650,7 @@ class ControlChannelServer:
         ctx.minimum_version = ssl.TLSVersion.TLSv1_2 if os.environ.get("PHONEBRIDGE_ALLOW_TLS12") == "1" else ssl.TLSVersion.TLSv1_3
         tls_identity.load_cert_chain(ctx)
         self.ssl_context = ctx
-        self._server = await asyncio.start_server(self._handle_client, "0.0.0.0", self.port, ssl=ctx)  # nosec B104 - LAN service; peer_policy drops non-LAN sources
+        self._server = await capped_server.CappedTLSServer.start("0.0.0.0", self.port, ctx, self._handle_client)  # nosec B104 - LAN service; peer_policy drops non-LAN sources
         log.info("control channel listening on :%d (cert fingerprint %s)", self.port, fp)
         try:
             loop = asyncio.get_running_loop()
@@ -800,9 +802,6 @@ class ControlChannelServer:
             writer.close()   # throttled address, or "disconnect all" lockdown: don't even look at the request
             return
 
-        if ":file:" in identity or identity.endswith(":video"):
-            admitted()
-
         if ":file:" in identity:
             # "<fp>:file:<transfer_id>:<offset>" — one data connection per file (file_transfer.py)
             from . import file_transfer
@@ -818,11 +817,11 @@ class ControlChannelServer:
                 writer.close()
                 return
             await file_transfer.handle_data_connection(device, tid, int(off), reader, writer,
-                                                       owner.session.data_cipher("file|" + tid))
+                                                       owner.session.data_cipher("file|" + tid), authenticated=admitted)
             return
 
         if identity.endswith(":video"):
-            await self._handle_video_connection(identity[: -len(":video")], reader, writer)
+            await self._handle_video_connection(identity[: -len(":video")], reader, writer, admitted)
             return
 
         fingerprint = identity
@@ -981,7 +980,8 @@ class ControlChannelServer:
         if peer and device.last_lan_ip != peer[0]:
             PairedDevice.update(device.fingerprint, last_lan_ip=peer[0])
 
-    async def _handle_video_connection(self, fingerprint: str, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+    async def _handle_video_connection(self, fingerprint: str, reader: asyncio.StreamReader, writer: asyncio.StreamWriter,
+                                       authenticated: Callable[[], None] = lambda: None) -> None:
         """See PROTOCOL.md section 1b — a second connection, raw frames only, no JSON
         envelopes ever flow here. Routed to whatever's currently registered as the sink
         (the mirror window or the webcam viewer) for this device, if anything is."""
@@ -1007,11 +1007,18 @@ class ControlChannelServer:
         first = True
         writers = self._video_writers.setdefault(fingerprint, set())
         writers.add(writer)
+
+        async def read(limit: int) -> bytes:
+            n = crypto.unpack_frame_len(await reader.readexactly(crypto.FRAME_LEN_BYTES))
+            if n > limit:
+                raise ValueError(f"frame too large ({n} bytes)")
+            return await reader.readexactly(n)
+
         try:
             while True:
-                header = await reader.readexactly(crypto.FRAME_LEN_BYTES)
-                n = crypto.unpack_frame_len(header)
-                blob = await reader.readexactly(n)
+                # Until a frame has decrypted, this is still anyone: little may be buffered, and not for long.
+                blob = await (asyncio.wait_for(read(MAX_FIRST_VIDEO_FRAME), FIRST_FRAME_TIMEOUT) if first
+                              else read(crypto.MAX_FRAME_BYTES))
                 try:
                     frame = cipher.decrypt(blob)
                 except Exception:  # noqa: BLE001 - not under this session's video key: count it against the address
@@ -1022,6 +1029,9 @@ class ControlChannelServer:
                     raise
                 if first:   # state changes only once the peer has proven it holds the session key
                     first = False
+                    authenticated()
+                    if len(writers) > MAX_VIDEO_CONNECTIONS:
+                        break
                     self.video_transport[fingerprint] = "tcp"
                 if self._connections.get(fingerprint) is not owner:
                     break   # its session ended or was replaced: a new one opens its own video connection

@@ -14,6 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _isolate import isolate_tls  # noqa: E402
 from _phone import new_identity, phone_connect  # noqa: E402
 from phonebridge import mdns, pairing, transport  # noqa: E402
+from phonebridge import capped_server  # noqa: E402
 from phonebridge.security import ratelimit  # noqa: E402
 
 PASS = FAIL = 0
@@ -68,6 +69,48 @@ async def main():
         writer.close()
     await asyncio.sleep(0.3)
     check("the places are free again afterwards", not server._pending)  # noqa: SLF001
+
+    print("connections that never start TLS")
+    capped_server.MAX_PER_ADDRESS, real_cap = 3, capped_server.MAX_PER_ADDRESS
+    capped_server.HANDSHAKE_SECONDS, real_wait = 1.0, capped_server.HANDSHAKE_SECONDS
+    raw = [await asyncio.open_connection("127.0.0.1", port) for _ in range(3)]
+    await asyncio.sleep(0.2)
+    r, w = await asyncio.open_connection("127.0.0.1", port)
+    check("one more than the limit is closed before any TLS", await closed(r))
+    check("…and the server never holds more", sum(server._server.handshaking.values()) == 3)  # noqa: SLF001
+    w.close()
+    check("a silent one is dropped when the handshake time is up", await closed(raw[0][0], 3.0))
+    await asyncio.sleep(0.3)
+    check("the places are free again", not server._server.handshaking)  # noqa: SLF001
+    for _r, writer in raw:
+        writer.close()
+
+    print("an unproven video connection")
+    ok_reader, ok_writer = await dial()
+    await asyncio.wait_for(phone_connect(ok_reader, ok_writer, "beef", key, ident, server.cert_fingerprint), 3)
+    await asyncio.sleep(0.2)
+    transport.FIRST_FRAME_TIMEOUT, real_first = 1.0, transport.FIRST_FRAME_TIMEOUT
+    r, w = await dial()
+    w.write(b"beef:video\n" + (8 * 1024 * 1024).to_bytes(4, "big"))
+    check("a large first frame is refused outright", await closed(r))
+    w.close()
+    r, w = await dial()
+    w.write(b"beef:video\n" + (1000).to_bytes(4, "big") + b"x" * 999)
+    await asyncio.sleep(0.2)
+    check("until a frame decrypts it counts as unauthenticated", sum(server._pending.values()) == 1)  # noqa: SLF001
+    check("…and is dropped if none arrives in time", await closed(r, 3.0))
+    w.close()
+    r, w = await dial()
+    w.write(b"beef:file:x:0\n")
+    await asyncio.sleep(0.2)
+    check("a file data connection for nothing is not left uncounted or open", await closed(r) or sum(server._pending.values()) == 1)  # noqa: SLF001
+    w.close()
+    transport.FIRST_FRAME_TIMEOUT = real_first
+    capped_server.MAX_PER_ADDRESS, capped_server.HANDSHAKE_SECONDS = real_cap, real_wait
+    ok_writer.close()
+    await asyncio.sleep(0.3)
+    server.rates = ratelimit.RateLimiter(clock=lambda: now[0],
+                                         limits={**ratelimit.RATE_LIMITS, "sessions": ratelimit.Limit(3, 600, 3)})
 
     print("new sessions")
 
