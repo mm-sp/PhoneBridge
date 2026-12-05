@@ -34,6 +34,7 @@ CONFIRM_PROBE_AFTER_S = 3.0   # fewer than that after this long: provoke a frame
 PROBE_PERIOD_S = 20.0         # while the display is off: prove the stream is still live this often
 PROBE_FAILS_TO_RESTORE = 2
 APP_LAUNCH_TIMEOUT_S = 8.0
+COMMAND_ACK_S, PROBE_ACK_S, MAX_AWAITING = 30.0, 10.0, 64   # how long an acknowledgement still counts
 MIRROR_START_TIMEOUT_S = 60.0 # includes the user tapping "Start now" on Android's capture prompt
 LINK_WAIT_S = 30.0
 RESUME_WINDOW_S = 60.0
@@ -127,6 +128,8 @@ class ScreenSyncController:
         self._probe_fails = 0
         self._probing = False
         self._probe_unavailable = False
+        # command id -> (command, may justify "probe_unavailable", expiry): an ack counts only for a command in here.
+        self._awaiting: dict[str, tuple[Cmd, bool, float]] = {}
         self._phone_says = ""
         self.phone_supports_dim = False
         self.sm.add_listener(lambda *_: self.h.on_update())
@@ -275,6 +278,7 @@ class ScreenSyncController:
             if up == was:
                 return
             if not up:
+                self._awaiting.clear()   # nothing sent over the old session can be acknowledged on a new one
                 self.peer = {}
                 self.launch.peer_open = None
                 self.latency_ms = None
@@ -540,11 +544,21 @@ class ScreenSyncController:
         return False, "unhandled"
 
     def _on_ack(self, p: dict) -> None:
-        if not isinstance(p, dict):
+        if not isinstance(p, dict) or not isinstance(p.get("command_id"), str):
             return
-        result = str(p.get("result", ""))
-        if result == "probe_unavailable":
+        result = str(p.get("result", ""))[:64]
+        entry = self._awaiting.pop(p["command_id"], None)   # once only
+        if entry is None or entry[2] <= self._clock():
+            log.info("ignored an acknowledgement for no outstanding command")
+            return
+        cmd, probe, _expiry = entry
+        if result == "probe_unavailable" and probe:
             self._probe_unavailable = True
+        launching = cmd in (Cmd.OPEN_PHONE_BRIDGE, Cmd.START_MIRRORING)
+        if not launching:
+            if not p.get("ok"):
+                log.info("phone refused a command: %s/%s", result, str(p.get("reason"))[:64])
+            return
         if self.sm.state == State.APP_LAUNCHING and p.get("ok") and result in (
                 "launched", "already_open", "sync_disabled", "ignored_auto_origin", "duplicate"):
             self._launch_acked = True
@@ -562,6 +576,13 @@ class ScreenSyncController:
 
     def _send_cmd(self, cmd: Command) -> None:
         if self.link_up:
+            now = self._clock()
+            for old in [k for k, entry in self._awaiting.items() if entry[2] <= now]:
+                del self._awaiting[old]
+            while len(self._awaiting) >= MAX_AWAITING:
+                del self._awaiting[next(iter(self._awaiting))]
+            probe = cmd.cmd == Cmd.CONNECTION_STATUS and bool(cmd.args.get("probe_content"))
+            self._awaiting[cmd.command_id] = (cmd.cmd, probe, now + (PROBE_ACK_S if probe else COMMAND_ACK_S))
             self.h.send(C.TYPE_COMMAND, cmd.to_payload())
 
     def _ack(self, command_id: str, ok: bool, result: str = "", reason: str = "") -> None:

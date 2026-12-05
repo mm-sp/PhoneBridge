@@ -329,6 +329,55 @@ class Rig:
         return c
 
 
+def t_ack_correlation():
+    print("ack correlation: only the acknowledgement of an outstanding command counts")
+    r = Rig()
+    r.ctl.on_link_change(True)
+    r.ctl.user_opened_viewer(Origin.USER)
+    opened = r.cmds("OPEN_PHONE_BRIDGE")[0]["command_id"]
+
+    def ack(cid, result="launched", ok=True):
+        r.ctl.on_envelope(C.TYPE_ACK, C.ack_payload(cid, ok, result))
+
+    ack("f" * 32)
+    check("test_ack_unknown_rejected", not r.ctl._launch_acked)
+    ack("f" * 32, "probe_unavailable")
+    check("an unknown ack can't claim the probe is unavailable", not r.ctl._probe_unavailable)
+    for bad in (None, [], {"command_id": 7, "ok": True, "result": "launched"}, {"ok": True},
+                {"command_id": opened + "x" * 5000, "ok": True, "result": "y" * 5000}):
+        r.ctl.on_envelope(C.TYPE_ACK, bad)
+    check("test_ack_malformed_does_not_raise", not r.ctl._launch_acked)
+    r.ctl._send_status()
+    status = r.cmds("CONNECTION_STATUS")[-1]["command_id"]
+    ack(status)
+    check("test_ack_for_other_command_cannot_complete_launch", not r.ctl._launch_acked)
+    r.ctl._send_status(probe_content=True)
+    ack(opened, "probe_unavailable", ok=False)
+    check("test_probe_unavailable_only_by_matching_command: the launch ack can't", not r.ctl._probe_unavailable)
+    ack(r.cmds("CONNECTION_STATUS")[-1]["command_id"], "probe_unavailable")
+    check("…the probe's own ack can", r.ctl._probe_unavailable)
+    check("test_ack_duplicate_rejected: the launch command was already answered", opened not in r.ctl._awaiting)
+    ack(opened)
+    check("test_launch_acked_only_by_matching_command", not r.ctl._launch_acked)
+
+    r = Rig()
+    r.ctl.on_link_change(True)
+    r.ctl.user_opened_viewer(Origin.USER)
+    opened = r.cmds("OPEN_PHONE_BRIDGE")[0]["command_id"]
+    r.ctl._awaiting[opened] = (r.ctl._awaiting[opened][0], False, r.ctl._clock() - 1)
+    r.ctl.on_envelope(C.TYPE_ACK, C.ack_payload(opened, True, "launched"))
+    check("test_ack_delayed_rejected", not r.ctl._launch_acked)
+    r.ctl.user_opened_viewer(Origin.USER)
+    r = Rig()
+    r.ctl.on_link_change(True)
+    r.ctl.user_opened_viewer(Origin.USER)
+    opened = r.cmds("OPEN_PHONE_BRIDGE")[0]["command_id"]
+    r.ctl.on_link_change(False)
+    r.ctl.on_link_change(True)
+    r.ctl.on_envelope(C.TYPE_ACK, C.ack_payload(opened, True, "launched"))
+    check("test_ack_wrong_session_rejected", opened not in r.ctl._awaiting and not r.ctl._launch_acked)
+
+
 def t_pc_to_phone():
     print("5. controller: PC opens -> phone opens -> mirror -> frames -> display off")
     r = Rig()
@@ -635,7 +684,7 @@ def t_settings():
 
 
 if __name__ == "__main__":
-    for t in (t_states, t_commands, t_launch, t_display, t_pc_to_phone, t_phone_to_pc, t_toggles, t_reliability,
+    for t in (t_states, t_commands, t_launch, t_display, t_ack_correlation, t_pc_to_phone, t_phone_to_pc, t_toggles, t_reliability,
               t_display_races, t_settings):
         t()
     print(f"\n{PASS} passed, {FAIL} failed")
