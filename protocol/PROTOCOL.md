@@ -129,6 +129,9 @@ client -> AUTH <base64 public key> <base64 signature of "PBRELAY2|role|room|chal
 The relay checks that the room is the hash of the key and verifies the signature; anything else is disconnected without
 disturbing the room. A seen room name or a recorded answer is therefore useless. The relay learns no secret.
 
+- **Who is served.** Anyone can make a key, and so a room. The relay therefore serves only the rooms in its allow file
+  (`--allow-file`; `--list-rooms` on the PC prints them; the file is re-read when it changes). A new or repeated pairing
+  has a new room. `--open` serves anybody and is only for a private network.
 - **PC:** keeps 3 parked connections ("slots") per paired phone whose remote access is allowed.
 - **Joining:** the relay takes a live slot, sends `GO\n` to the PC, the PC answers `READY\n` and starts a TLS *server*
   handshake; then the relay answers the phone `OK\n` and copies bytes both ways. No slot: `NOPC\n`.
@@ -148,7 +151,7 @@ disturbing the room. A seen room name or a recorded answer is therefore useless.
 - **Per phone on the PC:** "Connect from other networks" (Security tab). Deny withdraws that phone's slots and ends
   its relayed session.
 - **Relay limits** (`relay_server.Limits`): 2000 connections, 64 open and 120 new per minute per address, 8 slots per
-  room, 10,000 rooms, 10 s to register, a joined pair closed after 300 s of silence or 8 GiB in one direction.
+  room, 8 joined connections per room, 10,000 rooms, 256 not yet signed in (the oldest is dropped), 10 s to register, a joined pair closed after 300 s of silence or 8 GiB in one direction.
 - **What the relay learns:** a per-pairing public key and room, IP addresses, times and byte counts. It can drop or
   delay traffic, not read or change it. The relay's own port has no TLS.
 - **Not relayed:** UDP video (TCP video is used), mDNS and BLE wake.

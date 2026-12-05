@@ -1,9 +1,11 @@
 """Optional self-hosted relay (protocol/PROTOCOL.md section 1g) so a phone can reach its PC when the two are not
 on the same network. Run it on any machine both can reach:
 
-    python3 -m phonebridge.relay_server --host 0.0.0.0 --port 28200
+    python3 -m phonebridge.relay_server --list-rooms > rooms.txt        # on the PC: one line per paired phone
+    python3 -m phonebridge.relay_server --allow-file rooms.txt           # on the relay machine, with that file
 
-It has no accounts and stores nothing. Both ends must sign the relay's challenge with the key their pairing gives them,
+The relay serves only the rooms in that file, because anyone can make a key and with it a room of their own; `--open`
+serves everybody and is only for a private network. It has no accounts and stores nothing. Both ends must sign the relay's challenge with the key their pairing gives them,
 so knowing or watching a room name is not enough to take a place in it. The PC keeps a few idle outbound connections open per pairing ("slots");
 when the phone connects to the same room the relay tells the PC, then copies bytes between the two sockets. Those
 bytes are the normal TLS + AES-GCM PhoneBridge traffic (the phone still pins the PC's certificate), so the relay
@@ -20,13 +22,17 @@ from __future__ import annotations
 import argparse
 import asyncio
 import base64
+import ipaddress
 import logging
 import re
 import secrets
 import socket
+import sys
 import time
 from collections import deque
+from collections.abc import Container
 from dataclasses import dataclass
+from pathlib import Path
 
 from . import crypto
 
@@ -37,6 +43,8 @@ MAX_ROOMS = 10_000
 FIRST_LINE_TIMEOUT = 10
 READY_TIMEOUT = 8
 REAP_SECONDS = 15.0   # how often a parked connection is checked for having been closed by the PC
+REFUSAL_LOG_SECONDS = 60.0
+_ROOM = re.compile(r"[0-9a-f]{32}")
 _LINE = re.compile(rb"^PBRELAY2 (pc|phone) ([0-9a-f]{32})$")
 _AUTH = re.compile(rb"^AUTH ([A-Za-z0-9+/]{43}=) ([A-Za-z0-9+/]{86}==)$")
 
@@ -44,6 +52,8 @@ _AUTH = re.compile(rb"^AUTH ([A-Za-z0-9+/]{43}=) ([A-Za-z0-9+/]{86}==)$")
 @dataclass
 class Limits:
     max_connections: int = 2000            # all connections open at once
+    max_unproven: int = 256                # of those, not yet signed in; the oldest makes way for a newer one
+    max_pairs_per_room: int = 8            # connections joined at once in one room
     max_per_address: int = 64              # open at once from one address (a PC parks three per paired phone)
     new_per_minute: int = 120              # new connections from one address
     idle_seconds: float = 300.0            # a joined pair that carries nothing for this long is closed
@@ -67,6 +77,40 @@ def _signed_by_room_owner(role: str, room: str, nonce: str, line: bytes) -> bool
     return True
 
 
+def source_of(address: str) -> str:
+    """What per-address limits count: an IPv6 host has a whole /64 to pick addresses from."""
+    try:
+        ip = ipaddress.ip_address(address)
+    except ValueError:
+        return address
+    if ip.version == 6 and ip.ipv4_mapped is None:
+        return str(ipaddress.ip_network(f"{ip}/64", strict=False))
+    return address
+
+
+def read_rooms(path: Path) -> frozenset[str]:
+    """Room names, one per line; anything after the name and lines starting with # are notes."""
+    words = (line.split() for line in path.read_text().splitlines())
+    return frozenset(w[0] for w in words if w and _ROOM.fullmatch(w[0]))
+
+
+class AllowFile:
+    """The rooms this relay serves, read again whenever the file changes. Unreadable means nobody."""
+
+    def __init__(self, path: Path) -> None:
+        self.path, self._stamp, self._rooms = path, None, frozenset()
+
+    def __contains__(self, room: object) -> bool:
+        try:
+            st = self.path.stat()
+            stamp = (st.st_mtime_ns, st.st_size, st.st_ino)
+            if stamp != self._stamp:
+                self._rooms, self._stamp = read_rooms(self.path), stamp
+        except (OSError, UnicodeDecodeError):
+            self._rooms, self._stamp = frozenset(), None
+        return room in self._rooms
+
+
 class Slot:
     def __init__(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         self.reader, self.writer = reader, writer
@@ -77,8 +121,14 @@ class Slot:
 
 
 class RelayServer:
-    def __init__(self, limits: Limits | None = None) -> None:
+    def __init__(self, limits: Limits | None = None, allowed: Container[str] | None = None) -> None:
+        """`allowed`: the rooms served; None serves any room whose key signs for it (private networks only)."""
         self.limits = limits or Limits()
+        self.allowed = allowed
+        self._unproven: dict[asyncio.StreamWriter, None] = {}   # oldest first
+        self._pairs: dict[str, int] = {}
+        self._refused = 0
+        self._refusal_logged = 0.0
         self._rooms: dict[str, deque[Slot]] = {}
         self.server: asyncio.AbstractServer | None = None
         self._open = 0
@@ -102,17 +152,34 @@ class RelayServer:
         recent.append(now)
         return True
 
+    def _refuse(self, why: str) -> None:
+        """Counts refusals and says so at most once a minute: a flood must not fill the disk. No names or keys."""
+        self._refused += 1
+        now = time.monotonic()
+        if now - self._refusal_logged >= REFUSAL_LOG_SECONDS:
+            self._refusal_logged = now
+            log.warning("refused %d connection(s), latest because %s", self._refused, why)
+            self._refused = 0
+
     async def _handle(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         peer = writer.get_extra_info("peername")
-        address = peer[0] if peer else "?"
+        address = source_of(peer[0]) if peer else "?"
         if not self._admit(address):
+            self._refuse("a connection limit was reached")
             writer.close()
             return
+        while len(self._unproven) >= self.limits.max_unproven:
+            oldest = next(iter(self._unproven))
+            del self._unproven[oldest]
+            oldest.transport.abort()
+            self._refuse("too many were waiting to sign in")
+        self._unproven[writer] = None
         self._open += 1
         self._per_address[address] = self._per_address.get(address, 0) + 1
         try:
             await self._serve(reader, writer)
         finally:
+            self._unproven.pop(writer, None)
             writer.close()
             self._open -= 1
             self._per_address[address] -= 1
@@ -130,7 +197,10 @@ class RelayServer:
         writer.write(f"CHALLENGE {nonce}\n".encode())
         await writer.drain()
         if not _signed_by_room_owner(role, room, nonce, await reader.readline()):
-            log.warning("refused a registration that was not signed for its room")
+            self._refuse("it was not signed for its room")
+            return None
+        if self.allowed is not None and room not in self.allowed:
+            self._refuse("its room is not on the allow list")
             return None
         return role, room
 
@@ -145,6 +215,7 @@ class RelayServer:
         if registered is None:
             return
         role, room = registered
+        self._unproven.pop(writer, None)
         try:
             if role == "pc":
                 await self._park(room, Slot(reader, writer))
@@ -188,6 +259,18 @@ class RelayServer:
         return None
 
     async def _connect_phone(self, room: str, p_reader: asyncio.StreamReader, p_writer: asyncio.StreamWriter) -> None:
+        if self._pairs.get(room, 0) >= self.limits.max_pairs_per_room:
+            self._refuse("its room is full")
+            return
+        self._pairs[room] = self._pairs.get(room, 0) + 1
+        try:
+            await self._join(room, p_reader, p_writer)
+        finally:
+            self._pairs[room] -= 1
+            if not self._pairs[room]:
+                del self._pairs[room]
+
+    async def _join(self, room: str, p_reader: asyncio.StreamReader, p_writer: asyncio.StreamWriter) -> None:
         while True:
             slot = self._take(room)
             if slot is None:
@@ -242,15 +325,40 @@ async def _pipe(reader: asyncio.StreamReader, writer: asyncio.StreamWriter, limi
         writer.close()
 
 
-def main() -> int:
+def list_rooms() -> str:
+    """For the PC: the lines to put in the relay's allow file. A room name is not a secret."""
+    from . import pairing
+
+    return "".join(f"{crypto.relay_room(d.session_key)}  # {' '.join(d.name.split())}\n"
+                   for d in pairing.PairedDevice.list_all())
+
+
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="PhoneBridge relay (no accounts, forwards encrypted bytes only)")
     parser.add_argument("--host", default="0.0.0.0")  # nosec B104 - the relay is meant to be reachable
     parser.add_argument("--port", type=int, default=28200)
-    args = parser.parse_args()
+    who = parser.add_mutually_exclusive_group(required=True)
+    who.add_argument("--allow-file", type=Path, help="serve only the rooms listed here (see --list-rooms)")
+    who.add_argument("--open", action="store_true", help="serve anyone; outsiders can use up the relay")
+    who.add_argument("--list-rooms", action="store_true", help="on the PC: print the rooms of its paired phones")
+    args = parser.parse_args(argv)
+    if args.list_rooms:
+        sys.stdout.write(list_rooms())
+        return 0
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s: %(message)s")
+    allowed = None
+    if args.allow_file:
+        try:
+            count = len(read_rooms(args.allow_file))
+        except (OSError, UnicodeDecodeError) as e:
+            parser.error(f"cannot read {args.allow_file}: {e}")
+        allowed = AllowFile(args.allow_file)
+        log.info("serving %d room(s) from %s", count, args.allow_file)
+    else:
+        log.warning("--open: anyone who can reach this relay can use it up; do not expose it to the internet")
 
     async def run() -> None:
-        relay = RelayServer()
+        relay = RelayServer(allowed=allowed)
         port = await relay.start(args.host, args.port)
         log.info("relay listening on %s:%d", args.host, port)
         await asyncio.Event().wait()

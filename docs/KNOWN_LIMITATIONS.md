@@ -11,7 +11,8 @@
 - The webcam video sink has no automated test.
 - Remote access is a relay you host yourself, and nothing else: no NAT traversal, no direct remote connection, no
   hosted service. It has been tested on loopback only, never between two separate networks or on a real phone.
-- The relay port has no TLS and anyone may register their own rooms on your relay (within its limits).
+- The relay port has no TLS. With `--allow-file` only your own pairings are served, but a large enough flood of
+  connections can still delay or interrupt sign-in, as with any server open to the internet. `--open` serves anybody.
 - Joining the phone's hotspot has never been tried against a real access point.
 - The temporary hotspot connection is removed once the PC is off that network, checked every 15 seconds, so a short signal loss also removes it (ask for the hotspot again). If the app is killed, it stays in NetworkManager's memory until the next start of the app or a restart of the PC.
 - The Android main screen is landscape-only.

@@ -1,6 +1,7 @@
 # Changelog
 
 ## 1.5.0 - unreleased
+- **Changed, security (relay server):** the relay serves only your own pairings. Run `--list-rooms` on the PC and start the relay with `--allow-file` (or `--open` on a private network); it no longer starts without one of the two. Before, anyone could make a key and fill the relay.
 - Revoking a phone also deletes uploads it had left unfinished.
 - A key renewal is dropped, closing the session, if the phone answers with the wrong generation or not within 5 s.
 - The PC names every phone permission in its messages, and clears the phone's readings when it disconnects.

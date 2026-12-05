@@ -41,7 +41,7 @@ On one network or over USB nothing extra is needed. From elsewhere you need a re
 none, and there is no direct connection through NAT.
 
 1. On a machine both devices can reach (public server or your VPN), with this repository's `linux/` folder:
-   `python3 -m phonebridge.relay_server` (port 28200). Allow only that port to it. Don't forward ports to the PC.
+   `python3 -m phonebridge.relay_server --list-rooms > rooms.txt` on the PC, copy that file to the relay machine and run `python3 -m phonebridge.relay_server --allow-file rooms.txt` there (port 28200). Update the file after pairing a phone again. Allow only that port to it. Don't forward ports to the PC.
 2. In the PC app, Device tab, enter its address. Stay connected to the phone while you do.
 3. On the phone, Security tab, "Remote access": check the address and press Allow (a home-network, VPN or Tailscale
    address needs "Allow, on my private network").
