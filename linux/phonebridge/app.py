@@ -24,6 +24,7 @@ from .ui.photos_page import PHOTOS_DIR
 
 APP_ID = "dev.phonebridge.Linux"
 
+file_transfer.PARTIAL_DIRS.append(PHOTOS_DIR)   # requested photos: their partials are swept and revoked too
 
 class PhoneBridgeApp(Adw.Application):
     def __init__(self) -> None:
@@ -126,7 +127,8 @@ class PhoneBridgeApp(Adw.Application):
     def _prepare_shared_folder(self) -> bool:
         """At start and hourly: the shared folder exists and abandoned partial uploads are gone."""
         try:
-            file_transfer.purge_stale_partials(shared_layout.ensure_layout().temporary)
+            shared_layout.ensure_layout()
+            file_transfer.purge_all_stale_partials()
         except (OSError, shared_files.PathRejected) as exc:
             logging.getLogger("phonebridge").warning("the shared folder can't be used: %s", exc)
         return True

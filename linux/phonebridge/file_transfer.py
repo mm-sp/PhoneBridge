@@ -127,14 +127,34 @@ def _part_prefix(device_fp: str) -> str:
     return f".pb-{hashlib.sha256(device_fp.encode()).hexdigest()[:12]}-"
 
 
+# Folders besides the shared one that uploads are written into (the app adds the requested-photos folder).
+PARTIAL_DIRS: list[Path] = []
+
+
+def partial_folders() -> list[Path]:
+    """Everywhere a partial upload can be: the shared folder's Temporary, `PARTIAL_DIRS`, the mounted-folder cache."""
+    from . import phone_fs
+
+    folders = [*PARTIAL_DIRS, *(d for d in phone_fs.CACHE_ROOT.glob("*/*") if d.is_dir())]
+    try:
+        folders.insert(0, shared_layout.layout().temporary)
+    except (OSError, shared_files.PathRejected) as exc:
+        log.warning("the shared folder can't be used: %s", getattr(exc, "strerror", None) or type(exc).__name__)
+    return folders
+
+
+def purge_all_stale_partials() -> int:
+    return sum(purge_stale_partials(folder) for folder in partial_folders())
+
+
 def _discard_partials(fingerprint: str | None) -> None:
     """Deletes what an interrupted upload left for a later retry; `fingerprint` None means every phone's."""
-    try:
-        folder = shared_layout.layout().temporary
-        for part in folder.glob(f"{_part_prefix(fingerprint) if fingerprint else '.pb-'}*.part"):
-            part.unlink(missing_ok=True)
-    except (OSError, shared_files.PathRejected) as exc:
-        log.warning("could not delete partial uploads: %s", getattr(exc, "strerror", None) or type(exc).__name__)
+    for folder in partial_folders():
+        try:
+            for part in folder.glob(f"{_part_prefix(fingerprint) if fingerprint else '.pb-'}*.part"):
+                part.unlink(missing_ok=True)
+        except OSError as exc:
+            log.warning("could not delete partial uploads: %s", exc.strerror)
 
 
 def _partial_dir(dest_dir: Path) -> Path:

@@ -166,6 +166,21 @@ def test_upload_quota_while_streaming():
         (incoming / "grew").unlink(missing_ok=True)
 
 
+def test_upload_free_space_while_streaming():
+    d = fresh()
+    step = ft.RECHECK_BYTES
+    ft.RECHECK_BYTES = 4
+    try:
+        why, part = streamed(12, [b"1234", b"5678", b"9012"], d,
+                             between=lambda: setattr(ft, "MIN_FREE_BYTES", 1 << 62))
+        check("a disk that fills during the transfer ends it", "free space" in why and not part.exists())
+    finally:
+        ft.RECHECK_BYTES, ft.MIN_FREE_BYTES = step, 0
+    source = Path(ft.__file__).read_text()
+    check("the reserve is 1 GiB or 5 %, whichever is larger", "MIN_FREE_BYTES = 1024 ** 3 " in source
+          and "MIN_FREE_FRACTION = 0.05" in source and "max(MIN_FREE_BYTES, int(usage.total * MIN_FREE_FRACTION))" in source)
+
+
 def test_upload_name_rules():
     check("paths are stripped", ft._safe_name("../../etc/passwd") == "passwd")
     check("leading dots are replaced", ft._safe_name(".bashrc") == "_bashrc" and ft._safe_name("..") not in ("", ".."))
@@ -324,6 +339,24 @@ def test_partial_deleted_on_revoke():
     check("revoking the phone deletes what it left behind, and no one else's", not mine.exists() and other.exists())
     ft.revoke_transfers()
     check("disconnecting everything deletes all of them", not other.exists())
+
+
+def test_partials_outside_the_shared_folder():
+    from phonebridge import app, phone_fs
+    from phonebridge.ui.photos_page import PHOTOS_DIR
+
+    check("the app registers the requested-photos folder", PHOTOS_DIR in ft.PARTIAL_DIRS)
+    mount = phone_fs.CACHE_ROOT / "cafe" / "k"
+    for folder in (PHOTOS_DIR, mount):
+        folder.mkdir(parents=True, exist_ok=True)
+    stale = [aged(PHOTOS_DIR, 30), aged(mount, 30)]
+    ft.purge_all_stale_partials()
+    check("old partials there are swept too", not any(p.exists() for p in stale))
+    left = [folder / (ft._part_prefix("cafe") + "k.part") for folder in (PHOTOS_DIR, mount)]
+    for p in left:
+        p.write_bytes(b"left")
+    ft.revoke_transfers("cafe")
+    check("…and revoking the phone deletes its partials there", not any(p.exists() for p in left))
 
 
 def test_partial_startup_sweep():
