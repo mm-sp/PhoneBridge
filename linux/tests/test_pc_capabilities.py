@@ -31,7 +31,7 @@ def check(label: str, cond) -> None:
     print(f"  {'ok ' if cond else 'FAIL'} {label}")
 
 
-NEEDS = [("pc.info_request", {}, "pc.system"), ("pc.ports_request", {}, "pc.system"), ("pc.servers_request", {}, "pc.system"),
+NEEDS = [("pc.info_request", {}, "pc.info.basic"), ("pc.ports_request", {}, "pc.info.detailed"),
          ("pc.server_action", {}, "pc.docker"), ("pc.apps_request", {}, "pc.apps"), ("pc.app_launch", {}, "pc.apps"),
          ("pcfiles.list", {}, "pc.files"), ("pcfiles.get", {}, "pc.files"), ("pc.clipboard_get", {}, "pc.clipboard.read"),
          ("pc.screen_start", {}, "pc.screen")]
@@ -124,8 +124,13 @@ async def main() -> int:
     if wrong:
         print("      ", wrong)
     check("every registered pc message is covered here or only gives access up",
-          set(server.handlers) - {t for t, _p, _c in NEEDS} ==
+          set(server.handlers) - {t for t, _p, _c in NEEDS} - {"pc.servers_request"} ==
           {"pc.screen_stop", "pc.permissions_drop", "pc.term_open", "pc.term_input", "pc.term_resize", "pc.term_close"})
+    through = []
+    for caps in (("pc.docker",), ("pc.info.detailed",), tuple(c for c in PC_CAPS if c not in ("pc.docker", "pc.info.detailed"))):
+        only(*caps)
+        through.append(bool((await request("pc.servers_request", {}))[1]))
+    check("pc.servers_request needs pc.docker or pc.info.detailed", through == [True, True, False])
     only(*PC_CAPS)
     check("an input kind this PC doesn't know is refused even with everything granted",
           not (await request("pc.input", {"kind": "shell"}))[1] and not (await request("pc.input", {}))[1])

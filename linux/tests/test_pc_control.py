@@ -159,6 +159,26 @@ async def main_async() -> int:
     info_module.servers = real_servers
     grant_all(time.time() + 3600)
 
+    print("2c. bounded typing, nothing held after a disconnect")
+    from phonebridge import pc_control as control_module
+
+    typed: list = []
+    fake = type("R", (), {"ready": True, "type_text": lambda self, t: typed.append(len(t)),
+                          "button": lambda self, code, down: typed.append((code, down)),
+                          "tap_key": lambda self, sym, mods: typed.append(("mods", len(mods)))})()
+    control_module.PcControl._apply_input(fake, "text", {"text": "x" * 100000})
+    control_module.PcControl._apply_input(fake, "key", {"key": "a", "mods": ["ctrl"] * 100000})
+    control_module.PcControl._apply_input(fake, "key", {"key": "a", "mods": 7})
+    check("one message types a bounded amount", typed[0] == control_module.MAX_TYPED_CHARS and typed[1][1] <= 8)
+    released: list = []
+    real_idle = control_module.GLib.idle_add
+    control_module.GLib.idle_add = lambda fn, *a: released.append(fn.__name__)
+    try:
+        pc._on_connection_change(type("C", (), {"fingerprint": "cafe"})(), False)
+    finally:
+        control_module.GLib.idle_add = real_idle
+    check("a connection ending releases held mouse buttons", "_release_buttons" in released)
+
     print("3. apps")
     apps = await ask("pc.apps_request")
     check("pc.apps returns a list", apps.type == "pc.apps" and isinstance(apps.payload.get("apps"), list))

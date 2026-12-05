@@ -45,6 +45,8 @@ def _re(env) -> dict:
     return {"re": env.req} if getattr(env, "req", None) else {}
 
 
+MAX_TYPED_CHARS = 1000   # per pc.input message
+
 class PcControl:
     _control_ended: dict = {}   # (fingerprint, capability) -> times it was ended; replaced, never changed in place
     _held: frozenset = frozenset()   # pointer buttons a phone is holding down; replaced, never changed in place
@@ -335,6 +337,8 @@ class PcControl:
         # screen capture feeding the old link must end then too.
         if not connected or (self._stream_conn is not None and self._stream_conn is not conn):
             GLib.idle_add(self._stop_screen)
+        if not connected:   # dropped, revoked or "disconnect all": nothing of it stays pressed
+            GLib.idle_add(self._release_buttons)
 
     # ------------------------------------------------------------- terminal (unavailable)
 
@@ -634,13 +638,14 @@ class PcControl:
             if "down" in p:
                 remote.button(_BUTTONS.get(p.get("button", "left"), BTN_LEFT), bool(p["down"]))
         elif kind == "text":
-            remote.type_text(str(p.get("text", "")))
+            remote.type_text(str(p.get("text", ""))[:MAX_TYPED_CHARS])   # typed on the GTK thread: bounded
         elif kind == "key":
             sym = KEYSYMS.get(str(p.get("key")))
             if sym is None and len(str(p.get("key", ""))) == 1:
                 from gi.repository import Gdk
                 sym = Gdk.unicode_to_keyval(ord(str(p["key"]).lower()))
-            mods = [KEYSYMS[m] for m in p.get("mods", []) if m in KEYSYMS]
+            mods = p.get("mods")
+            mods = [KEYSYMS[m] for m in (mods[:8] if isinstance(mods, list) else []) if isinstance(m, str) and m in KEYSYMS]
             if sym:
                 remote.tap_key(sym, mods)
         return False
