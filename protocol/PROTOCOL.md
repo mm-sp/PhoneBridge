@@ -493,7 +493,7 @@ prompt keeps the PC from reading, it sends an unsolicited `pong` every 20 s.
 
 | type | direction | payload |
 |---|---|---|
-| `pc.info_request` → `pc.info` | phone→pc → pc→phone | `{interfaces (real adapters, as in pc.ports), hostname, user, os, kernel, arch, desktop, session, cpu_model, cpu_cores, cpu_pct, load_avg, ram_total, ram_free, swap_*, disk_total, disk_free, home_*, uptime_s, ips, battery_pct?, battery_status?, wifi_ssid?, wifi_signal_pct?}` |
+| `pc.info_request` → `pc.info` | phone→pc → pc→phone | `pc.info.basic`: only hostname, os, ram_*, swap_*, disk_*, home_*; with `pc.info.detailed` also {interfaces (real adapters, as in pc.ports), hostname, user, os, kernel, arch, desktop, session, cpu_model, cpu_cores, cpu_pct, load_avg, ram_total, ram_free, swap_*, disk_total, disk_free, home_*, uptime_s, ips, battery_pct?, battery_status?, wifi_ssid?, wifi_signal_pct?} |
 | `pc.ports_request` → `pc.ports` | | `{ports:[{proto, port, address, service, process, exposed}], interfaces:[{name, kind: wifi\|ethernet\|virtual, mac, state, addresses:[{family, address, prefix}]}]}` |
 | `pc.servers_request` → `pc.servers` | | `{docker: {available, error?, containers:[{id, name, image, state, status, ports, project}]}, services:[{name, unit, active, state, description}], programs:[{process, ports:["8080/tcp"]}]}` |
 | `pc.server_action` | phone→pc | `{kind: "docker", id, action: start\|stop\|restart}` — answered with `pc.status {message, ok}` and a fresh `pc.servers`; system services are view-only (they need the PC's admin password) |
@@ -535,11 +535,12 @@ layer below it never changes — every later phase is additive.
 
 Every `pc.*` / `pcfiles.*` request needs exactly one capability that the PC's owner granted to that phone. None implies
 another, and only the PC can grant. `pc.files` may be stored, up to 30 days or "forever"; every other capability is held
-in memory, lasts at most 15 minutes (`pc.screen` and `pc.system`: 60) and ends with the connection.
+in memory, lasts at most 15 minutes (`pc.screen`, `pc.info.basic` and `pc.info.detailed`: 60) and ends with the connection.
 
 | Capability | Messages |
 |---|---|
-| `pc.system` | `pc.info_request`, `pc.ports_request`, `pc.servers_request` |
+| `pc.info.basic` | `pc.info_request` |
+| `pc.info.detailed` | `pc.ports_request`; the extra fields of `pc.info`; services and programs in `pc.servers` (containers need `pc.docker`) |
 | `pc.files` | `pcfiles.list`, `pcfiles.get` |
 | `pc.screen` | `pc.screen_start` |
 | `pc.mouse` | `pc.input` of kind `move`, `click`, `button`, `scroll`, `tap_abs`, `abs` |

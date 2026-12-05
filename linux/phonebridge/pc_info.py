@@ -89,15 +89,26 @@ def _wifi() -> dict:
     return {}
 
 
-def pc_info() -> dict:
+# All that pc.info.basic covers; everything else in pc.info needs pc.info.detailed.
+BASIC_INFO_KEYS = ("hostname", "os", "ram_total", "ram_free", "swap_total", "swap_free", "disk_total", "disk_free",
+                   "home_total", "home_free")
+
+
+def basic_info() -> dict:
+    """The basic keys only, without collecting anything else."""
     mem = _meminfo()
-    root = shutil.disk_usage("/")
-    home = shutil.disk_usage(HOME)
+    root, home = shutil.disk_usage("/"), shutil.disk_usage(HOME)
+    return dict(zip(BASIC_INFO_KEYS, (
+        display_name(),   # (the key keeps its name; the machine's host name is not sent)
+        _os_name(), mem.get("MemTotal", 0), mem.get("MemAvailable", 0), mem.get("SwapTotal", 0),
+        mem.get("SwapFree", 0), root.total, root.free, home.total, home.free)))
+
+
+def pc_info() -> dict:
     uptime = float(_read("/proc/uptime", "0").split()[0] or 0)
     info = {
-        "hostname": display_name(),   # (the key keeps its name; the machine's host name is not sent)
+        **basic_info(),
         "user": os.environ.get("USER", ""),
-        "os": _os_name(),
         "kernel": platform.release(),
         "arch": platform.machine(),
         "desktop": os.environ.get("XDG_CURRENT_DESKTOP", ""),
@@ -106,14 +117,6 @@ def pc_info() -> dict:
         "cpu_cores": os.cpu_count() or 0,
         "cpu_pct": _cpu_percent(),
         "load_avg": [round(x, 2) for x in os.getloadavg()],
-        "ram_total": mem.get("MemTotal", 0),
-        "ram_free": mem.get("MemAvailable", 0),
-        "swap_total": mem.get("SwapTotal", 0),
-        "swap_free": mem.get("SwapFree", 0),
-        "disk_total": root.total,
-        "disk_free": root.free,
-        "home_total": home.total,
-        "home_free": home.free,
         "uptime_s": int(uptime),
         "ips": [a["address"] for i in interfaces() if i["kind"] != "virtual"
                 for a in i["addresses"] if ":" not in a["address"]],

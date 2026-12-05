@@ -134,6 +134,31 @@ async def main_async() -> int:
           and isinstance(ports.payload.get("interfaces"), list))
     check("PhoneBridge's own port 28195 is listed", any(p["port"] == PORT for p in ports.payload["ports"]))
 
+    print("2b. basic and detailed are separate")
+    from phonebridge import pc_info as info_module
+
+    def only(*caps):
+        phone.pc_grants = dict.fromkeys(caps, time.time() + 600)
+        put(phone)
+
+    only("pc.info.basic")
+    basic = await ask("pc.info_request")
+    check("pc.info.basic sends only the basic keys", set(basic.payload) == set(info_module.BASIC_INFO_KEYS))
+    check("…and no ports or addresses", (await ask("pc.ports_request")).type == "pc.status")
+    only("pc.docker")
+    split = (await ask("pc.servers_request")).payload
+    check("test_servers_split_by_capability: containers only with pc.docker",
+          split["services"] == [] and split["programs"] == [] and split["docker"].get("error") != "Containers are not allowed for this phone")
+    real_servers = info_module.servers
+    info_module.servers = lambda: {"docker": {"available": True, "containers": [{"id": "x"}]},
+                                   "services": [{"name": "s"}], "programs": [{"process": "p"}]}
+    only("pc.info.detailed")
+    split = (await ask("pc.servers_request")).payload
+    check("test_servers_split_by_capability: services and programs only with pc.info.detailed",
+          split["docker"]["containers"] == [] and split["services"] and split["programs"])
+    info_module.servers = real_servers
+    grant_all(time.time() + 3600)
+
     print("3. apps")
     apps = await ask("pc.apps_request")
     check("pc.apps returns a list", apps.type == "pc.apps" and isinstance(apps.payload.get("apps"), list))
@@ -264,7 +289,7 @@ async def main_async() -> int:
     check("approval on the PC enables control", done.payload.get("ok") is True and prompts == ["Test Phone"])
     check("…and the phone is told it is an approval, so it can load what it was refused",
           done.payload.get("approved") is True and "denied" not in done.payload)
-    left = pairing.PairedDevice.load("cafe").pc_grants["pc.system"] - time.time()
+    left = pairing.PairedDevice.load("cafe").pc_grants["pc.info.basic"] - time.time()
     check("granted for the chosen 15 minutes", 14 * 60 < left <= 15 * 60 + 5)
     check("requests now work", (await ask("pc.info_request")).type == "pc.info")
 
@@ -277,7 +302,7 @@ async def main_async() -> int:
     pc.approval_callback = await grant(9999)
     await ask("pc.info_request")
     await next_status()
-    left = pairing.PairedDevice.load("cafe").pc_grants["pc.system"] - time.time()
+    left = pairing.PairedDevice.load("cafe").pc_grants["pc.info.basic"] - time.time()
     check("an absurd request is clamped to that capability's longest grant (60 minutes)",
           59 * 60 < left <= 60 * 60 + 5)
     P.set_mode(pairing.PairedDevice.load("cafe"), "remote_control", P.DENY)
@@ -286,7 +311,7 @@ async def main_async() -> int:
     pc.approval_callback = await grant(10 ** 9)
     await ask("pc.info_request")
     await next_status()
-    left = pairing.PairedDevice.load("cafe").pc_grants["pc.system"] - time.time()
+    left = pairing.PairedDevice.load("cafe").pc_grants["pc.info.basic"] - time.time()
     check("…and a huge number never turns into forever", left <= 60 * 60 + 5)
     P.set_mode(pairing.PairedDevice.load("cafe"), "remote_control", P.DENY)
     await drain()
@@ -331,7 +356,7 @@ async def main_async() -> int:
     P.set_mode(pairing.PairedDevice.load("cafe"), "remote_control", P.ALLOW)
     pc._stream_conn = server.get_connection("cafe")   # the real phone, viewing
     check("a gate answer is cached before the revoke, so there is something to drop",
-          pc._allowed("cafe", "pc.system") and "cafe" in pc._gate_cache)
+          pc._allowed("cafe", "pc.info.basic") and "cafe" in pc._gate_cache)
     events.clear()
     pc._approval_cooldown.clear()
     P.set_mode(pairing.PairedDevice.load("cafe"), "remote_control", P.DENY)

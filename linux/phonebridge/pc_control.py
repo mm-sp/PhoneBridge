@@ -72,9 +72,10 @@ class PcControl:
         permissions.on_change.append(self._on_permission_change)
 
         for type_, handler, cap in (
-            ("pc.info_request", self._on_info, "pc.system"),
-            ("pc.ports_request", self._on_ports, "pc.system"),
-            ("pc.servers_request", self._on_servers, "pc.system"),
+            ("pc.info_request", self._on_info, "pc.info.basic"),
+            ("pc.ports_request", self._on_ports, "pc.info.detailed"),
+            # either one lets it through; each part of the answer needs its own (the last is the one asked for)
+            ("pc.servers_request", self._on_servers, ("pc.docker", "pc.info.detailed")),
             ("pc.server_action", self._on_server_action, "pc.docker"),
             ("pc.apps_request", self._on_apps, "pc.apps"),
             ("pc.app_launch", self._on_app_launch, "pc.apps"),
@@ -294,6 +295,8 @@ class PcControl:
             if needed is None:
                 self._server.audit(sec_ledger.DENIED, conn.fingerprint, feature="pc.unknown", message=env.type, mode="deny")
                 return
+            if isinstance(needed, tuple):   # any of them lets it through
+                needed = next((c for c in needed if self._allowed(conn.fingerprint, c)), needed[-1])
             if self._allowed(conn.fingerprint, needed):
                 await handler(conn, env)
                 return
@@ -347,15 +350,28 @@ class PcControl:
     # ------------------------------------------------------------- info / ports / apps / files
 
     async def _on_info(self, conn: DeviceConnection, env) -> None:
-        await self._reply(conn, env, "pc.system", "pc.info", await self._off_thread(pc_info.pc_info))
+        detailed = self._allowed(conn.fingerprint, "pc.info.detailed")
+        info = await self._off_thread(pc_info.pc_info if detailed else pc_info.basic_info)
+        if not self._allowed(conn.fingerprint, "pc.info.detailed"):   # ended while it was put together
+            info = {k: v for k, v in info.items() if k in pc_info.BASIC_INFO_KEYS}
+        await self._reply(conn, env, "pc.info.basic", "pc.info", info)
 
     async def _on_ports(self, conn: DeviceConnection, env) -> None:
         ports, ifaces = await asyncio.gather(self._off_thread(pc_info.listening_ports),
                                              self._off_thread(pc_info.interfaces))
-        await self._reply(conn, env, "pc.system", "pc.ports", {"ports": ports, "interfaces": ifaces})
+        await self._reply(conn, env, "pc.info.detailed", "pc.ports", {"ports": ports, "interfaces": ifaces})
 
     async def _on_servers(self, conn: DeviceConnection, env) -> None:
-        await self._reply(conn, env, "pc.system", "pc.servers", await self._off_thread(pc_info.servers))
+        everything = await self._off_thread(pc_info.servers)
+        docker = self._allowed(conn.fingerprint, "pc.docker")
+        detailed = self._allowed(conn.fingerprint, "pc.info.detailed")
+        if not (docker or detailed):
+            return
+        answer = {"docker": everything["docker"] if docker else
+                  {"available": False, "error": "Containers are not allowed for this phone", "containers": []},
+                  "services": everything["services"] if detailed else [],
+                  "programs": everything["programs"] if detailed else []}
+        await conn.send("control", "pc.servers", answer, **_re(env))
 
     async def _reply(self, conn: DeviceConnection, env, cap: str, type_: str, payload: dict) -> None:
         """For answers that took a while to put together: nothing goes out if the capability ended meanwhile."""
@@ -369,8 +385,7 @@ class PcControl:
             return
         ok, message = await self._off_thread(pc_info.docker_action, str(p.get("id", "")), str(p.get("action", "")))
         await conn.send("control", "pc.status", {"message": message, "ok": ok})
-        if self._allowed(conn.fingerprint, "pc.system"):   # the listing is more than managing Docker needs
-            await self._on_servers(conn, env)
+        await self._on_servers(conn, env)
 
     async def _on_apps(self, conn: DeviceConnection, env) -> None:
         apps = await self._off_thread(pc_info.list_apps)

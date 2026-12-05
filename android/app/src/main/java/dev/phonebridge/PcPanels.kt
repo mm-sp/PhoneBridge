@@ -152,13 +152,16 @@ class DevicePanel(act: Activity) : PcPanel(act) {
         list.removeAllViews()
         val head = card()
         head.addView(text(p.optString("hostname"), 20f, bold = true))
-        head.addView(text("${p.optString("os")} · ${p.optString("desktop")} (${p.optString("session")})", 13f, color = Ui.TEXT2))
-        head.addView(text("Kernel ${p.optString("kernel")} · ${p.optString("arch")} · user ${p.optString("user")}", 12f, color = Ui.MUTED))
+        // Without the detailed permission the PC sends only its name, system, memory and storage.
+        val detailed = p.has("kernel")
+        head.addView(text(if (detailed) "${p.optString("os")} · ${p.optString("desktop")} (${p.optString("session")})"
+            else p.optString("os"), 13f, color = Ui.TEXT2))
+        if (detailed) head.addView(text("Kernel ${p.optString("kernel")} · ${p.optString("arch")} · user ${p.optString("user")}", 12f, color = Ui.MUTED))
         list.addView(head)
 
         val cores = p.optInt("cpu_cores")
         val cpuPct = p.optDouble("cpu_pct", 0.0)
-        stat("CPU", "${p.optString("cpu_model")}\n$cores cores · ${"%.0f".format(cpuPct)}% in use", cpuPct.toInt())
+        if (detailed) stat("CPU", "${p.optString("cpu_model")}\n$cores cores · ${"%.0f".format(cpuPct)}% in use", cpuPct.toInt())
 
         val ramT = p.optLong("ram_total"); val ramF = p.optLong("ram_free")
         if (ramT > 0) stat("Memory (RAM)", "${human(ramT - ramF)} used of ${human(ramT)}", ((ramT - ramF) * 100 / ramT).toInt())
@@ -168,8 +171,9 @@ class DevicePanel(act: Activity) : PcPanel(act) {
             stat("Battery", p.optString("battery_status"), p.optInt("battery_pct"), good = true)
         }
         val up = p.optLong("uptime_s")
-        stat("Uptime", "${up / 86400}d ${(up % 86400) / 3600}h ${(up % 3600) / 60}m · load ${p.optJSONArray("load_avg")?.optDouble(0) ?: 0.0}", null)
-        network(p)
+        if (detailed) stat("Uptime", "${up / 86400}d ${(up % 86400) / 3600}h ${(up % 3600) / 60}m · load ${p.optJSONArray("load_avg")?.optDouble(0) ?: 0.0}", null)
+        if (detailed) network(p)
+        else list.addView(text("Processor, network and other details need “See detailed system details” on the PC.", 12f, color = Ui.MUTED))
     }
 
     /** Wi-Fi network + every real adapter with its IP and MAC addresses. */

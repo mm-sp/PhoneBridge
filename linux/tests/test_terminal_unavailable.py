@@ -117,7 +117,7 @@ class Rig:
         elif state == "approved":
             d.pc_grants = dict.fromkeys(PC_CAPS, time.time() + 3600)
         elif state == "expired":
-            d.pc_grants = {"pc.system": time.time() - 5}
+            d.pc_grants = {"pc.info.detailed": time.time() - 5}
         else:
             raise ValueError(state)
         put(d)
@@ -131,7 +131,7 @@ class Rig:
         """The record the (unchanged, still running) 5-second expiry sweep writes when it clears an expired grant. It is
         unrelated to terminal requests and may land in any window that contains an expired grant, so it is the ONE event
         the terminal assertions tolerate."""
-        return e[0] == "permission.changed" and e[2].get("action") == "pc_control.expired" and e[2].get("feature") == "pc.system"
+        return e[0] == "permission.changed" and e[2].get("action") == "pc_control.expired" and e[2].get("feature") == "pc.info.detailed"
 
     MAX_SWEEP_RECORDS = 1     # one expired grant is cleared once; a window with one expired grant holds at most one record
 
@@ -174,11 +174,11 @@ class Rig:
         """The validators above must reject every wrong event set (run on synthetic events, no server involved)."""
         def den(t, feature="terminal", mode="unavailable", device=FP):
             return ("access.denied", device, {"feature": feature, "message": t, "mode": mode})
-        sweep = ("permission.changed", FP, {"feature": "pc.system", "action": "pc_control.expired"})
+        sweep = ("permission.changed", FP, {"feature": "pc.info.detailed", "action": "pc_control.expired"})
         good = [den(t) for t in TYPES]
         wrong_sweep_feature = ("permission.changed", FP, {"feature": "files", "action": "pc_control.expired"})
-        wrong_sweep_action = ("permission.changed", FP, {"feature": "pc.system", "action": "pc_control.revoked"})
-        approved = ("permission.changed", FP, {"feature": "pc.system", "action": "pc_control.approved"})
+        wrong_sweep_action = ("permission.changed", FP, {"feature": "pc.info.detailed", "action": "pc_control.revoked"})
+        approved = ("permission.changed", FP, {"feature": "pc.info.detailed", "action": "pc_control.approved"})
         cases = [
             ("correct set accepted", not cls.terminal_problems(good, TYPES), True),
             ("one terminal denial replaced by an unrelated denial (feature files)", bool(cls.terminal_problems(good[:3] + [den("pc.term_close", feature="files")], TYPES)), True),
@@ -251,8 +251,8 @@ async def run() -> int:
             pc._sweep_expired()
             noise = [e for e in r.events[before:] if r.is_expiry_sweep_record(e)]
             more = await r.refuse(c, "pc.term_open", {"new": True})
-            foreign = list(r.events) + [("permission.changed", FP, {"feature": "pc.system", "action": "pc_control.requested"}),
-                                        ("permission.changed", FP, {"feature": "pc.system", "action": "pc_control.approved"})]
+            foreign = list(r.events) + [("permission.changed", FP, {"feature": "pc.info.detailed", "action": "pc_control.requested"}),
+                                        ("permission.changed", FP, {"feature": "pc.info.detailed", "action": "pc_control.approved"})]
             sweep_ok = (len(noise) == 1 and len(more) == 1 and more[0].payload == REPLY
                         and not r.terminal_problems(r.events, list(TYPES) + ["pc.term_open"])
                         and not r.others() and len(Rig.others_of(foreign)) == 2)
