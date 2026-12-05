@@ -22,6 +22,7 @@ import uuid
 
 from . import correlation, secure_session, crypto, peer_policy, tls_identity
 from .security import ledger as sec_ledger, permissions as perms
+from .security.ratelimit import CLOSE, OK, RateLimiter, bucket_for
 from .security.throttle import AuthThrottle
 from . import pairing as pairing_mod
 from .pairing import PairedDevice, pc_identity
@@ -51,8 +52,6 @@ VERSION_MARKER = b"PBVERSION "
 MAX_HANDLER_ERRORS = 5
 # Connections that have not authenticated yet, at once: from one address and in all.
 MAX_PENDING_PER_ADDRESS, MAX_PENDING = 16, 64
-# Authenticated sessions one phone may start in a minute (it retries every 1.5 s at its fastest).
-MAX_SESSIONS_PER_MINUTE = 60
 ASK_REFUSED_SECONDS = 60   # after a "no" or no answer, not asked again for this long, even on a new connection
 # What the open prompt is about (a file name), for the dialog.
 ASK_DETAIL: contextvars.ContextVar[str] = contextvars.ContextVar("ask_detail", default="")
@@ -202,17 +201,23 @@ class DeviceConnection:
 
     # ---- session-key rotation (PROTOCOL.md section 1h): PC initiates, phone acknowledges, in-order on one stream
     _rekeying = False
+    _rekeyed_at = float("-inf")
+    REKEY_SPACING = 31.0   # the phone refuses a rekey less than 30 s after the last one
 
     async def maybe_rekey(self) -> None:
         if self.session is None or self._rekeying or not self.session.needs_rekey():
             return
-        self._rekeying = True
+        if time.monotonic() - self._rekeyed_at < self.REKEY_SPACING:
+            return
+        self._rekeying, self._rekeyed_at = True, time.monotonic()
         async with self.write_lock:
             eph = self.session.start_rekey()
             await self.send_unlocked("control", "rekey", {"eph": eph, "gen": self.session.generation + 1})
 
     async def on_rekey_ack(self, payload: dict) -> None:
         """Phone answered: switch our receive key, announce it under the old send key, then switch sending."""
+        if not self._rekeying:
+            raise ValueError("rekey.ack with no rekey pending")
         async with self.write_lock:
             self.session.finish_rekey(str(payload["eph"]))
             await self.send_unlocked("control", "rekey.done", {})
@@ -322,7 +327,7 @@ class ControlChannelServer:
         self.ledger: sec_ledger.SecurityLedger | None = None
         self.throttle = AuthThrottle()
         self._pending: dict[str, int] = {}   # address -> connections not yet authenticated
-        self._session_times: dict[str, list[float]] = {}
+        self.rates = RateLimiter()   # per phone, for the life of the process: reconnecting refills nothing
         self._ask_refused: dict[tuple[str, str], float] = {}   # (phone, feature) -> not asked before
         # async (device, feature) -> bool, set by the GUI to raise an "allow this?" prompt for "ask" permissions.
         self.ask_callback = None
@@ -709,12 +714,24 @@ class ControlChannelServer:
         finally:
             admitted()
 
-    def _session_allowed(self, fingerprint: str) -> bool:
-        now = time.monotonic()
-        recent = [t for t in self._session_times.get(fingerprint, []) if now - t < 60]
-        allowed = len(recent) < MAX_SESSIONS_PER_MINUTE
-        self._session_times[fingerprint] = recent + [now] if allowed else recent
-        return allowed
+    def _limit(self, fingerprint: str, name: str, sub: str = "") -> str:
+        verdict = self.rates.check(fingerprint, name, sub)
+        if verdict != OK and self.rates.audit_due(fingerprint, name):
+            self.audit(sec_ledger.DENIED, fingerprint, feature="protocol", message=name, reason="rate_limited")
+        return verdict
+
+    async def _within_limits(self, conn: "DeviceConnection", envelope: Envelope) -> str:
+        """OK to go on with this message, or what to do instead. A file the PC asked for (`re`) is not counted: the
+        PC's own requests bound those."""
+        key = bucket_for(envelope.type, envelope.payload)
+        # rekey.ack is bounded by its session: it is only taken while this PC's own rekey is pending.
+        if key is None or envelope.type == "rekey.ack" or (envelope.type == "file.offer" and envelope.re is not None):
+            return OK
+        verdict = self._limit(conn.fingerprint, *key)
+        if verdict != OK and envelope.type == "file.offer" and isinstance(envelope.payload, dict):
+            await conn.send("control", "file.reject", {"transfer_id": envelope.payload.get("transfer_id"),
+                                                       "reason": "rate_limited"})
+        return verdict
 
     async def _serve_stream(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter, relayed: bool,
                             admitted: Callable[[], None]) -> None:
@@ -822,7 +839,7 @@ class ControlChannelServer:
         # Another phone may have completed its handshake while this one was in progress.
         if await self._refuse_if_busy(device, writer):
             return
-        if not self._session_allowed(fingerprint):
+        if not self.rates.session_allowed(fingerprint):
             self.audit(sec_ledger.AUTH_THROTTLED, fingerprint, reason="too_many_sessions")
             writer.close()
             return
@@ -857,7 +874,14 @@ class ControlChannelServer:
             while True:
                 if envelope is None:
                     break
-                if envelope.type == "ping":
+                verdict = await self._within_limits(conn, envelope)
+                if verdict == CLOSE:
+                    await conn.end_session("rate_limited")
+                    conn.ended_by = "rate_limited"
+                    break
+                if verdict != OK:
+                    pass
+                elif envelope.type == "ping":
                     await conn.send("control", "pong", {})
                 elif envelope.type == "session.end":
                     conn.ended_by = "peer"
@@ -867,6 +891,8 @@ class ControlChannelServer:
                 elif (why := conn.correlator.incoming(envelope.type, envelope.payload, envelope.req, envelope.re)):
                     log.warning("dropped %s: %s", envelope.type[:64], why)
                     self.audit(sec_ledger.DENIED, fingerprint, feature="protocol", message=envelope.type[:64], reason=why)
+                    if self._limit(fingerprint, "bad_message") == CLOSE:
+                        break
                 elif await self._authorize(conn, envelope):
                     await self._handle(conn, envelope)
                     if conn.handler_errors >= MAX_HANDLER_ERRORS:

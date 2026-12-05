@@ -16,6 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from _isolate import isolate_tls  # noqa: E402
 from phonebridge import crypto, pairing, secure_session as S, transport  # noqa: E402
+from phonebridge.security import ratelimit  # noqa: E402
 from phonebridge.protocol import Envelope  # noqa: E402
 from phonebridge.security import keystore, ledger as L  # noqa: E402
 
@@ -135,6 +136,8 @@ async def server_tests(tmp):
     ph_id = S.Identity.generate()
     pairing.PairedDevice(fingerprint=fp, name="V4 Phone", session_key=key, identity_pub=ph_id.public_b64).save()
     server = transport.ControlChannelServer(port=0)
+    # Pings are used here to force rekeys, far faster than a phone sends them (limits: test_rate_limits.py).
+    server.rates = ratelimit.RateLimiter(limits={n: ratelimit.Limit(10000, 1, 10000) for n in ratelimit.RATE_LIMITS})
     server.ledger = L.LocalLedger(tmp / "audit.jsonl", keystore.for_config_dir(tmp / "cfg"))
     await server.start()
     asyncio.ensure_future(server.serve_forever())

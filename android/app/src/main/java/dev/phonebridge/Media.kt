@@ -88,6 +88,8 @@ object Transfer {
     fun resumeKey(name: String, size: Long, mtime: Long): String =
         hex(java.security.MessageDigest.getInstance("SHA-1").digest("$name|$size|$mtime".toByteArray())).take(24)
 
+    private val pace = RateLimiter({ android.os.SystemClock.elapsedRealtime() }, RateLimiter.SEND_PACE)
+
     /** Sends one file to the PC; throws IOException if the PC rejects it or the transfer fails. */
     fun send(svc: BridgeService, input: InputStream, filename: String, size: Long, mime: String,
              extra: JSONObject? = null, mtime: Long = 0, re: String? = null) {
@@ -123,6 +125,12 @@ object Transfer {
         extra?.keys()?.forEach { offer.put(it, extra.get(it)) }
         val answer = offers.open(id, c)
         try {
+            while (re == null) {
+                val wait = pace.delayMs(pc.fingerprint, "file.offer")
+                if (wait == 0L) break
+                if (!ticket.alive) throw java.io.IOException("cancelled")
+                Thread.sleep(minOf(wait, 500L))
+            }
             c.send("file.offer", offer, re = re)
             ticket.bind { cancel(id, svc) }
             val ans = try {

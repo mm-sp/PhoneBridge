@@ -132,6 +132,7 @@ object SecureSession {
         private var pendingC2s: ByteArray? = null
         private var pendingS2c: ByteArray? = null
         private var sentSwitched = false
+        val rekeyPending: Boolean @Synchronized get() = pendingMaster != null
         private var recvSwitched = false
 
         init {
@@ -156,7 +157,7 @@ object SecureSession {
         }
 
         @Synchronized fun commitSend() { cipher.setSendKey(pendingC2s!!); sentSwitched = true; maybeFinish() }
-        @Synchronized fun commitRecv() { cipher.setRecvKey(pendingS2c!!); recvSwitched = true; maybeFinish() }
+        @Synchronized fun commitRecv() { check(pendingS2c != null) { "rekey.done without a rekey" }; cipher.setRecvKey(pendingS2c!!); recvSwitched = true; maybeFinish() }
 
         private fun maybeFinish() {
             if (sentSwitched && recvSwitched) {

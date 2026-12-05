@@ -14,6 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _isolate import isolate_tls  # noqa: E402
 from _phone import new_identity, phone_connect  # noqa: E402
 from phonebridge import mdns, pairing, transport  # noqa: E402
+from phonebridge.security import ratelimit  # noqa: E402
 
 PASS = FAIL = 0
 
@@ -40,10 +41,13 @@ async def main():
     isolate_tls()
     mdns.advertise = lambda *a, **k: False
     transport.DISCOVERY_PORT = 28195
-    transport.MAX_PENDING_PER_ADDRESS, transport.MAX_SESSIONS_PER_MINUTE = 3, 3
+    transport.MAX_PENDING_PER_ADDRESS = 3
     key, ident = os.urandom(32), new_identity()
     pairing.PairedDevice("beef", "Pixel", key, identity_pub=ident.public_b64).save()
     server = transport.ControlChannelServer(port=0)
+    now = [1000.0]
+    server.rates = ratelimit.RateLimiter(clock=lambda: now[0],
+                                         limits={**ratelimit.RATE_LIMITS, "sessions": ratelimit.Limit(3, 600, 3)})
     await server.start()
     serving = asyncio.ensure_future(server.serve_forever())
     port = server._server.sockets[0].getsockname()[1]  # noqa: SLF001
@@ -86,9 +90,9 @@ async def main():
     ok, writer = await session()
     check("…not beyond it, even with the right keys", not ok and not server.is_connected("beef"))
     writer.close()
-    server._session_times["beef"] = [t - 61 for t in server._session_times["beef"]]  # noqa: SLF001
+    now[0] += 301
     ok, writer = await session()
-    check("a minute later it connects again: no lasting lockout", ok)
+    check("five minutes later it connects again: no lasting lockout", ok)
     writer.close()
     serving.cancel()
     print(f"\n{PASS} passed, {FAIL} failed")

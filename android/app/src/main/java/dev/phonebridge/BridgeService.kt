@@ -158,6 +158,12 @@ class BridgeService : Service() {
                     ", so PhoneBridge stopped. Tap Connect to PC to try again.")
                 return
             }
+            val heldOff = rates.blockedFor(pc.fingerprint)
+            if (heldOff > 0) {
+                setState(State.DISCONNECTED, "${pc.name} sent too many messages. Trying again shortly.")
+                sleepUntilWoken(heldOff.coerceAtMost(60_000))
+                continue
+            }
             setState(State.CONNECTING, "Connecting to ${pc.name}…")
             val c = try {
                 tryOpen(pc)
@@ -433,6 +439,29 @@ class BridgeService : Service() {
     private val askAnswers = PcAccess.SessionAnswers()
     private val askWaiting = PcAccess.Waiting<JSONObject>()
 
+    /** False if this message must not be acted on because the PC is over a limit for it. */
+    private fun withinLimits(c: Connection, type: String, p: JSONObject, env: JSONObject): Boolean {
+        val (name, subKey) = RateLimiter.bucketFor(type, p.optString("cmd").ifEmpty { null }) ?: return true
+        val verdict = limit(c, name, subKey)
+        if (verdict == RateLimiter.Verdict.OK) return true
+        if (verdict == RateLimiter.Verdict.DROP && type == "file.offer") {
+            send("file.reject", JSONObject().put("transfer_id", p.optString("transfer_id")).put("reason", "rate_limited"))
+        } else if (verdict == RateLimiter.Verdict.DROP && name in setOf("stream.start", "hotspot.request", "relay.config")) {
+            send("error", JSONObject().put("message", "Too many requests: the phone is ignoring them for a while."), replyTo(env))
+        }
+        return false
+    }
+
+    private fun limit(c: Connection, name: String, subKey: String): RateLimiter.Verdict {
+        val pc = Store.load(this)?.fingerprint ?: ""
+        val verdict = rates.check(pc, name, subKey)
+        if (verdict != RateLimiter.Verdict.OK && rates.auditDue(pc, name)) {
+            PhoneAudit.log(this, "access.throttled", "message" to name, "reason" to "rate_limited")
+        }
+        if (verdict == RateLimiter.Verdict.CLOSE) later { c.endSession("rate_limited") }
+        return verdict
+    }
+
     /** Zero-trust gate: a paired PC may only do what the permission manager (PcAccess) allows for each feature. */
     private fun dispatch(c: Connection, env: JSONObject) {
         val type = env.optString("type")
@@ -441,9 +470,12 @@ class BridgeService : Service() {
         val re = if (env.has("re")) env.optString("re") else null
         // Asked before incoming() uses the id up: the file this phone itself asked the PC for needs no permission.
         val wanted = type == "file.offer" && c.correlation.answers(re, type)
+        // A file this phone asked for is bounded by its own requests, so it is not counted.
+        if (!wanted && !withinLimits(c, type, p, env)) return
         c.correlation.incoming(type, req, re)?.let { why ->
             Log.w(TAG, "dropped a message from the PC: $why")
             PhoneAudit.log(this, "protocol.dropped", "message" to type.take(64), "reason" to why)
+            limit(c, "bad_message", "")
             return
         }
         if (wanted && PcAccess.mode(this, "files_upload") != PcAccess.Mode.DENY) { dispatchAllowed(c, env); return }
@@ -930,6 +962,8 @@ class BridgeService : Service() {
     }
 
     companion object {
+        /** For the life of the process, so that neither a reconnect nor a restart of the service refills a limit. */
+        private val rates = RateLimiter({ android.os.SystemClock.elapsedRealtime() })
         const val TAG = "PhoneBridge"
         const val NOTIF_ID = 1
         const val CHANNEL_STATUS = "status"

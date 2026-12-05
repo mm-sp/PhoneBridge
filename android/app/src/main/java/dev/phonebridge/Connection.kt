@@ -110,6 +110,8 @@ class Connection private constructor(private val socket: SSLSocket, pc: PairedPc
 
     fun recvRaw(): ByteArray = cipher.decrypt(readFramePlain())
 
+    private var lastRekeyMs: Long? = null
+
     /** Control messages. Key rotation (PROTOCOL.md section 1h) is handled here and never surfaces to callers. */
     fun recv(): JSONObject {
         while (true) {
@@ -117,6 +119,10 @@ class Connection private constructor(private val socket: SSLSocket, pc: PairedPc
             val s = session
             when (obj.optString("type")) {
                 "rekey" -> if (s != null) {
+                    val now = System.nanoTime() / 1_000_000
+                    RateLimiter.rekeyRefusal(obj.getJSONObject("payload").optInt("gen", -1), s.generation, s.rekeyPending,
+                        lastRekeyMs?.let { now - it })?.let { why -> throw java.io.IOException("refused a rekey: $why") }
+                    lastRekeyMs = now
                     val eph = s.respondRekey(obj.getJSONObject("payload").getString("eph"))
                     // The ack is the last frame under the old send key; then we switch to the new one (in order, under the lock).
                     writeLock.withLock {

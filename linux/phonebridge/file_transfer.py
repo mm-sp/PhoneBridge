@@ -31,9 +31,11 @@ from pathlib import Path
 
 from .netutil import spawn
 from . import crypto, shared_files, shared_layout
+from .security import ratelimit
 from .transport import DeviceConnection
 
 log = logging.getLogger("phonebridge.file_transfer")
+_pace = ratelimit.RateLimiter(limits=ratelimit.SEND_PACE)   # unasked offers, per phone
 
 CHUNK_SIZE = 256 * 1024
 OFFER_TIMEOUT = 120  # seconds the receiver has to answer / connect
@@ -299,6 +301,8 @@ async def send_file(conn: DeviceConnection, path: Path, on_progress=None, extra_
              "data_conn": True}
     offer.update(extra_offer_fields or {})
     try:
+        while not re and (wait := _pace.delay(conn.fingerprint, "file.offer")) > 0:
+            await asyncio.sleep(wait)
         await conn.send("control", "file.offer", offer, **({"re": re} if re else {}))
         if on_offer:
             on_offer(transfer_id)   # lets a UI offer a Cancel button for this transfer

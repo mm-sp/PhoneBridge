@@ -17,6 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from phonebridge import crypto, file_transfer, pairing, transport  # noqa: E402
 from phonebridge.protocol import Envelope  # noqa: E402
+from phonebridge.security import ratelimit  # noqa: E402
 
 PASS = 0
 FAIL = 0
@@ -129,6 +130,10 @@ async def main_async() -> int:
 
     print("1. server up, fake phone connected")
     server = transport.ControlChannelServer(port=0)
+    # This file sends offers far faster than a person: the message limits have their own test (test_rate_limits.py).
+    roomy = {name: ratelimit.Limit(10000, 1, 10000) for name in ratelimit.RATE_LIMITS}
+    server.rates = ratelimit.RateLimiter(limits=roomy)
+    file_transfer._pace = ratelimit.RateLimiter(limits=roomy)
     transport.DISCOVERY_PORT = 28197
     await server.start()
     port = server._server.sockets[0].getsockname()[1]  # noqa: SLF001
