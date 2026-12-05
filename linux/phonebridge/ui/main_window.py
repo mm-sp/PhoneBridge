@@ -522,14 +522,10 @@ class MainWindow(Adw.ApplicationWindow):
                 page.reset()
             if switching and hasattr(page, "forget_phone"):
                 page.forget_phone()   # one phone's data must not be shown, or answered, as another's
-        # Cheap things load straight away; heavy pages load when opened.
+        # Only notifications load straight away. Messages, calls and contacts are asked for when their page is opened, so
+        # the phone's permission questions appear for something the user is doing, not merely because it connected.
         if not self._is_ios(fingerprint):
             self._send("notifications.sync", {})
-            self._messages_page.mark_requested()  # so opening the tab doesn't ask again
-            self._calls_page.mark_requested()     # (before sending: a request refused at once undoes it)
-            self._send("sms.list_threads", {"offset": 0, "limit": SMS_PAGE})
-            self._send("calls.history_request", {"offset": 0, "limit": CALLS_PAGE})
-            self._send("contacts.list_request", {"offset": 0, "limit": CONTACTS_PAGE})
             # No screen.state_request here: the phone reports its screen by itself on connect, and asking needs its
             # "Remote control" permission, which would prompt the phone's user on every connection.
         page = self._pages[self._current_key]

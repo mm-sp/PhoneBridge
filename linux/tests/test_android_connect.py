@@ -427,7 +427,7 @@ def main():
     panels = (ANDROID / "PcPanels.kt").read_text(encoding="utf-8")
     sections = {m.group(1): m.group(0) for m in
                 re.finditer(r"^class (\w+Panel)\(.*?(?=^class |\Z)", panels, re.S | re.M)}
-    for name in ("DevicePanel", "FilesPanel", "ScreenPanel", "AppsPanel", "PortsPanel", "ServersPanel", "TerminalPanel"):
+    for name in ("DevicePanel", "FilesPanel", "ScreenPanel", "AppsPanel", "PortsPanel", "ServersPanel"):
         check(f"{name} shows why the PC refused", "override fun onDenied(" in sections.get(name, ""))
     refused = member(sections.get("DevicePanel", ""), "override fun onDenied(")
     check("the Device tab stops asking after a refusal, so the PC's owner isn't asked over and over",

@@ -94,6 +94,25 @@ def disconnect(fp):
     pump()
 
 
+def asked() -> set[str]:
+    return {t for _fp, t, _p in server.sent}
+
+
+ASKS_FOR_MESSAGES = {"sms.list_threads", "calls.history_request", "contacts.list_request"}
+connect(FIRST)
+check("connecting asks for no messages, calls or contacts: the phone has nothing to prompt about yet",
+      "notifications.sync" in asked() and not asked() & ASKS_FOR_MESSAGES)
+win._select_sidebar("messages")
+pump()
+check("opening Messages asks for the conversations, and only those", asked() & ASKS_FOR_MESSAGES == {"sms.list_threads"})
+win._select_sidebar("calls")
+pump()
+check("opening Calls asks for the history and contacts", ASKS_FOR_MESSAGES <= asked())
+win._select_sidebar("device")
+disconnect(FIRST)
+server.sent.clear()
+
+
 def rows(listbox) -> int:
     n = 0
     while listbox.get_row_at_index(n) is not None:

@@ -196,8 +196,18 @@ class MainActivity : Activity() {
      */
     private fun buildShell(): View {
         filesPanel = FilesPanel(this)
-        panels = listOf(DevicePanel(this), filesPanel, ScreenPanel(this), AppsPanel(this),
-            TerminalPanel(this), PortsPanel(this), ServersPanel(this), SecurityPanel(this))
+        panels = PanelCatalog.TITLES.map { title ->
+            when (title) {
+                "Device" -> DevicePanel(this)
+                "Files" -> filesPanel
+                "Screen" -> ScreenPanel(this)
+                "Apps" -> AppsPanel(this)
+                "Ports" -> PortsPanel(this)
+                "Servers" -> ServersPanel(this)
+                "Security" -> SecurityPanel(this)
+                else -> error("no panel for $title")
+            }
+        }
         homeView = buildUi()
         content = android.widget.FrameLayout(this)
 
@@ -252,7 +262,7 @@ class MainActivity : Activity() {
     /** Re-arranges the same views for the current orientation (the activity handles rotation itself, it is not recreated). */
     private fun applyOrientation() {
         val portrait = isPortrait()
-        // Landscape screens are short: hide the status bar there so the tabs (and the terminal above the keyboard)
+        // Landscape screens are short: hide the status bar there so the tabs 
         // get that space. In portrait keep it.
         @Suppress("DEPRECATION")
         if (portrait) window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_FULLSCREEN)
@@ -680,7 +690,7 @@ class MainActivity : Activity() {
         private val TAB_ICONS = mapOf(
             "Home" to R.drawable.ic_tab_home, "Device" to R.drawable.ic_tab_device, "Files" to R.drawable.ic_tab_files,
             "Screen" to R.drawable.ic_tab_screen, "Apps" to R.drawable.ic_tab_apps,
-            "Terminal" to R.drawable.ic_tab_terminal, "Ports" to R.drawable.ic_tab_ports, "Servers" to R.drawable.ic_tab_servers, "Security" to R.drawable.ic_tab_security,
+            "Ports" to R.drawable.ic_tab_ports, "Servers" to R.drawable.ic_tab_servers, "Security" to R.drawable.ic_tab_security,
         )
     }
 }

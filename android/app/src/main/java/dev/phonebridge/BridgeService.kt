@@ -625,8 +625,7 @@ class BridgeService : Service() {
                 pcPermissions = c to (p.optJSONArray("permissions") ?: org.json.JSONArray())
                 main.post { pcListener?.invoke(type, p) }
             }
-            "pc.info", "pc.ports", "pc.servers", "pc.apps", "pc.files", "pc.status", "pc.remote_status", "pc.screen_started",
-            "pc.term_output", "pc.term_exit" ->
+            in PanelCatalog.TAB_REPLIES ->
                 main.post { pcListener?.invoke(type, p) }
 
             "sms.list_threads" -> bg {

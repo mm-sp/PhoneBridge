@@ -14,3 +14,4 @@ Correlation.kt
 PendingPrompts.kt
 PinnedTrust.kt
 LaunchGate.kt
+PanelCatalog.kt

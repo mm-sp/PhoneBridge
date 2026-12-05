@@ -14,7 +14,7 @@ import android.widget.TextView
 
 /**
  * PhoneBridge's own see-through keyboard, drawn inside the app (it is not a system input
- * method, so other apps keep the phone's normal keyboard). Used by the Terminal tab, the
+ * method, so other apps keep the phone's normal keyboard). Used by the
  * full-screen PC screen and the Apps search box.
  *
  * Emits the same callbacks as [KeyCaptureView]: onText("a") for characters and
