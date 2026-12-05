@@ -246,6 +246,7 @@ class _DeviceCard:
         self._hotspot_row.set_sensitive(connected)
         if not connected:
             self._status_shared = False
+            self._clear_readings()
         self._ask_status_row.set_visible(connected and not self._status_shared)
         self._status.set_label("● Connected" if connected else "○ Offline")
         self._status.set_css_classes(["status-pill", "online" if connected else "offline"])
@@ -254,6 +255,22 @@ class _DeviceCard:
         else:
             seen = self.device.last_lan_ip or "never connected"
             _say(self._rows["link"], f"Not connected (last address {seen}) — open PhoneBridge on the phone")
+
+    def _clear_readings(self) -> None:
+        """What the phone reported belongs to that connection: after it, the phone has to be allowed to share again,
+        so old readings must not stand beside "Phone status not shared"."""
+        self._info = {}
+        self._sub.set_label("")
+        while (child := self._chips.get_first_child()) is not None:
+            self._chips.remove(child)
+        for key, row in self._rows.items():
+            if key != "link":   # set_connected says how that one stands
+                row.set_subtitle("—")
+        for bar in self._bars.values():
+            bar.set_fraction(0)
+        self._icons["battery"].set_from_icon_name("battery-missing-symbolic")
+        self._icons["signal"].set_from_icon_name("network-cellular-offline-symbolic")
+        self._icons["wifi"].set_from_icon_name("network-wireless-offline-symbolic")
 
     def update(self, info: dict) -> None:
         self._info = info

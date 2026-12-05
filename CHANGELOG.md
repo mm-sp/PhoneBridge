@@ -1,6 +1,7 @@
 # Changelog
 
 ## 1.5.0 - unreleased
+- The PC names every phone permission in its messages, and clears the phone's readings when it disconnects.
 - **Changed, privacy:** the phone's status (model, Android version, battery, network, screen and volume state) now needs
   the "Phone status" permission on the phone, Ask by default. After upgrading, the PC's Device page shows nothing about
   the phone until you press "Ask the phone" and allow it, or set the permission to Allow.

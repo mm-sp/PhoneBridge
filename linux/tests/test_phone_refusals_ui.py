@@ -483,6 +483,31 @@ deny("clipboard_out", permissions.ALLOW)
 win._on_local_clipboard_changed("later copy")
 check("switched on again, only what is copied now is sent", sent("clipboard.update") == [{"text": "later copy"}])
 
+print("10. names of refused permissions, and readings after a disconnect")
+import re
+from pathlib import Path
+
+from phonebridge.ui.main_window import PHONE_PERMISSIONS
+
+kotlin = (Path(__file__).resolve().parents[2] / "android/app/src/main/java/dev/phonebridge/PcAccess.kt").read_text()
+features = re.findall(r'"([a-z_]+)" to "', kotlin.split("val FEATURES = linkedMapOf(")[1].split("\n    )")[0])
+check("the phone's feature list was read", len(features) >= 17 and "files_download" in features)
+check("the PC has a readable name for every phone permission", not [f for f in features if f not in PHONE_PERMISSIONS])
+server.linked = True
+win.on_connection_changed(FP, True, "192.168.1.5")
+pump()
+win.on_phone_message(FP, "device.info", {"model": "Test Model", "os": "Android 14", "battery_pct": 76,
+                                         "wifi_ssid": "net", "storage_total": 100, "storage_free": 40})
+card = win._device_page._cards[FP]
+check("status is shown", "Test Model" in card._sub.get_label() and "76%" in card._rows["battery"].get_subtitle())
+win.on_connection_changed(FP, False, "")
+win.on_connection_changed(FP, True, "192.168.1.5")
+pump()
+check("after reconnecting, the old model and battery are gone",
+      card._sub.get_label() == "" and card._rows["battery"].get_subtitle() == "—"
+      and card._rows["storage"].get_subtitle() == "—" and card._chips.get_first_child() is None
+      and card._bars["battery"].get_fraction() == 0 and card._ask_status_row.get_visible())
+
 shutil.rmtree(tmp, ignore_errors=True)
 print(f"\n{PASS} passed, {FAIL} failed")
 raise SystemExit(1 if FAIL or not PASS else 0)
