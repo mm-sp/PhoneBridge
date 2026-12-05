@@ -99,8 +99,12 @@ print("1. connecting")
 check("the app passes the phone's refusals to the window", "permission.denied" in app_module.PHONE_MESSAGE_TYPES)
 win.on_connection_changed(FP, True, "192.168.1.5")
 pump()
-check("connecting loads texts, calls and contacts", all(sent(t) for t in ("sms.list_threads", "calls.history_request",
-                                                                           "contacts.list_request")))
+check("connecting asks for no texts, calls or contacts",
+      not any(sent(t) for t in ("sms.list_threads", "calls.history_request", "contacts.list_request")))
+win._select_sidebar("messages")
+win._select_sidebar("calls")
+check("opening their tabs asks for them", all(sent(t) for t in ("sms.list_threads", "calls.history_request",
+                                                                 "contacts.list_request")))
 check("…without asking for the screen state (it needs the phone's remote-control permission)",
       not sent("screen.state_request"))
 
@@ -435,6 +439,8 @@ server.sent.clear()
 messages._rows.clear()
 win.on_connection_changed(FP, True, "192.168.1.5")
 pump()
+win._select_sidebar("messages")
+win._select_sidebar("calls")
 check("a switched-off feature is not requested from the phone", not sent("sms.list_threads") and not sent("notifications.sync"))
 check("…others still are", bool(sent("calls.history_request")) and bool(sent("contacts.list_request")))
 shown, text, timer = bar(messages, "sms.threads")
