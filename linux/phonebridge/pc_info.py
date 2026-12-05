@@ -15,6 +15,8 @@ import subprocess
 import time
 from pathlib import Path
 
+from .display_name import display_name
+
 HOME = Path.home()
 
 
@@ -93,7 +95,7 @@ def pc_info() -> dict:
     home = shutil.disk_usage(HOME)
     uptime = float(_read("/proc/uptime", "0").split()[0] or 0)
     info = {
-        "hostname": socket.gethostname(),
+        "hostname": display_name(),   # (the key keeps its name; the machine's host name is not sent)
         "user": os.environ.get("USER", ""),
         "os": _os_name(),
         "kernel": platform.release(),

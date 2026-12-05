@@ -27,20 +27,24 @@ active_pairing: dict | None = None
 _SKIP_IFACE_PREFIXES = ("lo", "docker", "br-", "veth", "virbr", "vmnet", "tun", "tap", "wg", "zt")
 
 
-def lan_ipv4_addresses() -> list[str]:
-    """IPv4 addresses of real network interfaces (Wi-Fi, Ethernet, USB tethering)."""
+def lan_interfaces() -> list[tuple[str, str]]:
+    """(name, IPv4 address) of real network interfaces (Wi-Fi, Ethernet, USB tethering)."""
     try:
         out = subprocess.run(["ip", "-4", "-o", "addr", "show", "scope", "global"],
                              capture_output=True, text=True, timeout=3).stdout
     except (OSError, subprocess.TimeoutExpired):
         return []
-    addrs = []
+    found = []
     for line in out.splitlines():
         parts = line.split()
         if len(parts) < 4 or parts[1].startswith(_SKIP_IFACE_PREFIXES):
             continue
-        addrs.append(parts[3].split("/")[0])
-    return addrs
+        found.append((parts[1], parts[3].split("/")[0]))
+    return found
+
+
+def lan_ipv4_addresses() -> list[str]:
+    return [address for _name, address in lan_interfaces()]
 
 
 def accept_one_pairing_wifi(

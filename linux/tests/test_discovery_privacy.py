@@ -2,6 +2,7 @@
 """COMMIT-E4: nothing the PC announces on the network carries its host name. Run directly: `python3 tests/test_discovery_privacy.py`"""
 import os.path as _p, sys as _s; _s.path.insert(0, _p.dirname(_p.abspath(__file__))); import _home  # noqa: E401,E402,F401  (first: isolates HOME)
 import json
+import re
 import socket
 import sys
 from pathlib import Path
@@ -10,9 +11,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from gi.repository import Gio  # noqa: E402
 
-from phonebridge import mdns, transport, wifi_pairing  # noqa: E402
+from phonebridge import display_name, mdns, pc_info, transport, wifi_pairing  # noqa: E402
 
 PASS = FAIL = 0
+PC = Path(__file__).resolve().parents[1] / "phonebridge"
 ANDROID = Path(__file__).resolve().parents[2] / "android/app/src/main/java/dev/phonebridge"
 
 
@@ -24,11 +26,16 @@ def check(label, cond):
 
 def test_discovery_no_hostname_in_advertisement():
     sent: list = []
+    records: list = []
+    real_addresses = mdns.interface_addresses
+    mdns.interface_addresses = lambda: [(2, "192.168.1.5"), (3, "10.0.0.7")]
 
     class Bus:
         def call_sync(self, _name, _path, _iface, method, params, *_a):
             if method == "AddService":
                 sent.append(params.unpack())
+            if method == "AddAddress":
+                records.append(params.unpack())
             return type("Reply", (), {"unpack": lambda self: ("/group",)})()
 
     real = Gio.bus_get_sync
@@ -37,10 +44,35 @@ def test_discovery_no_hostname_in_advertisement():
         check("the service is advertised", mdns.advertise(1234, "ab" * 32))
     finally:
         Gio.bus_get_sync = real
+        mdns.interface_addresses = real_addresses
         mdns._keepalive.clear()
     everything = repr(sent) + "".join(bytes(t).decode() for s in sent for t in s[-1])
     check("its name is just PhoneBridge", sent and sent[0][3] == "PhoneBridge")
-    check("the host name is nowhere in it", socket.gethostname() not in everything)
+    check("the host name is nowhere in it", socket.gethostname() not in everything + repr(records))
+    hosts = {s[6] for s in sent}
+    check("the target is a random name, not left to Avahi to fill with the host name",
+          len(sent) == 2 and len(hosts) == 1 and re.fullmatch(r"pb-[0-9a-f]{12}\.local", hosts.pop()))
+    check("…and each interface's address is published under it, without a reverse record",
+          [(r[0], r[4]) for r in records] == [(2, "192.168.1.5"), (3, "10.0.0.7")]
+          and all(r[2] == mdns._NO_REVERSE and r[3] == sent[0][6] for r in records))
+
+
+def test_pc_names_sent_to_phones():
+    name = display_name.display_name("abcd1234")
+    check("the default name is generic", name == "Linux PC abcd" and socket.gethostname() not in name)
+    chosen = Path.home() / ".config" / "phonebridge" / "display_name"
+    chosen.parent.mkdir(parents=True, exist_ok=True)
+    chosen.write_text("Study\x07 desk" + "x" * 80 + "\nsecond line\n")
+    check("the owner's own name is used, cleaned and bounded",
+          display_name.display_name("ab") == ("Study desk" + "x" * 80)[:40])
+    chosen.unlink()
+    check("the pairing offer carries that name",
+          "pc_name=display_name(" in (PC / "ui/pairing_window.py").read_text())
+    info = json.dumps(pc_info.pc_info())
+    check("the system panel sends no host name", f'"hostname": "{socket.gethostname()}"' not in info)
+    source = "".join(p.read_text() for p in PC.rglob("*.py"))
+    check("no PC code asks for the host name", "gethostname" not in source and "get_host_name" not in source
+          and "getfqdn" not in source and "platform.node" not in source)
 
 
 def pairing_reply() -> dict:

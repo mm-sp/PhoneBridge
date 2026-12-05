@@ -190,6 +190,8 @@ data connection isn't taken within 120 s.
 
 ## 1d. Discovery
 
+- **Names:** the service is `PhoneBridge`, its target a random `pb-<12 hex>.local` made at each start; `name` in the
+  pairing offer and `hostname` in `pc.info` are a display name, never the machine's host name.
 - **mDNS / DNS-SD:** the PC advertises `_phonebridge._tcp` (Avahi) with TXT `cert=<first 16 hex of the TLS
   cert fingerprint>`; the phone (NsdManager) tries it before UDP broadcast.
 - **UDP broadcast (28101):** the phone sends `{"phonebridge":"discover","tag":HMAC(session_key,

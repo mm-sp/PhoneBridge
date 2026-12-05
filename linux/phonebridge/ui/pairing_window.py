@@ -19,6 +19,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, GLib, Gtk  # noqa: E402
 
+from ..display_name import display_name
 from .. import bluetooth_transport, netutil, pairing, qr, wifi_pairing
 
 log = logging.getLogger("phonebridge.pairing_window")
@@ -99,7 +100,7 @@ class PairingWindow(Adw.Window):
             bt_addr = None  # Wi-Fi pairing still works
 
         self._pending = pairing.PendingPairing(
-            bt_addr=bt_addr, pc_name=GLib.get_host_name(),
+            bt_addr=bt_addr, pc_name=display_name(self._server.cert_fingerprint),
             lan_ips=wifi_pairing.lan_ipv4_addresses(), pair_port=wifi_pairing.PAIR_PORT,
         )
         payload = self._pending.qr_payload()
