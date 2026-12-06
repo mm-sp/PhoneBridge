@@ -499,6 +499,8 @@ class BridgeService : Service() {
             PhoneAudit.log(this, "access.denied", "message" to type.take(64), "reason" to "unmapped")
             return
         }
+        // With sharing switched off there is nothing to ask about: the PC is told so.
+        if (type == "notifications.sync" && !Privacy.notificationsEnabled(this)) { send("notifications.unavailable"); return }
         // Stopping a stream, and a hotspot request that is nothing known or only stops it, are handled without asking.
         val free = type == "mirror.stop" || type == "webcam.stop" || (type == "hotspot.request" &&
             (HotspotPolicy.action(p.opt("action")) == null || !HotspotPolicy.needsPermission(p.opt("action"))))
