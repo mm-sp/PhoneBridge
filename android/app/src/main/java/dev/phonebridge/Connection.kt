@@ -332,7 +332,11 @@ object Relay {
     /** Sets what may be used from the stored approval for the paired PC. */
     fun load(ctx: android.content.Context, pcFingerprint: String) {
         // Earlier versions stored whatever the PC sent, without asking: that is not carried over.
-        ctx.applicationContext.getSharedPreferences("relay", android.content.Context.MODE_PRIVATE).edit().clear().apply()
+        val old = ctx.applicationContext.getSharedPreferences("relay", android.content.Context.MODE_PRIVATE)
+        if (old.all.isNotEmpty()) {
+            old.edit().clear().apply()
+            PhoneAudit.log(ctx.applicationContext, "relay.cleared_on_migration")   // once: the next load finds nothing to clear
+        }
         val a = approval(ctx).active(pcFingerprint)
         host = a?.host
         port = a?.port ?: 28200

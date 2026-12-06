@@ -35,6 +35,11 @@ with tempfile.TemporaryDirectory() as tmp:
 src = {p.name: p.read_text() for p in K.ANDROID_SRC.glob("*.kt")}
 check("the relay used is set only from the approval",
       not any(re.search(r"Relay\.host\s*=(?!=)", s) for s in src.values()) and "private set" in src["Connection.kt"])
+load = src["Connection.kt"][src["Connection.kt"].index("fun load(ctx"):]
+load = load[:load.index("host = a?.host")]
+check("a 1.4.0 relay found at load is cleared and the clearing is audited, once (only when something was stored)",
+      "if (old.all.isNotEmpty())" in load and load.index("clear()") < load.index('"relay.cleared_on_migration"')
+      and load.count("relay.cleared_on_migration") == 1)
 check("only the Security tab can approve, and only through the owner's own press",
       [n for n, s in src.items() if "Relay.approve(" in s and "fun approve(" not in s] == ["SecurityPanel.kt"]
       and [n for n, s in src.items() if "approval(ctx).approve(" in s] == ["Connection.kt"]
