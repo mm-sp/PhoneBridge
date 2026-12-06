@@ -90,6 +90,8 @@ object PcAccess {
         prefs(ctx).getString(feature, null)?.let { runCatching { Mode.valueOf(it) }.getOrDefault(Mode.DENY) }
 
     /** Rewrites older settings into explicit ones, once (see [PermissionSetup.migrate]). */
+    // commit() on purpose: the version mark must reach the disk after everything it vouches for (apply() is asynchronous).
+    @android.annotation.SuppressLint("ApplySharedPref")
     @Synchronized
     fun migrate(ctx: Context) {
         val app = ctx.applicationContext

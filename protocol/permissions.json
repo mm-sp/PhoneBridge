@@ -8,8 +8,8 @@
    ["photos", "Photos and videos", "ASK"],
    ["notifications", "Notifications", "ASK"],
    ["notification_actions", "Notification buttons and replies", "ASK"],
-   ["device_status", "Phone status: model, battery, network state, screen and volume", "ASK"],
-   ["device_info", "Device details: network names, storage, memory (shared only when set to Allow)", "DENY"],
+   ["device_status", "Phone status", "ASK"],
+   ["device_info", "Device details", "DENY"],
    ["sms", "Messages (read)", "ASK"],
    ["sms_send", "Sending messages", "ASK"],
    ["calls", "Calls and contacts", "ASK"],
@@ -18,8 +18,8 @@
    ["screen", "Screen mirroring and camera", "ASK"],
    ["remote_control", "Remote control of this phone", "ASK"],
    ["apps", "Apps", "ASK"],
-   ["hotspot", "Hotspot: start it and give the PC its password", "ASK"],
-   ["screen_sync", "Screen sync: open PhoneBridge and dim or turn off the display (a PC you trust for USB debugging can still do that itself)", "ASK"]
+   ["hotspot", "Hotspot", "ASK"],
+   ["screen_sync", "Screen sync", "ASK"]
   ],
   "ask_every_time": ["sms_send", "call_dial", "hotspot", "files_download", "files_upload"],
   "needs_yes": ["device_status", "sms", "calls", "clipboard", "notifications"],

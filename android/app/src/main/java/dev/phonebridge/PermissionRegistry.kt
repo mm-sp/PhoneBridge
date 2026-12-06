@@ -10,8 +10,8 @@ object PermissionRegistry {
         "photos" to "Photos and videos",
         "notifications" to "Notifications",
         "notification_actions" to "Notification buttons and replies",
-        "device_status" to "Phone status: model, battery, network state, screen and volume",
-        "device_info" to "Device details: network names, storage, memory (shared only when set to Allow)",
+        "device_status" to "Phone status",
+        "device_info" to "Device details",
         "sms" to "Messages (read)",
         "sms_send" to "Sending messages",
         "calls" to "Calls and contacts",
@@ -20,8 +20,8 @@ object PermissionRegistry {
         "screen" to "Screen mirroring and camera",
         "remote_control" to "Remote control of this phone",
         "apps" to "Apps",
-        "hotspot" to "Hotspot: start it and give the PC its password",
-        "screen_sync" to "Screen sync: open PhoneBridge and dim or turn off the display (a PC you trust for USB debugging can still do that itself)",
+        "hotspot" to "Hotspot",
+        "screen_sync" to "Screen sync",
     )
     val DEFAULTS = mapOf(
         "files_browse" to PcAccess.Mode.ASK,
