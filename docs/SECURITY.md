@@ -108,6 +108,13 @@ Regression tests for all of these: `tests/test_audit_fixes.py` (31), `test_udp_v
   gives no access to it. Traffic stays end to end encrypted and remote sessions get no extra permissions.
   to allow a private one.
 * **Refused file requests** under the shared folder are recorded as `access.denied` with the refusing rule, never the path.
+* **Basic system details** (`pc.info.basic`) are off until you grant them, for every phone. What is sent: this PC's host
+  name, operating system name and version, memory and swap (total and free) and disk space (total and free, for the disk
+  and for your home folder). Nothing else: no user name, addresses, kernel, CPU, uptime, ports or programs (those are
+  `pc.info.detailed`, which only ever lasts up to 60 minutes). It is sent when the phone asks, to show the PC's name and
+  free space in the phone app, and only to a phone you paired. The remediation plan's table makes this one allowed by
+  default; PhoneBridge 1.5.0 keeps it off, a deliberate and stricter deviation (gate 02 is recorded as FAIL for that
+  reason, not as a pass).
 * **PC capabilities:** system details, shared files, screen view, mouse, keyboard, clipboard reading, applications and
   Docker are separate grants (`protocol/PROTOCOL.md`, "PC capabilities"). The PC checks them on every message, again
   before sending an answer or a screen frame, and again before injecting queued input. Keyboard control can run commands
