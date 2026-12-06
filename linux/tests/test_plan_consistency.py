@@ -44,14 +44,14 @@ for number, entry in sorted(gates.items(), key=lambda kv: int(kv[0])):
     say(f"gate {number}: {len(files)} evidence file(s), all present", bool(files) and all(f in corpus for f in files))
 
 if "--schema-only" in sys.argv:
-    print(f"{len(gates)} gates mapped, {len(problems)} failed")
+    print(f"{len(gates)} gates mapped; {len(gates) - len(problems)} passed, {len(problems)} failed")
     sys.exit(1 if problems else 0)
 
 plan_path = os.environ.get("PHONEBRIDGE_PRIVATE_PLAN")
 print("the plan")
 if not plan_path or not Path(plan_path).is_file():
     print("  NOT RUN  the private plan was not supplied (PHONEBRIDGE_PRIVATE_PLAN): the comparison is not made")
-    print(f"{sum(1 for _ in gates)} gates mapped, {len(problems)} failed (the comparison with the plan was NOT RUN)")
+    print(f"{len(gates)} gates mapped; {len(gates) - len(problems)} passed, {len(problems)} failed (the comparison with the plan was NOT RUN)")
     sys.exit(3 if "--require-plan" in sys.argv and not problems else (1 if problems else 0))   # the strict suite runs this without the plan
 plan = Path(plan_path).read_text(encoding="utf-8", errors="replace")
 rows = {int(m.group(1)): m.group(0) for m in re.finditer(r"^\| GATE-(\d{2}) \|.*$", plan, re.M)}
