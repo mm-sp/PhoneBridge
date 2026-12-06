@@ -640,7 +640,8 @@ class BridgeService : Service() {
             val n = leases.revoke(feature, "permission_changed")
             if (n > 0) PhoneAudit.log(this, "access.revoked", "feature" to feature, "transfers" to n)
         }
-        if (feature == "screen") main.post { video.stopAll() }
+        if (feature == "screen") main.post { video.stopMirror() }
+        if (feature == "webcam") main.post { video.endWebcam("stopped", "Camera sharing was switched off for the PC on the phone") }
         if (feature == RemoteScreenExecutor.PERMISSION) screenSync.display.restore("the permission was switched off")
         if (feature == "hotspot") main.post { Hotspot.stopLocal() }
     }

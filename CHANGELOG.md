@@ -1,6 +1,8 @@
 # Changelog
 
 ## 1.5.0 - unreleased
+- **Changed, security (phone app):** the camera is its own permission, separate from screen mirroring. A "screen" you had refused keeps the camera refused; otherwise the camera starts at Ask. Turning either off stops only that stream.
+- **Changed, security (phone app):** pausing, resuming, Disconnect now, permission changes and relay approval now need your own press in the app (they cannot be triggered from outside). Anything the PC asked for that is running (a transfer, a screen or camera stream) ends when its session ends, when the permission is switched off, or when either side's key changes.
 - **Changed (PC):** saved phone permissions now name every feature, so going back to an older version cannot fall back to a more generous default. The record as it was is kept next to it (`<phone>.json.v1.bak`). A value or record that cannot be read refuses instead of allowing.
 - **New (phone app):** after pairing, and once after upgrading, "What may this PC do with your phone?" explains each permission. Nothing changes unless you press Save.
 - **Changed, security (phone app):** notifications and the clipboard are no longer sent until you turn them on, notification access asks, and saved settings are made explicit once without widening any of them.

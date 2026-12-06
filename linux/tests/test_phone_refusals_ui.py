@@ -364,9 +364,9 @@ print("7. other refusals")
 win._mirror_page._mirroring = True
 refuse("mirror.start", "screen")
 check("a refused mirror stops waiting for video", not win._mirror_page.is_mirroring()
-      and "Screen mirroring and camera" in win._mirror_page._status.get_label())
+      and "Screen mirroring" in win._mirror_page._status.get_label())
 win._webcam_page._streaming = True
-refuse("webcam.start", "screen")
+refuse("webcam.start", "webcam")
 check("a refused camera stops waiting too", not win._webcam_page._streaming
       and "didn't allow" in win._webcam_page._status.get_label())
 files._transfer_row("get:/a.txt", "a.txt", "Requesting from phone…", incoming=True)

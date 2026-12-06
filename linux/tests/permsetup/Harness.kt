@@ -21,7 +21,7 @@ fun main(args: Array<String>) {
     val perms = args[0].split(",")
     // the same shape as PcAccess.resolve: chosen, else a refusal carried over from what it was split from, else Ask
     val resolve = { p: String, chosen: (String) -> String? ->
-        chosen(p) ?: if (p.startsWith("files_") && chosen("files") == "DENY") "DENY" else if (p == "device_info") "DENY" else "ASK"
+        chosen(p) ?: if (p.startsWith("files_") && chosen("files") == "DENY") "DENY" else if (p == "device_info") "DENY" else if (p == "webcam" && chosen("screen") == "DENY") "DENY" else "ASK"
     }
     fun run(f: Fake, refused: Boolean = false) = PermissionSetup.migrate(f, perms, resolve, refused)
 
@@ -41,6 +41,12 @@ fun main(args: Array<String>) {
     val allowed = Fake(mapOf("files" to "ALLOW"))
     run(allowed)
     check("upgrade: an old files Allow widens nothing", listOf("files_browse", "files_download", "files_upload").all { allowed.modes[it] == "ASK" })
+    val cam = Fake(mapOf("screen" to "DENY"))
+    run(cam)
+    check("upgrade: a refused screen (which held the camera) leaves the camera refused", cam.modes["webcam"] == "DENY")
+    val camAllowed = Fake(mapOf("screen" to "ALLOW"))
+    run(camAllowed)
+    check("upgrade: an allowed screen does not allow the camera", camAllowed.modes["webcam"] == "ASK")
     val sync = Fake()
     run(sync, refused = true)
     check("upgrade: screen sync switched off before stays refused", sync.modes["screen_sync"] == "DENY")

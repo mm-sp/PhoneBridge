@@ -73,6 +73,8 @@ object PcAccess {
         chosen(feature)?.let { return it }
         if (feature in FILE_FEATURES && chosen("files") == Mode.DENY) return Mode.DENY   // else the default: Ask
         if (feature == "notification_actions" && chosen("notifications") == Mode.DENY) return Mode.DENY
+        // The camera was part of "screen" until 1.5.0: a Deny there stays a Deny.
+        if (feature == "webcam" && chosen("screen") == Mode.DENY) return Mode.DENY
         // The hotspot was part of remote control until 1.5.0: a Deny there stays a Deny.
         if (feature == "hotspot" && chosen("remote_control") == Mode.DENY) return Mode.DENY
         return DEFAULTS[feature] ?: Mode.DENY   // a name nothing knows is never allowed

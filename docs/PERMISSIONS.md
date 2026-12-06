@@ -20,7 +20,7 @@ Security screens apply on top of the Android permissions.
 
 ## What the paired PC may do (PC access, on the phone)
 
-Each is Allow, Ask or Deny. Files (list, copy, save), photos, messages, calls, remote control, the hotspot, screen and
+Each is Allow, Ask or Deny. Files (list, copy, save), photos, messages, calls, remote control, the hotspot, screen, camera (its own permission since 1.5.0; a refused "screen" from 1.4.0 keeps the camera refused) and
 camera, apps, clipboard writes and notification buttons start at Ask. Notification mirroring starts at Allow, and also
 needs Android's notification access. Device details start at Deny and are shared only on Allow.
 "Phone status" (model, Android version, battery, whether on Wi-Fi or running a hotspot, screen and volume state) starts

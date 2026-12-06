@@ -436,7 +436,7 @@ class VideoManager(private val svc: BridgeService) {
             return
         }
         camStream = stream
-        camLease = runCatching { svc.leases.register(LeaseKind.WEBCAM, svc.connection()?.session?.sessionId ?: "", "screen",
+        camLease = runCatching { svc.leases.register(LeaseKind.WEBCAM, svc.connection()?.session?.sessionId ?: "", "webcam",
             cancel = { svc.main.post { endWebcam("stopped", "Camera sharing ended on the phone") } }) }.getOrNull()
         if (camLease == null) { svc.main.post { endWebcam("stopped", "Camera sharing is not allowed now") } }
         svc.holdWake()

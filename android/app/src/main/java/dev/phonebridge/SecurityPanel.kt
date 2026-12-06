@@ -231,9 +231,9 @@ class SecurityPanel(act: Activity) : PcPanel(act) {
                     Ui.localClick(act) { by ->
                     if (!PcAccess.setMode(act, feature, m, by)) return@localClick
                     // Switching it off also ends a screen or camera stream that is already running.
-                    if (feature == "screen" && m == PcAccess.Mode.DENY) BridgeService.instance?.video?.let {
-                        it.endWebcam("stopped", "Camera and screen sharing were switched off for the PC on the phone")
-                        it.stopAll()
+                    if (m == PcAccess.Mode.DENY) BridgeService.instance?.video?.let {
+                        if (feature == "webcam") it.endWebcam("stopped", "Camera sharing was switched off for the PC on the phone")
+                        if (feature == "screen") it.stopMirror()
                     }
                     render()
                     }

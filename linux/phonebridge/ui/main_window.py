@@ -54,7 +54,7 @@ SECTIONS = [
 PHONE_PERMISSIONS = {
     "files": "Files", "photos": "Photos and videos", "notifications": "Notifications", "sms": "Messages (read)",
     "sms_send": "Sending messages", "calls": "Calls and contacts", "call_dial": "Placing calls",
-    "clipboard": "Clipboard sync", "screen": "Screen mirroring and camera",
+    "clipboard": "Clipboard sync", "screen": "Screen mirroring", "webcam": "Camera",
     "remote_control": "Remote control of this phone", "apps": "Apps", "hotspot": "Hotspot", "screen_sync": "Screen sync", "device_status": "Phone status",
     "files_browse": "Files: list them", "files_download": "Files: copy them to the PC",
     "files_upload": "Files: save files from the PC", "notification_actions": "Notification buttons and replies",

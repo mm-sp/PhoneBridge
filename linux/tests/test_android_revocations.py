@@ -33,7 +33,9 @@ check("capture and the camera take a lease and give it back", "LeaseKind.SCREEN_
 check("switching a permission to Deny reaches the running work",
       "if (mode == Mode.DENY) BridgeService.instance?.onWithdrawn(feature)" in src["PcAccess"]
       and 'leases.revoke(feature, "permission_changed")' in src["BridgeService"])
-check("...including screen capture", 'if (feature == "screen") main.post { video.stopAll() }' in src["BridgeService"])
+check("...including screen capture and the camera, each by its own permission",
+      'if (feature == "screen") main.post { video.stopMirror() }' in src["BridgeService"]
+      and 'if (feature == "webcam") main.post { video.endWebcam(' in src["BridgeService"])
 service = src["BridgeService"]
 for label, needle in (("\"Disconnect now\"", 'leases.revokeAll("lockdown")'), ("unpairing", 'leases.revokeAll("unpaired")'),
                       ("stopping the service", 'leases.revokeAll("service_stopped")'),

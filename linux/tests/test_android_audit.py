@@ -103,7 +103,7 @@ def main():
             check(f"not sensitive: {label}", sens.get(i) == "false")
         print("2. permission mapping")
         expect = {"file.offer": "files_upload", "files.get": "files_download", "files.list": "files_browse", "photos.list": "photos", "sms.send": "sms", "sms.list_threads": "sms",
-                  "call.dial": "calls", "contacts.list_request": "calls", "mirror.start": "screen", "webcam.start": "screen",
+                  "call.dial": "calls", "contacts.list_request": "calls", "mirror.start": "screen", "webcam.start": "webcam",
                   "mirror.input": "remote_control", "hotspot.request": "hotspot", "lock": "remote_control",
                   "apps.launch": "apps", "clipboard.update": "clipboard", "notifications.sync": "notifications"}
         expect.update({"sms.send": "sms_send", "sms.send_mms": "sms_send", "call.dial": "call_dial", "call.action": "calls",
@@ -115,7 +115,7 @@ def main():
         for t in ("mirror.stop", "webcam.stop"):
             check(f"{t} is never blocked (it only takes access away)", feats.get(t) == "null")
         check("asking for the phone's status needs its own permission", feats.get("device.info_request") == "device_status")
-        check("webcam.switch is gated as 'screen'", feats.get("webcam.switch") == "screen")
+        check("webcam.switch is gated as 'webcam', apart from the screen", feats.get("webcam.switch") == "webcam")
         print("2b. what the phone may send the PC is covered by the same permissions")
         for t in ("sms.new", "sms.thread_list", "sms.thread_messages"):
             check(f"{t} stays on the phone when 'Messages (read)' is Deny", shared.get(t) == "sms")
