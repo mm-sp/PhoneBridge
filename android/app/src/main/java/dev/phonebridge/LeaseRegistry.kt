@@ -52,6 +52,14 @@ class Lease internal constructor(
 
     /** Throws [LeaseRevoked] once the lease has ended or is ending. */
     fun check() { if (!alive) throw LeaseRevoked(why ?: "ended") }
+
+    @Volatile private var bound: (() -> Unit)? = null
+
+    /** How to interrupt the work once it exists (a transfer id is only known after the offer). Run at once if the lease
+     *  has already ended: work that starts after its authorization went must not run. */
+    fun bind(action: () -> Unit) { bound = action; if (!alive) action() }
+
+    internal fun runCancel() { cancel(); bound?.invoke() }
 }
 
 class LeaseRegistry(
@@ -118,7 +126,7 @@ class LeaseRegistry(
     private fun cancelAll(chosen: List<Lease>, reason: String): Int {
         val mine = chosen.filter { it.begin(reason) }   // a lease revoked from two threads is cancelled by one of them
         for (lease in mine) {
-            var ok = executor.attempt(cancelBudgetMs, lease.cancel)
+            var ok = executor.attempt(cancelBudgetMs) { lease.runCancel() }
             if (!ok) {
                 audit("lease.cancel_failed", mapOf("kind" to lease.kind.name, "reason" to reason))
                 ok = executor.attempt(cancelBudgetMs, lease.forceClose)

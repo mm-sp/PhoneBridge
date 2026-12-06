@@ -1,14 +1,13 @@
 #!/usr/bin/env python3
-"""Withdrawing a permission on the phone ends the work resting on it: Revocations.kt on the JVM, and that the transfer
-code, the permission switch and "Disconnect now" use it. Run directly: `python3 tests/test_android_revocations.py`"""
+"""Withdrawing a permission on the phone ends the work resting on it. The lifecycle itself is tested in
+test_android_leases.py (JVM); this checks that the transfer code, capture, camera, the permission switch, "Disconnect
+now", unpairing, key changes and the end of a session all go through the one registry. Run directly."""
 import os.path as _p, sys as _s; _s.path.insert(0, _p.dirname(_p.abspath(__file__))); import _home  # noqa: E401,E402,F401  (first: isolates HOME)
+import re
 import sys
-import tempfile
-from pathlib import Path
 
 import _kotlin as K
 
-HERE = Path(__file__).resolve().parent
 PASS = FAIL = 0
 
 
@@ -18,23 +17,32 @@ def check(label, cond):
     print(f"  {'ok ' if cond else 'FAIL'} {label}")
 
 
-tc = K.find()
-with tempfile.TemporaryDirectory() as tmp:
-    built = K.compile_pure(tc, ["Revocations.kt"], Path(tmp) / "out", harness=[HERE / "files/RevocationsHarness.kt"])
-    check("Revocations.kt compiles on the JVM", built.ok)
-    result = K.run(tc, Path(tmp) / "out", "RevocationsHarnessKt", []) if built.ok else None
-    lines = result.stdout.splitlines() if result else []
-    print("\n".join(lines))
-    if not (result and result.ok):
-        print((result or built).stderr[-800:])
-    check("every revocation case holds", len(lines) == 6 and all(line.startswith("  ok") for line in lines))
+def code(name):
+    return re.sub(r"/\*.*?\*/|//[^\n]*", "", (K.ANDROID_SRC / f"{name}.kt").read_text(), flags=re.S)
 
-src = {name: (K.ANDROID_SRC / f"{name}.kt").read_text() for name in ("Media", "PcAccess", "BridgeService")}
-check("transfers in both directions take a ticket", src["Media"].count("revocations.open(") == 2
-      and "if (!ticket.alive)" in src["Media"])
+
+src = {name: code(name) for name in ("Media", "PcAccess", "BridgeService", "Video")}
+everything = "".join(code(p.stem) for p in K.ANDROID_SRC.glob("*.kt"))
+check("the old ticket class is gone", "Revocations" not in everything and not (K.ANDROID_SRC / "Revocations.kt").exists())
+check("transfers in both directions take a lease", src["Media"].count("leases.register(") == 2 and "LeaseKind.FILE_OUT" in src["Media"]
+      and "LeaseKind.FILE_IN" in src["Media"] and src["Media"].count("leases.finish(ticket)") == 2)
+check("a refused lease means the transfer does not start", src["Media"].count("catch (e: LeaseRejected)") == 2)
+check("a transfer checks its lease while it runs", "if (!ticket.alive)" in src["Media"])
+check("capture and the camera take a lease and give it back", "LeaseKind.SCREEN_CAPTURE" in src["Video"] and "LeaseKind.WEBCAM" in src["Video"]
+      and src["Video"].count("leases.finish(") == 2)
 check("switching a permission to Deny reaches the running work",
-      "if (mode == Mode.DENY) BridgeService.instance?.onWithdrawn(feature)" in src["PcAccess"])
-check("…including screen capture", 'if (feature == "screen") main.post { video.stopAll() }' in src["BridgeService"])
-check("\"Disconnect now\" and unpairing end every transfer", src["BridgeService"].count("revocations.withdraw()") == 2)
+      "if (mode == Mode.DENY) BridgeService.instance?.onWithdrawn(feature)" in src["PcAccess"]
+      and 'leases.revoke(feature, "permission_changed")' in src["BridgeService"])
+check("...including screen capture", 'if (feature == "screen") main.post { video.stopAll() }' in src["BridgeService"])
+service = src["BridgeService"]
+for label, needle in (("\"Disconnect now\"", 'leases.revokeAll("lockdown")'), ("unpairing", 'leases.revokeAll("unpaired")'),
+                      ("stopping the service", 'leases.revokeAll("service_stopped")'),
+                      ("the end of a session", 'leases.revokeSession(it, "disconnected")'),
+                      ("a session replaced by another", 'leases.revokeSession(it, "session_replaced")')):
+    check(f"{label} ends the leases", needle in service)
+check("either side's new identity key ends the PC's leases", service.count('leases.revokeDevice(connectedTo, "identity_rotated")') == 2)
+check("the old session's leases end before the new session is current",
+      service.index('"session_replaced"') < service.index("conn = c"))
+check("a lease is registered only for the session that asked", all("session?.sessionId" in src[n] for n in ("Media", "Video")))
 print(f"{PASS} passed, {FAIL} failed")
 sys.exit(1 if FAIL else 0)

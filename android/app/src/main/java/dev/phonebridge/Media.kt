@@ -50,7 +50,6 @@ object Transfer {
 
     /** Transfers by the access they rest on: "files_download", "files_upload" and "photos" are the PC's permissions, "own" is a file the phone's
      *  user picked, which only ending the link takes back. */
-    val revocations = Revocations()
 
     /** Stops a running transfer in either direction; the partial download is deleted by the receiving loop. */
     fun cancel(id: String, notifyPc: BridgeService? = null) {
@@ -94,8 +93,14 @@ object Transfer {
     fun send(svc: BridgeService, input: InputStream, filename: String, size: Long, mime: String,
              extra: JSONObject? = null, mtime: Long = 0, re: String? = null) {
         // Taken before waiting for a free place: what is withdrawn meanwhile must not start.
-        val ticket = revocations.open(
-            if (extra?.has("photo_id") == true) "photos" else if (extra?.has("source_path") == true) "files_download" else "own")
+        val ticket = try {
+            svc.leases.register(LeaseKind.FILE_OUT, svc.connection()?.session?.sessionId ?: "",
+                if (extra?.has("photo_id") == true) "photos" else if (extra?.has("source_path") == true) "files_download" else null,
+                cancel = {})
+        } catch (e: LeaseRejected) {
+            input.close()
+            throw java.io.IOException("access was withdrawn on the phone (${e.why})")
+        }
         try {
             try {
                 sending.acquire()
@@ -110,11 +115,11 @@ object Transfer {
                 sending.release()
             }
         } finally {
-            ticket.done()
+            svc.leases.finish(ticket)
         }
     }
 
-    private fun offerAndSend(svc: BridgeService, ticket: Revocations.Ticket, input: InputStream, filename: String, size: Long, mime: String,
+    private fun offerAndSend(svc: BridgeService, ticket: Lease, input: InputStream, filename: String, size: Long, mime: String,
                              extra: JSONObject?, mtime: Long, re: String?) {
         val c = svc.connection()
         val pc = Store.load(svc)
@@ -313,7 +318,11 @@ object Files {
         if (size > destDir.usableSpace - reserve || size > Transfer.partDir(svc).usableSpace - reserve) {
             reject("not enough free space on the phone"); return
         }
-        val ticket = Transfer.revocations.open("files_upload")
+        val ticket = try {
+            svc.leases.register(LeaseKind.FILE_IN, svc.connection()?.session?.sessionId ?: "", "files_upload", cancel = {})
+        } catch (e: LeaseRejected) {
+            reject("access was withdrawn on the phone (${e.why})"); return
+        }
         ticket.bind { Transfer.cancel(tid, svc) }
         val parts = Transfer.parts
         val claimed = parts.claim(Transfer.partDir(svc), offer.optString("resume_key"), tid,
@@ -378,7 +387,7 @@ object Files {
             svc.send("file.saved", JSONObject().put("transfer_id", tid)
                 .put("filename", saved.name).put("path", saved.path.removePrefix(root.canonicalPath)))
         } finally {
-            ticket.done()
+            svc.leases.finish(ticket)
         }
     }
 }

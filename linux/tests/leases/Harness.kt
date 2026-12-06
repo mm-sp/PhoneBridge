@@ -178,4 +178,15 @@ fun main() {
         w.policy.denies.clear()
         check("allowing it again does not revive the old lease", revoked { a.check() } && w.lease("fresh").alive && !a.alive)
     }
+    // work that learns how to stop itself only after it started (a transfer id exists after the offer)
+    run {
+        val w = World()
+        val a = w.lease("a"); var stopped = 0
+        a.bind { stopped++ }
+        w.reg.revoke("files_upload", "policy")
+        check("a stop bound before revocation runs with it", stopped == 1)
+        val b = w.lease("b"); w.reg.revokeAll("x"); var late = 0
+        b.bind { late++ }
+        check("a stop bound after revocation runs at once, so late work never runs", late == 1)
+    }
 }

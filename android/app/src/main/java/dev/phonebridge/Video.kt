@@ -346,6 +346,8 @@ class VideoManager(private val svc: BridgeService) {
             }, svc.main)
             virtualDisplay = proj.createVirtualDisplay("PhoneBridge", w, h, metrics.densityDpi,
                 DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, encoder.inputSurface, null, null)
+            mirrorLease = svc.leases.register(LeaseKind.SCREEN_CAPTURE, svc.connection()?.session?.sessionId ?: "", "screen",
+                cancel = { svc.main.post { stopMirror() } })
             projection = proj
             mirrorStream = encoder
         } catch (e: Exception) {
@@ -360,6 +362,9 @@ class VideoManager(private val svc: BridgeService) {
         svc.main.postDelayed({ mirrorStream?.requestKeyframe() }, 500)
     }
 
+    private var mirrorLease: Lease? = null
+    private var camLease: Lease? = null
+
     fun stopMirror() {
         // A request called off while Android's prompt is up: tapping "Start now" afterwards must not capture anything.
         val calledOff = consent.cancel()
@@ -371,6 +376,7 @@ class VideoManager(private val svc: BridgeService) {
         appDisplayId = -1
         mirrorStream?.stop(); mirrorStream = null
         projection?.let { p -> projection = null; runCatching { p.stop() } }
+        mirrorLease?.let { mirrorLease = null; svc.leases.finish(it) }
         if (wasRunning) svc.send("video.stopped", JSONObject().put("kind", "mirror"))
         if (wasRunning) svc.screenSync.onVideoStopped()   // always restores the display
     }
@@ -430,6 +436,9 @@ class VideoManager(private val svc: BridgeService) {
             return
         }
         camStream = stream
+        camLease = runCatching { svc.leases.register(LeaseKind.WEBCAM, svc.connection()?.session?.sessionId ?: "", "screen",
+            cancel = { svc.main.post { endWebcam("stopped", "Camera sharing ended on the phone") } }) }.getOrNull()
+        if (camLease == null) { svc.main.post { endWebcam("stopped", "Camera sharing is not allowed now") } }
         svc.holdWake()
         try {
             cm.openCamera(id, object : CameraDevice.StateCallback() {
@@ -505,6 +514,7 @@ class VideoManager(private val svc: BridgeService) {
         runCatching { camSession?.close() }; camSession = null
         runCatching { camera?.close() }; camera = null
         camStream?.stop(); camStream = null
+        camLease?.let { camLease = null; svc.leases.finish(it) }
         if (wasRunning) svc.send("video.stopped", JSONObject().put("kind", "webcam"))
     }
 

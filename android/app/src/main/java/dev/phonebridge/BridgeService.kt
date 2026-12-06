@@ -51,6 +51,24 @@ class BridgeService : Service() {
     @Volatile private var networkAddrs: Set<String> = emptySet()
     val main = Handler(Looper.getMainLooper())
 
+    /** Every temporary authorization on the phone: files in transit, capture, camera. See LeaseRegistry. */
+    val leases = LeaseRegistry(
+        clock = object : ClockPort { override fun nowMs() = android.os.SystemClock.elapsedRealtime() },
+        session = object : SessionPort {
+            override fun current(): Pair<String, String>? = conn?.takeIf { !it.closed }?.session?.sessionId?.takeIf { connectedTo.isNotEmpty() }?.let { connectedTo to it }
+            override fun closeSession(reason: String) { conn?.endSession(reason) }
+        },
+        policy = object : PolicyPort { override fun denied(capability: String) = PcAccess.mode(this@BridgeService, capability) == PcAccess.Mode.DENY },
+        executor = object : ExecutorPort {
+            private val pool = Executors.newCachedThreadPool()
+            override fun attempt(budgetMs: Long, task: () -> Unit): Boolean {
+                val job = pool.submit(task)
+                return try { job.get(budgetMs, java.util.concurrent.TimeUnit.MILLISECONDS); true } catch (e: Exception) { job.cancel(true); false }
+            }
+        },
+        audit = { event, fields -> PhoneAudit.log(this, event, *fields.map { it.key to it.value }.toTypedArray()) },
+    )
+
     lateinit var calls: Calls
     lateinit var video: VideoManager
     lateinit var screenSync: ScreenSync
@@ -98,7 +116,7 @@ class BridgeService : Service() {
             ACTION_UNPAIR -> worker.execute {
                 // Tell the PC to forget us too, so neither side keeps a dead pairing.
                 PhoneAudit.log(this, "device.unpaired")
-                Transfer.revocations.withdraw()
+                leases.revokeAll("unpaired")
                 main.post { Hotspot.stopLocal() }
                 conn?.let { c -> runCatching { c.send("device.unpair") }; c.endSession("unpaired") }
                 wake()
@@ -113,6 +131,7 @@ class BridgeService : Service() {
         instance = null
         // This is the main thread, where Android refuses network writes: the goodbye leaves from a thread of its own,
         // which is given a moment before the link is closed anyway.
+        leases.revokeAll("service_stopped")
         conn?.let { c ->
             val goodbye = Thread({ c.endSession("app_stopped") }, "pb-goodbye").apply { start() }
             runCatching { goodbye.join(GOODBYE_WAIT_MS) }
@@ -193,6 +212,7 @@ class BridgeService : Service() {
             backoffMs = 2000L
             if (!running) { c.close(); return }   // the service was destroyed while this connection was being set up
             if (!stillPaired(pc)) { c.endSession("repaired"); continue }   // paired anew meanwhile: use the new pairing
+            conn?.session?.sessionId?.let { leases.revokeSession(it, "session_replaced") }   // before the new one can register
             connectedTo = pc.fingerprint
             conn = c
             if (c.session?.pcUsedPrevious == false) Store.retirePreviousPcIdentity(this)
@@ -223,6 +243,7 @@ class BridgeService : Service() {
                     "how" to (if (c.peerEnded) "peer" else "abrupt"))
                 c.close()
                 conn = null
+                c.session?.sessionId?.let { leases.revokeSession(it, "disconnected") }   // nothing it started outlives it
                 Transfer.onLinkLost(c)
                 PcAccess.prompts.cancel()   // nothing asked on this link can still be allowed
                 infoTask?.cancel(false)
@@ -616,7 +637,7 @@ class BridgeService : Service() {
     /** A permission was switched to Deny: what is running under it ends now. */
     fun onWithdrawn(feature: String) {
         worker.execute {
-            val n = if (feature in PcAccess.FILE_FEATURES || feature == "photos") Transfer.revocations.withdraw(feature) else 0
+            val n = leases.revoke(feature, "permission_changed")
             if (n > 0) PhoneAudit.log(this, "access.revoked", "feature" to feature, "transfers" to n)
         }
         if (feature == "screen") main.post { video.stopAll() }
@@ -628,7 +649,7 @@ class BridgeService : Service() {
     fun emergencyDisconnect(by: LocalIntent) {
         if (!Store.setPaused(this, true, by)) return
         PhoneAudit.log(this, "session.disconnect_all")
-        Transfer.pool.execute { Transfer.revocations.withdraw() }
+        Transfer.pool.execute { leases.revokeAll("lockdown") }
         main.post { Hotspot.stopLocal() }
         worker.execute { conn?.endSession("emergency") }
         wake()
@@ -682,6 +703,7 @@ class BridgeService : Service() {
                 ) { key -> SecureSession.verifyRotation(key, pc.fingerprint, newPub, p.optString("sig"), counter) }
                 if (outcome == RotationRule.APPLY) {
                     Store.setPcIdentity(this, newPub, counter)
+                    leases.revokeDevice(connectedTo, "identity_rotated")
                     PhoneAudit.log(this, "identity.rotated", "who" to "pc", "new_fp" to SecureSession.fingerprint(newPub))
                     notifyKeyChange("Your PC has a new identity key. The change was signed by the key it had before.")
                 }
@@ -695,6 +717,7 @@ class BridgeService : Service() {
                 Store.pendingIdentity(this)?.takeIf { it.pubB64 == newPub }?.let { accepted ->
                     pendingIdentity.acknowledged({ it.pubB64 == newPub }) { }
                     Store.setIdentity(this, accepted)
+                    leases.revokeDevice(connectedTo, "identity_rotated")
                     PhoneAudit.log(this, "identity.rotated", "who" to "phone", "new_fp" to SecureSession.fingerprint(accepted.pubB64))
                     notifyKeyChange("This phone's identity key was changed and the PC accepted it.")
                 }
