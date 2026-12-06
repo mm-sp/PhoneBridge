@@ -130,6 +130,19 @@ def _keystore():
     return keystore.for_config_dir(DEVICES_DIR.parent)
 
 
+def _stored_permissions(obj: dict) -> dict:
+    """The owner's saved choices. One that cannot be read is a refusal, never the default (which may be "allow"):
+    that holds for a single bad value and for a record whose whole list is not a mapping."""
+    from .security import permissions as perms
+
+    if "permissions" not in obj:
+        return {}
+    stored = obj["permissions"]
+    if not isinstance(stored, dict):
+        return {feature: perms.DENY for feature in perms.FEATURES if feature not in PC_CAPS}
+    return {k: v if v in perms.MODES else perms.DENY for k, v in stored.items() if isinstance(k, str)}
+
+
 def _clipboard_split(stored: dict) -> dict:
     """"clipboard" used to cover both directions: whoever switched it off must not find the PC sending again."""
     if stored.get("clipboard") == "deny":
@@ -325,8 +338,7 @@ class PairedDevice:
             pc_pub_acked=obj.get("pc_pub_acked"),
             phone_rotations=int(obj.get("phone_rotations") or 0),
             pc_rotations=int(obj.get("pc_rotations") or 0),
-            permissions=_clipboard_split(
-                {k: v for k, v in (obj.get("permissions") or {}).items() if v in ("allow", "deny", "ask")}),
+            permissions=_clipboard_split(_stored_permissions(obj)),
             bt_addr=obj.get("bt_addr"),
             last_lan_ip=obj.get("last_lan_ip"),
             last_lan_port=obj.get("last_lan_port"),
