@@ -10,7 +10,7 @@ the code with it without copying it:
   have evidence mapped, or be marked external (needs a person or a device), and every mapped file must exist.
 * Every test name the plan requires must exist in `linux/tests`. A name that does not is listed (gate number and
   identifier only) and the run exits 1.
-* Without the plan the comparison is **not run** and the exit status is 3, never 0. `--schema-only` checks just the
-  mapping and exits 0 when it is consistent.
+* Without the plan the comparison is **not run**; the script says so and checks only the mapping (exit 0 if consistent,
+  so the strict suite can include it; with `--require-plan` it exits 3 instead). That is not a pass of gate 21.
 
-Exit 0 therefore means: the plan was supplied, every gate is mapped, and every test it names exists.
+Gate 21 passes only when the run **with the plan** exits 0: every gate mapped and every test name it requires present.

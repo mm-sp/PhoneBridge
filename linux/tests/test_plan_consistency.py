@@ -9,8 +9,9 @@ What is read from it: the identifiers of the gates (GATE-nn) and, per gate, the 
 What is checked: every such test name is defined by a test in this repository, and every gate has automated evidence
 mapped in tests/plan_gates.json (this repository's own words: gate number, a title, the test files that carry it).
 What is printed: gate numbers and test identifiers only, never the plan's sentences. Exit 0 only if nothing is missing.
-Without the plan the comparison is NOT RUN and the exit status is 3 (never 0): only the repository's own schema is
-checked. `--schema-only` runs just that part and exits 0 if it is consistent. Exit 1: something required is missing.
+Without the plan the comparison is NOT RUN and says so: only the repository's own schema is checked (exit 0 if it is
+consistent, so the strict suite, which has no plan, can run it; with `--require-plan` the same situation exits 3).
+That exit 0 is NOT a pass of gate 21. Exit 1: something required is missing.
 """
 import os.path as _p, sys as _s; _s.path.insert(0, _p.dirname(_p.abspath(__file__))); import _home  # noqa: E401,E402,F401  (first: isolates HOME)
 import json
@@ -50,7 +51,7 @@ plan_path = os.environ.get("PHONEBRIDGE_PRIVATE_PLAN")
 print("the plan")
 if not plan_path or not Path(plan_path).is_file():
     print("  NOT RUN  the private plan was not supplied (PHONEBRIDGE_PRIVATE_PLAN): the comparison is not made")
-    sys.exit(1 if problems else 3)
+    sys.exit(3 if "--require-plan" in sys.argv and not problems else (1 if problems else 0))   # the strict suite runs this without the plan
 plan = Path(plan_path).read_text(encoding="utf-8", errors="replace")
 rows = {int(m.group(1)): m.group(0) for m in re.finditer(r"^\| GATE-(\d{2}) \|.*$", plan, re.M)}
 say(f"the plan has {schema['count']} gates, as the schema does", sorted(rows) == list(range(1, schema["count"] + 1)))
