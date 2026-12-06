@@ -35,7 +35,7 @@ check("the password is written into a message in one place only, behind the poli
       and "HotspotPolicy.mayShare(" in hotspot)
 check("an unknown action sends no state", "else -> svc.send(\"hotspot.state\", state(svc))" not in hotspot
       and '"unsupported_action"' in hotspot)
-check("starting asks every time", '"hotspot" -> ' not in access and '"sms_send", "call_dial", "hotspot"' in access)
+check("starting asks every time", '"hotspot" -> ' not in access and '"sms_send", "call_dial", "hotspot"' in (K.ANDROID_SRC / "PermissionRegistry.kt").read_text())
 check("Deny, \"Disconnect now\" and unpairing stop the hotspot", service.count("Hotspot.stopLocal()") >= 3)
 print(f"{PASS} passed, {FAIL} failed")
 sys.exit(1 if FAIL else 0)

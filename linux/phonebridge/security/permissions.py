@@ -10,6 +10,7 @@ connection; the answer lasts for that connection only. With no prompt available,
 """
 from __future__ import annotations
 
+from . import registry
 from .capabilities import MAX_SESSION_SECONDS, PC_CAPS, PERSISTABLE
 
 ALLOW, DENY, ASK = "allow", "deny", "ask"
@@ -39,40 +40,22 @@ FEATURES |= {cap: name for cap, (name, _) in PC_CAPS.items()}
 # transport leaves pc.* messages to PcControl.
 ALL_PC = "remote_control"
 
-# Message types that need no permission (connection housekeeping and status the user must always see).
-EXEMPT = {"ping", "pong", "device.info", "device.unpair", "error", "load.progress", "file.accept", "file.reject", "file.cancel", "identity.rotate", "identity.rotated", "session.end",
-          "file.saved", "relay.config", "relay.status", "hotspot.state", "screen.state", "volume.state", "permission.denied"}
+# Which message needs which feature is listed once, in protocol/permissions.json (registry.py is made from it).
+EXEMPT = registry.EXEMPT
 
 
 def feature_for(msg_type: str, payload: dict | None = None) -> str | None:
-    """The feature a phone->PC message belongs to, or None if it is exempt/unknown (unknown types have no
-    handler registered, so they do nothing anyway)."""
-    if msg_type in EXEMPT:
+    """The feature a phone->PC message belongs to, or None if it needs none or has no rule at all (see has_rule)."""
+    if msg_type in EXEMPT and msg_type not in ("sync.command", "sync.ack"):
         return None
-    if msg_type in ("file.offer", "file.chunk", "files.list_result"):
-        return "photos" if (payload or {}).get("photo_id") else "files"
-    if msg_type.startswith(("photo.", "photos.")):
+    if msg_type in registry.PHOTO_MESSAGES and (payload or {}).get("photo_id"):
         return "photos"
-    if msg_type.startswith(("notification.", "notifications.")):
-        return "notifications"
-    if msg_type.startswith(("sms.", "mms.")):
-        return "sms"
-    if msg_type.startswith(("call.", "calls.", "contacts.")):
-        return "calls"
-    if msg_type == "clipboard.update":
-        return "clipboard"
-    if msg_type.startswith(("video.", "mirror.", "webcam.", "sync.")):   # sync.* = screen-sync session commands
-        return "screen"
-    if msg_type.startswith(("pc.", "pcfiles.")):
-        return "remote_control"
-    if msg_type.startswith("apps."):
-        return "apps"
-    return None
+    return registry.MESSAGES.get(msg_type)
 
 
 def has_rule(msg_type: str) -> bool:
     """False for a type that nothing here covers: it is refused, whether or not something would handle it."""
-    return msg_type in EXEMPT or feature_for(msg_type) is not None
+    return msg_type in registry.EXEMPT or msg_type in registry.MESSAGES
 
 
 def mode_of(device, feature: str) -> str:

@@ -5,6 +5,7 @@ Needs a display: `xvfb-run -a python3 tests/test_phone_refusals_ui.py`"""
 import os.path as _p, sys as _s; _s.path.insert(0, _p.dirname(_p.abspath(__file__))); import _home  # noqa: E401,E402,F401  (first: isolates HOME)
 import os
 import shutil
+import json
 import sys
 import tempfile
 from pathlib import Path
@@ -489,8 +490,8 @@ from pathlib import Path
 
 from phonebridge.ui.main_window import PHONE_PERMISSIONS
 
-kotlin = (Path(__file__).resolve().parents[2] / "android/app/src/main/java/dev/phonebridge/PcAccess.kt").read_text()
-features = re.findall(r'"([a-z_]+)" to "', kotlin.split("val FEATURES = linkedMapOf(")[1].split("\n    )")[0])
+features = [p[0] for p in json.loads((Path(__file__).resolve().parents[2] / "protocol/permissions.json").read_text())
+            ["phone"]["permissions"]]
 check("the phone's feature list was read", len(features) >= 17 and "files_download" in features)
 check("the PC has a readable name for every phone permission", not [f for f in features if f not in PHONE_PERMISSIONS])
 server.linked = True

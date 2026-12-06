@@ -19,67 +19,25 @@ import java.util.concurrent.TimeUnit
 object PcAccess {
     enum class Mode { ALLOW, ASK, DENY }
 
-    val FEATURES = linkedMapOf(
-        "files_browse" to "Files: list them", "files_download" to "Files: copy them to the PC",
-        "files_upload" to "Files: save files from the PC", "photos" to "Photos and videos", "notifications" to "Notifications",
-        "notification_actions" to "Notification buttons and replies",
-        "device_status" to "Phone status: model, battery, network state, screen and volume",
-        "device_info" to "Device details: network names, storage, memory (shared only when set to Allow)",
-        "sms" to "Messages (read)", "sms_send" to "Sending messages", "calls" to "Calls and contacts",
-        "call_dial" to "Placing calls", "clipboard" to "Clipboard sync",
-        "screen" to "Screen mirroring and camera", "remote_control" to "Remote control of this phone", "apps" to "Apps",
-        "hotspot" to "Hotspot: start it and give the PC its password",
-        "screen_sync" to "Screen sync: open PhoneBridge and dim or turn off the display (a PC you trust for USB debugging can still do that itself)",
-    )
+    val FEATURES = PermissionRegistry.LABELS
 
     /** The three parts of what was one "Files" permission until 1.5.0 (stored as "files"). */
     val FILE_FEATURES = listOf("files_browse", "files_download", "files_upload")
 
     /** Sensitive features ask by default; the rest keep working as before. */
-    private val DEFAULTS = mapOf("sms" to Mode.ASK, "sms_send" to Mode.ASK, "calls" to Mode.ASK, "call_dial" to Mode.ASK,
-        "remote_control" to Mode.ASK, "hotspot" to Mode.ASK, "files_browse" to Mode.ASK, "files_download" to Mode.ASK,
-        "files_upload" to Mode.ASK, "photos" to Mode.ASK, "screen" to Mode.ASK, "apps" to Mode.ASK,
-        "clipboard" to Mode.ASK, "notification_actions" to Mode.ASK, "device_status" to Mode.ASK, "device_info" to Mode.DENY, "notifications" to Mode.ASK,
-        "screen_sync" to Mode.ASK)
+    private val DEFAULTS get() = PermissionRegistry.DEFAULTS
 
     /** Features where "Ask" means ask for EVERY request (with what is being requested), not once per connection:
      *  sending a message or placing a call costs money and can't be undone, and a yes for one file is not a yes for
      *  the next. */
-    val ASK_EVERY_TIME = setOf("sms_send", "call_dial", "hotspot", "files_download", "files_upload")
+    val ASK_EVERY_TIME = PermissionRegistry.ASK_EVERY_TIME
 
-    /** PC->phone messages that need no permission: housekeeping, replies to what this phone asked, stopping, and
-     *  `relay.config`, which is only a proposal the owner has to approve. A type that is neither here nor mapped by
-     *  [featureFor] has no rule and is refused. */
-    val EXEMPT = setOf("ping", "pong", "session.end", "link.disconnect", "identity.rotate", "identity.rotated",
-        "permission.denied", "file.accept", "file.reject", "file.cancel", "file.done", "relay.config",
-        "mirror.stop", "webcam.stop", "sync.command", "sync.ack", "pc.clipboard", "pc.permissions", "pc.screen_frame") +
-        PanelCatalog.TAB_REPLIES
+    /** Which permission a PC->phone message needs; null if it needs none, or has no rule at all (see [hasRule]).
+     *  Both come from protocol/permissions.json. */
+    fun featureFor(type: String): String? = PermissionRegistry.MESSAGES[type]
 
-    fun hasRule(type: String) = type in EXEMPT || featureFor(type) != null
-
-    /** Which feature a PC->phone message belongs to (null = housekeeping or a reply, needs no permission). */
-    fun featureFor(type: String): String? = when {
-        type == "device.info_request" -> "device_status"
-        type == "files.list" -> "files_browse"
-        type == "files.get" -> "files_download"
-        type == "file.offer" -> "files_upload"
-        type.startsWith("photos.") -> "photos"
-        type == "notifications.sync" -> "notifications"
-        type == "notification.action" -> "notification_actions"
-        type == "sms.send" || type == "sms.send_mms" -> "sms_send"
-        type.startsWith("sms.") -> "sms"
-        type == "call.dial" -> "call_dial"
-        type == "calls.history_request" || type == "contacts.list_request" || type == "call.action" -> "calls"
-        type == "clipboard.update" -> "clipboard"
-        // Stopping a stream only takes access away, so it is never blocked and never prompts.
-        type == "mirror.stop" || type == "webcam.stop" -> null
-        type == "hotspot.request" -> "hotspot"
-        type == "mirror.start" || type.startsWith("webcam.") -> "screen"
-        type == "mirror.input" || type == "screen.state_request" ||
-            type in setOf("wake", "unlock", "lock", "volume_up", "volume_down", "volume_mute", "copy") -> "remote_control"
-        type.startsWith("apps.") -> "apps"
-        else -> null
-    }
+    /** False for a type the registry does not list: it is refused. */
+    fun hasRule(type: String) = type in PermissionRegistry.EXEMPT || type in PermissionRegistry.MESSAGES
 
     /** The permission covering message and call data this phone sends the PC, by itself or in answer (null: not covered
      *  here; notifications and the clipboard have their own checks). `sms.sent` is not listed: after a text the PC sent it
@@ -97,7 +55,7 @@ object PcAccess {
         mode == Mode.ALLOW || (mode == Mode.ASK && if (needsYes) answer == true else answer != false)
 
     /** Shared only after a yes: for these, a question nobody has answered sends nothing. */
-    val NEEDS_YES = setOf("device_status", "sms", "calls", "clipboard", "notifications")
+    val NEEDS_YES = PermissionRegistry.NEEDS_YES
 
     /** Whether the PC may act on a notification: only on one it was actually sent and that may still be shared; replying
      *  or pressing its buttons only if those were sent too (they aren't when its text is hidden). */

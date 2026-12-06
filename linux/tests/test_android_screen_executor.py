@@ -17,7 +17,7 @@ lines = result.stdout.splitlines() if result else []
 print("\n".join(lines) if lines else (result or built).stderr[-1500:])
 sync = (K.ANDROID_SRC / "ScreenSync.kt").read_text()
 only = ("executor.execute(c)" in sync and "PcAccess.mode" not in sync.split("private val ports")[0]
-        and '"screen_sync" to Mode.ASK' in (K.ANDROID_SRC / "PcAccess.kt").read_text())
+        and '"screen_sync" to PcAccess.Mode.ASK' in (K.ANDROID_SRC / "PermissionRegistry.kt").read_text())
 print(("  ok " if only else "  FAIL ") + " the phone runs commands through it, and the permission asks by default")
 passed = sum(line.startswith("  ok") for line in lines) + only
 failed = sum(line.startswith("  FAIL") for line in lines) + (not only) + (not lines)
