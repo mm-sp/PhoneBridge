@@ -225,7 +225,8 @@ def migrate_stored_grants() -> list[tuple[str, list[str]]]:
     for path in DEVICES_DIR.glob("*.json") if DEVICES_DIR.exists() else []:
         try:
             obj = json.loads(path.read_text())
-            dropped = sorted(c for c in obj["pc_grants"] if c in MAX_SESSION_SECONDS)
+            grants = obj.get("pc_grants")   # a record from 1.4.0 has none
+            dropped = sorted(c for c in grants if c in MAX_SESSION_SECONDS) if isinstance(grants, dict) else []
             fingerprint = obj["fingerprint"]
             outdated = obj.get("perm_schema") is None
         except (OSError, ValueError, KeyError, TypeError, AttributeError):

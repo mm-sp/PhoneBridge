@@ -63,6 +63,16 @@ saved = json.loads(path.read_text())
 check("startup rewrites an old record with every feature written out",
       saved["perm_schema"] == 2 and set(saved["permissions"]) == set(PLAIN))
 check("an old videos refusal now refuses photos", saved["permissions"]["photos"] == "deny")
+real = {k: v for k, v in original.items() if k not in ("pc_grants", "perm_schema")}   # what 1.4.0 itself wrote
+real.pop("pc_grants", None)
+path.with_name("beef.json.v1.bak").unlink(missing_ok=True)
+path.write_text(json.dumps(real))
+pairing.migrate_stored_grants()
+check("a record exactly as 1.4.0 wrote it (no pc_grants key) is migrated at startup too",
+      json.loads(path.read_text()).get("perm_schema") == 2)
+path.write_text(json.dumps(original))
+backup.unlink(missing_ok=True)
+pairing.migrate_stored_grants()
 check("the record as it was is kept, readable by its owner only, without any key",
       json.loads(backup.read_text())["permissions"] == original["permissions"]
       and "session_key" not in backup.read_text() and backup.stat().st_mode & 0o777 == 0o600)
