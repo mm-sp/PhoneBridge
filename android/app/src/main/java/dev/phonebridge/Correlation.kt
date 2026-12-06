@@ -10,6 +10,7 @@ import java.security.SecureRandom
 class Correlation(private val clock: () -> Long = { System.nanoTime() / 1_000_000 }) {
     private val out = LinkedHashMap<String, Pair<String, Long>>()   // id -> (request type, expiry in ms)
     private val seen = LinkedHashSet<String>()                      // request ids the PC has used on this connection
+    private val answered = LinkedHashSet<String>()                  // ids already answered: a second copy is a duplicate
 
     /** The `req` for a message about to be sent, or null if it expects no reply. */
     @Synchronized
@@ -30,6 +31,14 @@ class Correlation(private val clock: () -> Long = { System.nanoTime() / 1_000_00
         return entry.second > clock() && type in REQUESTS.getValue(entry.first)
     }
 
+    /** Drops what still waits for an answer to these requests (their permission was revoked). A later reply is unsolicited. */
+    @Synchronized
+    fun forget(requestTypes: Set<String>): Int {
+        val gone = out.filterValues { it.first in requestTypes }.keys.toList()
+        gone.forEach { out.remove(it) }
+        return gone.size
+    }
+
     /** Null if the message may be handled, else why not. [req] and [re] are empty strings or null when absent. */
     @Synchronized
     fun incoming(type: String, req: String?, re: String?): String? {
@@ -40,10 +49,12 @@ class Correlation(private val clock: () -> Long = { System.nanoTime() / 1_000_00
             seen.add(req)
         }
         if (re == null) return if (type in ONLY_REPLIES) "unsolicited" else null
-        val entry = out[re] ?: return "unsolicited"
+        val entry = out[re] ?: return if (re in answered) "duplicate" else "unsolicited"
         if (entry.second <= clock()) { out.remove(re); return "expired" }
         if (type !in REQUESTS.getValue(entry.first) && type !in REFUSALS) return "mismatch"
         out.remove(re)
+        if (answered.size >= MAX_SEEN) answered.remove(answered.first())
+        answered.add(re)
         return null
     }
 

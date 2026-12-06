@@ -332,6 +332,7 @@ class ControlChannelServer:
         self.port = port
         self._handlers: dict[str, list[Handler]] = {}
         self._connections: dict[str, DeviceConnection] = {}
+        perms.on_change.append(self._forget_waiting)
         self._video_sinks: dict[str, VideoSink] = {}
         self._video_proven: dict[str, dict] = {}
         self._video_writers: dict[str, set] = {}   # open TCP video connections, so revocation can close them
@@ -639,6 +640,14 @@ class ControlChannelServer:
 
     def on(self, type_: str, handler: Handler) -> None:
         self._handlers.setdefault(type_, []).append(handler)
+
+    def _forget_waiting(self, device, feature: str, mode: str) -> None:
+        """A permission was taken away or put back to Ask: what this PC still waits for under it is no longer wanted, and an
+        answer that turns up later (even once it is allowed again) is unsolicited."""
+        types = correlation.FEATURE_REQUESTS.get(feature)
+        conn = self._connections.get(device.fingerprint)
+        if types and mode != perms.ALLOW and conn is not None:
+            conn.correlator.forget(types)
 
     def on_connection_change(self, listener: ConnectionListener) -> None:
         """listener(conn, connected) runs on the net thread when a phone (dis)connects."""

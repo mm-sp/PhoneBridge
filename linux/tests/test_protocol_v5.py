@@ -85,7 +85,7 @@ def unit():
     check("nor one answering an id nobody sent", c.incoming("files.list_result", {}, None, "A" * 22) == "unsolicited")
     check("nor the wrong type for that id", c.incoming("apps.list", {}, None, rid) == "mismatch")
     check("the answer is taken", c.incoming("files.list_result", {}, None, rid) is None)
-    check("once", c.incoming("files.list_result", {}, None, rid) == "unsolicited")
+    check("once: the second copy is a duplicate", c.incoming("files.list_result", {}, None, rid) == "duplicate")
     rid = c.outgoing("files.get")
     check("a file claiming to be asked for needs the id", c.incoming("file.offer", {"source_path": "a"}, None, None) == "unsolicited")
     check("a file the phone's owner sends needs none", c.incoming("file.offer", {"filename": "a"}, None, None) is None)
@@ -170,8 +170,9 @@ async def live():
     await phone_send(4, "files.list_result", {"path": "", "entries": []}, re=rid)
     await asyncio.sleep(0.4)
     check("only the real answer reaches the app, once", [e.re for e in seen] == [rid])
-    check("…and the others are recorded", sum(m.get("feature") == "protocol" and m.get("reason") == "unsolicited"
-                                              for _e, m in audit) == 3)
+    check("…and the others are recorded (two unsolicited, one duplicate)",
+          sorted(m.get("reason") for _e, m in audit if m.get("feature") == "protocol" and m.get("reason") in ("unsolicited", "duplicate"))
+          == ["duplicate", "unsolicited", "unsolicited"])
     await phone_send(4, "files.list_result", {})
     check("a replayed sequence number ends the session",
           await asyncio.wait_for(reader.read(), 5) is not None and FP not in server._connections)
@@ -188,7 +189,7 @@ def kotlin():
         run = K.run(tc, out, "CorrelationHarnessKt", []) if built.ok else None
         got = dict(line.split(" ", 1) for line in (run.stdout if run else "").splitlines() if " " in line)
     expect = {"NOT_A_REQUEST": "null", "ID_SHAPE": "true", "UNSOLICITED": "unsolicited", "UNKNOWN_RE": "unsolicited",
-              "MISMATCH": "mismatch", "ACCEPTED": "null", "REPEATED": "unsolicited", "EXPIRED": "expired",
+              "MISMATCH": "mismatch", "ACCEPTED": "null", "REPEATED": "duplicate", "EXPIRED": "expired",
               "ANSWERS": "true false false", "PUSH": "null", "REQ_TWICE": "null duplicate", "REQ_BAD": "invalid",
               "OTHER_CONNECTION": "unsolicited"}
     for name, value in expect.items():
