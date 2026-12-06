@@ -42,7 +42,7 @@ loaded = pairing.PairedDevice.load("c" * 16)
 check("a Deny carries over to the new pairing", P.mode_of(loaded, "clipboard") == P.DENY)
 check("the other clipboard direction stays as it was set", P.mode_of(loaded, "clipboard_out") == P.ALLOW)
 check("an Ask carries over", P.mode_of(loaded, "files") == P.ASK)
-check("an Allow is not copied (it is the default anyway)", "sms" not in loaded.permissions)
+check("an Allow is not copied (it is the default anyway)", "sms" not in new.permissions)
 check("no PC permission is carried", P.mode_of(loaded, "pc.files") == P.DENY and not loaded.pc_grants)
 check("another phone's choices don't leak in", P.mode_of(loaded, "calls") == P.ALLOW)
 loaded.identity_pub = "phone-key"

@@ -130,17 +130,49 @@ def _keystore():
     return keystore.for_config_dir(DEVICES_DIR.parent)
 
 
+# Version of the saved permission record. 2: every feature is written out, so no reader has to guess a default.
+PERM_SCHEMA = 2
+
+
 def _stored_permissions(obj: dict) -> dict:
-    """The owner's saved choices. One that cannot be read is a refusal, never the default (which may be "allow"):
-    that holds for a single bad value and for a record whose whole list is not a mapping."""
+    """The owner's saved choices. What cannot be read is a refusal, never the default (which may be "allow"): a bad
+    value, a list that is not a mapping, a current record that lost it, or a record of a version not known here."""
     from .security import permissions as perms
 
-    if "permissions" not in obj:
-        return {}
-    stored = obj["permissions"]
-    if not isinstance(stored, dict):
+    schema = obj.get("perm_schema")
+    stored = obj.get("permissions", {} if schema is None else None)
+    if schema not in (None, PERM_SCHEMA) or not isinstance(stored, dict):
         return {feature: perms.DENY for feature in perms.FEATURES if feature not in PC_CAPS}
-    return {k: v if v in perms.MODES else perms.DENY for k, v in stored.items() if isinstance(k, str)}
+    kept = {k: v if v in perms.MODES else perms.DENY for k, v in stored.items() if isinstance(k, str)}
+    if schema is None and kept.get("videos") == perms.DENY:   # "videos" never did anything: its refusal means photos
+        kept["photos"] = perms.DENY
+    return kept
+
+
+def _explicit(chosen: dict) -> dict:
+    """`chosen` with every feature it does not name written out at the current default. An older version reading the
+    record then finds a value for each, instead of falling back to its own more generous defaults."""
+    from .security import permissions as perms
+
+    return {f: perms.DEFAULTS[f] for f in perms.FEATURES if f not in PC_CAPS} | chosen
+
+
+def _keep_original(path) -> None:
+    """Keeps the record as it was before the first rewrite in the current form (<name>.json.v1.bak, never removed)."""
+    backup = path.with_name(path.name + ".v1.bak")
+    if backup.exists():
+        return
+    try:
+        old = json.loads(path.read_text())
+        if old.get("perm_schema") is not None:
+            return
+        old.pop("session_key", None)   # very old records held the key; no copy of that is made
+    except (OSError, ValueError, AttributeError):
+        return
+    tmp = path.with_name(path.name + f".bak.{os.getpid()}.tmp")
+    with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as fh:
+        json.dump(old, fh, indent=2)
+    os.replace(tmp, backup)
 
 
 def _clipboard_split(stored: dict) -> dict:
@@ -195,9 +227,10 @@ def migrate_stored_grants() -> list[tuple[str, list[str]]]:
             obj = json.loads(path.read_text())
             dropped = sorted(c for c in obj["pc_grants"] if c in MAX_SESSION_SECONDS)
             fingerprint = obj["fingerprint"]
-        except (OSError, ValueError, KeyError, TypeError):
+            outdated = obj.get("perm_schema") is None
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
             continue
-        if dropped and PairedDevice.mutate(fingerprint, lambda d: None) is not None:
+        if (dropped or outdated) and PairedDevice.mutate(fingerprint, lambda d: None) is not None and dropped:
             done.append((fingerprint, dropped))
     return done
 
@@ -250,6 +283,7 @@ class PairedDevice:
         DEVICES_DIR.chmod(0o700)
         DEVICES_DIR.parent.chmod(0o700)
         path = DEVICES_DIR / f"{self.fingerprint}.json"
+        _keep_original(path)
         tmp = path.with_name(path.name + f".{os.getpid()}.{threading.get_ident()}.tmp")
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)   # 0600 from creation, not chmod afterwards
         with os.fdopen(fd, "w") as fh:
@@ -274,7 +308,8 @@ class PairedDevice:
                     "pc_pub_acked": self.pc_pub_acked,
                     "phone_rotations": self.phone_rotations,
                     "pc_rotations": self.pc_rotations,
-                    "permissions": self.permissions,
+                    "perm_schema": PERM_SCHEMA,
+                    "permissions": _explicit(_clipboard_split(dict(self.permissions))),
                 },
                 indent=2,
             ))
@@ -338,7 +373,7 @@ class PairedDevice:
             pc_pub_acked=obj.get("pc_pub_acked"),
             phone_rotations=int(obj.get("phone_rotations") or 0),
             pc_rotations=int(obj.get("pc_rotations") or 0),
-            permissions=_clipboard_split(_stored_permissions(obj)),
+            permissions=_explicit(_clipboard_split(_stored_permissions(obj))),
             bt_addr=obj.get("bt_addr"),
             last_lan_ip=obj.get("last_lan_ip"),
             last_lan_port=obj.get("last_lan_port"),

@@ -1,6 +1,7 @@
 # Changelog
 
 ## 1.5.0 - unreleased
+- **Changed (PC):** saved phone permissions now name every feature, so going back to an older version cannot fall back to a more generous default. The record as it was is kept next to it (`<phone>.json.v1.bak`). A value or record that cannot be read refuses instead of allowing.
 - **New (phone app):** after pairing, and once after upgrading, "What may this PC do with your phone?" explains each permission. Nothing changes unless you press Save.
 - **Changed, security (phone app):** notifications and the clipboard are no longer sent until you turn them on, notification access asks, and saved settings are made explicit once without widening any of them.
 - **Changed, security (phone app):** new permission "Screen sync" (Ask by default). Before, a paired PC could open PhoneBridge on the phone and dim its display without any permission.
