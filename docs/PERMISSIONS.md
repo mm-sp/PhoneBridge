@@ -38,3 +38,8 @@ short and end with the connection.
 **Screen sync** (phone, Ask by default): needed before the PC's sync commands may open PhoneBridge on the phone,
 start mirroring that way, dim the display or record it as off, or draw the mirroring probe. Stopping, and turning the
 display back on, never need it.
+
+**Choices after pairing and upgrade.** The phone shows every permission with what it allows. A new install shares
+nothing until chosen: both sharing switches are off and nothing is "Always". On upgrade, what you had chosen is kept,
+what you had not becomes "Ask" (device details: Never), and earlier screen-sync settings you had switched off become
+Never. "Basic system details" on the PC stays off until granted, a stricter choice than the plan's table.

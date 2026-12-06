@@ -47,6 +47,7 @@ class MainActivity : Activity() {
     ) + (if (android.os.Build.VERSION.SDK_INT >= 31) arrayOf(Manifest.permission.BLUETOOTH_SCAN) else emptyArray())
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        PcAccess.migrate(this)
         super.onCreate(savedInstanceState)
         window.statusBarColor = Ui.BG
         setContentView(buildShell())
@@ -101,8 +102,24 @@ class MainActivity : Activity() {
             BridgeService.instance?.let { if (!it.isConnected()) it.wake() } ?: BridgeService.start(this)
         }
         refresh()
+        offerPermissionChoices()
         laterPrompts.clear()   // coming back to the app shows a question put off with "Later" again
         promptTicker.run()
+    }
+
+    private var choicesDialog: android.app.Dialog? = null
+    private var choicesOffered = false
+
+    /** Once per run of the app while paired and never saved; "Not now" leaves a reminder in the setup list. */
+    private fun offerPermissionChoices() {
+        if (choicesOffered || Store.load(this) == null || !PcAccess.choicesPending(this)) return
+        choicesOffered = true
+        showPermissionChoices()
+    }
+
+    private fun showPermissionChoices() {
+        if (choicesDialog?.isShowing == true) return
+        choicesDialog = PermissionScreen(this) { refresh() }.show()
     }
 
     override fun onPause() {
@@ -490,6 +507,9 @@ class MainActivity : Activity() {
 
         checklist.removeAllViews()
         todoRows.clear(); doneRows.clear()
+        if (pc != null) offerPermissionChoices()   // just paired
+        if (pc != null) addCheck("What this PC may do with your phone", !PcAccess.choicesPending(this),
+            if (PcAccess.choicesPending(this)) "Not reviewed yet: until then it has to ask" else "Reviewed") { showPermissionChoices() }
         val missingRuntime = runtimePermissions.filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
         addCheck("Messages, calls, contacts, photos, files, camera", missingRuntime.isEmpty(),
             if (missingRuntime.isEmpty()) "All allowed" else "${missingRuntime.size} permission(s) still needed") {

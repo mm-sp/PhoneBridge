@@ -80,6 +80,7 @@ class BridgeService : Service() {
             }
         calls = Calls(this)
         video = VideoManager(this)
+        PcAccess.migrate(this)
         screenSync = ScreenSync(this)
         screenSync.onServiceCreated()   // a kill while the display was off must not leave it dark
         Relay.load(this, Store.load(this)?.fingerprint ?: "")

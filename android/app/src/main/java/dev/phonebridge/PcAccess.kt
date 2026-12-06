@@ -39,7 +39,7 @@ object PcAccess {
     private val DEFAULTS = mapOf("sms" to Mode.ASK, "sms_send" to Mode.ASK, "calls" to Mode.ASK, "call_dial" to Mode.ASK,
         "remote_control" to Mode.ASK, "hotspot" to Mode.ASK, "files_browse" to Mode.ASK, "files_download" to Mode.ASK,
         "files_upload" to Mode.ASK, "photos" to Mode.ASK, "screen" to Mode.ASK, "apps" to Mode.ASK,
-        "clipboard" to Mode.ASK, "notification_actions" to Mode.ASK, "device_status" to Mode.ASK, "device_info" to Mode.DENY,
+        "clipboard" to Mode.ASK, "notification_actions" to Mode.ASK, "device_status" to Mode.ASK, "device_info" to Mode.DENY, "notifications" to Mode.ASK,
         "screen_sync" to Mode.ASK)
 
     /** Features where "Ask" means ask for EVERY request (with what is being requested), not once per connection:
@@ -117,7 +117,7 @@ object PcAccess {
         if (feature == "notification_actions" && chosen("notifications") == Mode.DENY) return Mode.DENY
         // The hotspot was part of remote control until 1.5.0: a Deny there stays a Deny.
         if (feature == "hotspot" && chosen("remote_control") == Mode.DENY) return Mode.DENY
-        return DEFAULTS[feature] ?: Mode.ALLOW
+        return DEFAULTS[feature] ?: Mode.DENY   // a name nothing knows is never allowed
     }
 
     /** What to store when [feature] is set. For a file permission all three are written, and "files" gets the strictest
@@ -130,6 +130,31 @@ object PcAccess {
 
     private fun stored(ctx: Context, feature: String): Mode? =
         prefs(ctx).getString(feature, null)?.let { runCatching { Mode.valueOf(it) }.getOrDefault(Mode.DENY) }
+
+    /** Rewrites older settings into explicit ones, once (see [PermissionSetup.migrate]). */
+    @Synchronized
+    fun migrate(ctx: Context) {
+        val app = ctx.applicationContext
+        val privacy = app.getSharedPreferences("privacy", Context.MODE_PRIVATE)
+        val sync = app.getSharedPreferences("screensync", Context.MODE_PRIVATE)
+        val store = object : PermissionSetup.Store {
+            override fun schema() = prefs(app).getInt("perm_schema", 0)
+            override fun mode(permission: String) = stored(app, permission)?.name
+            // commit(), not apply(): the version mark must not reach the disk before what it vouches for.
+            override fun setMode(permission: String, mode: String) { prefs(app).edit().putString(permission, mode).commit() }
+            override fun push(name: String) = if (privacy.contains(name)) privacy.getBoolean(name, false) else null
+            override fun setPush(name: String, on: Boolean) { privacy.edit().putBoolean(name, on).commit() }
+            override fun setSchema(version: Int) { prefs(app).edit().putInt("perm_schema", version).commit() }
+        }
+        val refused = !sync.getBoolean("auto_app_sync", true) || !sync.getBoolean("auto_screen_off", true) ||
+            sync.getString("smart_mode", null) == "disabled"
+        PermissionSetup.migrate(store, FEATURES.keys.toList(),
+            { feature, chosen -> resolve(feature) { name -> chosen(name)?.let { Mode.valueOf(it) } }.name }, refused)
+    }
+
+    /** True until the owner has saved the choices screen once. */
+    fun choicesPending(ctx: Context) = !prefs(ctx).getBoolean("choices_saved", false)
+    fun setChoicesSaved(ctx: Context) { prefs(ctx).edit().putBoolean("choices_saved", true).apply() }
 
     fun setMode(ctx: Context, feature: String, mode: Mode) {
         val edit = prefs(ctx).edit()

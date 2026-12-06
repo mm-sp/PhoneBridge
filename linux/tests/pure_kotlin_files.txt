@@ -19,4 +19,5 @@ RateLimits.kt
 PromptText.kt
 StepAside.kt
 FrameLimit.kt
+PermissionSetup.kt
 RemoteScreenExecutor.kt

@@ -1,6 +1,8 @@
 # Changelog
 
 ## 1.5.0 - unreleased
+- **New (phone app):** after pairing, and once after upgrading, "What may this PC do with your phone?" explains each permission. Nothing changes unless you press Save.
+- **Changed, security (phone app):** notifications and the clipboard are no longer sent until you turn them on, notification access asks, and saved settings are made explicit once without widening any of them.
 - **Changed, security (phone app):** new permission "Screen sync" (Ask by default). Before, a paired PC could open PhoneBridge on the phone and dim its display without any permission.
 - **Changed, security (relay server):** the relay serves only your own pairings. Run `--list-rooms` on the PC and start the relay with `--allow-file` (or `--open` on a private network); it no longer starts without one of the two. Before, anyone could make a key and fill the relay.
 - Revoking a phone also deletes uploads it had left unfinished.

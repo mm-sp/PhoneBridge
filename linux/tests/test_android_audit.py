@@ -57,7 +57,7 @@ def main():
     stdlib = jars("kotlin-stdlib-2*.jar")[0]
     run_cp = f"{stdlib}:{bc[-1]}:{js[-1]}"
     with tempfile.TemporaryDirectory() as tmp:
-        srcs = [str(ANDROID / n) for n in ("PhoneAudit.kt", "PcAccess.kt", "PromptText.kt", "PendingPrompts.kt", "SecureSession.kt", "Crypto.kt", "Privacy.kt", "RelayAuth.kt", "PanelCatalog.kt")]
+        srcs = [str(ANDROID / n) for n in ("PhoneAudit.kt", "PcAccess.kt", "PromptText.kt", "PendingPrompts.kt", "SecureSession.kt", "Crypto.kt", "Privacy.kt", "RelayAuth.kt", "PanelCatalog.kt", "PermissionSetup.kt")]
         # PhoneAudit/PcAccess reference Store and BridgeService; v4/Stubs.kt stands in for them (never called here).
         r = subprocess.run([java, "-cp", kcp, "org.jetbrains.kotlin.cli.jvm.K2JVMCompiler", "-no-stdlib", "-no-reflect",
                             "-cp", f"{run_cp}:{sdk[-1]}", "-d", f"{tmp}/out", *srcs, str(HERE / "v4/Stubs.kt"),
