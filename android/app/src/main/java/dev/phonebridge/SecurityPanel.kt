@@ -100,9 +100,10 @@ class SecurityPanel(act: Activity) : PcPanel(act) {
                 c.addView(text("Last try through the relay: $it", 12f, color = Ui.WARN))
             }
             c.addView(Ui.button(act, "Remove remote access", Ui.Kind.DANGER) {
-                Relay.remove(act)
-                BridgeService.instance?.onRemoteAccessChanged("removed")
-                render()
+                Ui.localClick(act) { by ->
+                    if (Relay.removeByOwner(act, by)) BridgeService.instance?.onRemoteAccessChanged("removed")
+                    render()
+                }
             })
         }
         list.addView(c)
@@ -112,8 +113,8 @@ class SecurityPanel(act: Activity) : PcPanel(act) {
         ask.addView(text("${proposal.host}:${proposal.port}", 14f))
         ask.addView(text("When away, this phone would connect to it, and it would see the phone's network address. " +
             "Allow only a relay you or someone you trust runs.", 12f, color = Ui.MUTED))
-        fun decide(allowPrivate: Boolean) {
-            if (approval.approve(proposal, allowPrivate)) BridgeService.instance?.onRemoteAccessChanged("approved")
+        fun decide(allowPrivate: Boolean) = Ui.localClick(act) { by ->
+            if (Relay.approve(act, proposal, allowPrivate, by)) BridgeService.instance?.onRemoteAccessChanged("approved")
             else toast("The proposal changed. Check it again.")
             render()
         }
@@ -204,7 +205,7 @@ class SecurityPanel(act: Activity) : PcPanel(act) {
         emergency.addView(text("Ends the session now and keeps this phone off the PC until you tap Connect on the Home tab.", 12f, color = Ui.MUTED))
         val r = row()
         r.addView(Ui.button(act, "DISCONNECT NOW", Ui.Kind.DANGER) {
-            BridgeService.instance?.emergencyDisconnect(); toast("Disconnected"); render()
+            Ui.localClick(act) { by -> BridgeService.instance?.emergencyDisconnect(by); toast("Disconnected"); render() }
         }.apply { layoutParams = LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(6) } })
         r.addView(button("Rotate identity key") {
             toast(if (BridgeService.instance?.rotateIdentity() == true) "New identity key sent to the PC" else "Not connected")
@@ -227,13 +228,15 @@ class SecurityPanel(act: Activity) : PcPanel(act) {
             for (m in PcAccess.Mode.values()) {
                 val b = Ui.button(act, m.name.lowercase().replaceFirstChar { it.uppercase() },
                     if (m == current) Ui.Kind.PRIMARY else Ui.Kind.SECONDARY) {
-                    PcAccess.setMode(act, feature, m)
+                    Ui.localClick(act) { by ->
+                    if (!PcAccess.setMode(act, feature, m, by)) return@localClick
                     // Switching it off also ends a screen or camera stream that is already running.
                     if (feature == "screen" && m == PcAccess.Mode.DENY) BridgeService.instance?.video?.let {
                         it.endWebcam("stopped", "Camera and screen sharing were switched off for the PC on the phone")
                         it.stopAll()
                     }
                     render()
+                    }
                 }
                 b.layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(6); topMargin = dp(6) }
                 modes.addView(b)

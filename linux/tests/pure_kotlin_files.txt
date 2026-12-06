@@ -20,4 +20,6 @@ PromptText.kt
 StepAside.kt
 FrameLimit.kt
 PermissionSetup.kt
+LocalIntent.kt
+LeaseRegistry.kt
 RemoteScreenExecutor.kt

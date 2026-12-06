@@ -43,18 +43,22 @@ class PermissionScreen(private val act: Activity, private val done: () -> Unit) 
             list.addView(card)
         }
         val save = Ui.button(act, "Save", Ui.Kind.PRIMARY) {
-            // Only what was touched is written: opening and saving must not change anything by itself.
-            for (choice in PermissionSetup.CHOICES) {
-                val option = choice.options[picked[choice.id] ?: continue]
-                if (choice.permission != null && option.mode != null) {
-                    PcAccess.setMode(act, choice.permission, PcAccess.Mode.valueOf(option.mode))
-                    BridgeService.instance?.forgetAnswers(choice.permission)
+            Ui.localClick(act, dialog.window) { by ->
+                // Only what was touched is written: opening and saving must not change anything by itself.
+                val modes = LinkedHashMap<String, PcAccess.Mode>()
+                for (choice in PermissionSetup.CHOICES) {
+                    val option = choice.options[picked[choice.id] ?: continue]
+                    if (choice.permission != null && option.mode != null) modes[choice.permission] = PcAccess.Mode.valueOf(option.mode)
                 }
-                if (choice.push != null && option.push != null) setPush(choice.push, option.push)
+                if (!PcAccess.setModes(act, modes, by)) return@localClick
+                for (choice in PermissionSetup.CHOICES) {
+                    val option = choice.options[picked[choice.id] ?: continue]
+                    if (choice.push != null && option.push != null) setPush(choice.push, option.push)
+                }
+                PcAccess.setChoicesSaved(act)
+                dialog.dismiss()
+                done()
             }
-            PcAccess.setChoicesSaved(act)
-            dialog.dismiss()
-            done()
         }
         save.filterTouchesWhenObscured = true   // a window drawn over this one must not press it
         list.addView(save)

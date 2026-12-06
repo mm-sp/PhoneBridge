@@ -116,7 +116,16 @@ object PcAccess {
     fun choicesPending(ctx: Context) = !prefs(ctx).getBoolean("choices_saved", false)
     fun setChoicesSaved(ctx: Context) { prefs(ctx).edit().putBoolean("choices_saved", true).apply() }
 
-    fun setMode(ctx: Context, feature: String, mode: Mode) {
+    /** The owner's choices, applied by their own press ([by]); one press, one batch. */
+    fun setModes(ctx: Context, chosen: Map<String, Mode>, by: LocalIntent): Boolean {
+        if (!LocalIntentGate.consume(ctx, by, "permission.change")) return false
+        for ((feature, mode) in chosen) write(ctx, feature, mode)
+        return true
+    }
+
+    fun setMode(ctx: Context, feature: String, mode: Mode, by: LocalIntent) = setModes(ctx, mapOf(feature to mode), by)
+
+    private fun write(ctx: Context, feature: String, mode: Mode) {
         val edit = prefs(ctx).edit()
         for ((key, value) in changes(feature, mode) { stored(ctx, it) }) edit.putString(key, value.name)
         edit.apply()

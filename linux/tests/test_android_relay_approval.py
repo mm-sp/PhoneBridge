@@ -35,7 +35,10 @@ with tempfile.TemporaryDirectory() as tmp:
 src = {p.name: p.read_text() for p in K.ANDROID_SRC.glob("*.kt")}
 check("the relay used is set only from the approval",
       not any(re.search(r"Relay\.host\s*=(?!=)", s) for s in src.values()) and "private set" in src["Connection.kt"])
-check("only the Security tab can approve", [n for n, s in src.items() if ".approve(" in s] == ["SecurityPanel.kt"])
+check("only the Security tab can approve, and only through the owner's own press",
+      [n for n, s in src.items() if "Relay.approve(" in s and "fun approve(" not in s] == ["SecurityPanel.kt"]
+      and [n for n, s in src.items() if "approval(ctx).approve(" in s] == ["Connection.kt"]
+      and "by: LocalIntent" in src["Connection.kt"].split("fun approve(")[1].split(")")[0])
 check("what the PC sends goes in as a proposal", "p.opt(\"host\"), p.opt(\"port\"))" in src["BridgeService.kt"])
 check("the dialer allows private addresses only as approved", "allowPrivate = Relay.allowPrivate" in src["Connection.kt"])
 print(f"{PASS} passed, {FAIL} failed")

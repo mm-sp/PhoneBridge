@@ -32,14 +32,14 @@ branch = service[service.index('"link.disconnect" -> {'):]
 branch = branch[:branch.index("\n            }\n")]
 check("test_link_disconnect_does_not_persist_pause: the message never stores a pause",
       "setPaused" not in branch and "stepAside.requested()" in branch and "c.close()" in branch)
-pauses = re.findall(r"setPaused\(this, true\)", service)
-emergency = service[service.index("fun emergencyDisconnect()"):]
+pauses = re.findall(r"setPaused\(this, true, by\)", service)
+emergency = service[service.index("fun emergencyDisconnect(by: LocalIntent)"):]
 check("the only persistent pause left is the owner's emergency disconnect",
-      len(pauses) == 1 and "setPaused(this, true)" in emergency[:emergency.index("\n    }\n")])
+      len(pauses) == 1 and "setPaused(this, true, by)" in emergency[:emergency.index("\n    }\n")])
 loop = service[service.index("private fun connectionLoop()"):service.index("tryOpen(pc)")]
 check("test_backoff_blocks_every_reconnect_path: every connection attempt passes the hold, which waking doesn't end",
       "stepAside.remainingMs()" in loop and "continue" in loop[loop.index("stepAside.remainingMs()"):]
-      and service.count("stepAside.clear()") == 1 and "ACTION_CONNECT -> { Store.setPaused(this, false); stepAside.clear()" in service)
+      and service.count("stepAside.clear()") == 1 and "ACTION_CONNECT -> { stepAside.clear()" in service)
 
 print(f"\n{PASS} passed, {FAIL} failed")
 sys.exit(1 if FAIL else 0)

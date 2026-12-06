@@ -16,6 +16,10 @@ import android.widget.TextView
 
 /** The app's dark theme: one palette and a few view builders every screen uses. */
 object Ui {
+    /** A press of one of this app's own buttons that needs to count as the owner's own doing (see LocalIntent). */
+    fun localClick(act: android.app.Activity, window: android.view.Window? = null, action: (LocalIntent) -> Unit) = LocalIntentGate.click(act, window, action)
+
+
     val BG = Color.parseColor("#0E131C")
     val RAIL = Color.parseColor("#121925")
     val SURFACE = Color.parseColor("#1A2230")

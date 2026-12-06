@@ -346,6 +346,17 @@ object Relay {
         return result
     }
 
+    /** The owner approves what the PC proposed: only by their own press. */
+    fun approve(ctx: android.content.Context, shown: RelayApproval.Proposal, allowPrivate: Boolean, by: LocalIntent): Boolean =
+        LocalIntentGate.consume(ctx, by, "relay.approve") && approval(ctx).approve(shown, allowPrivate)
+
+    /** The owner switches remote access off by their own press. */
+    fun removeByOwner(ctx: android.content.Context, by: LocalIntent): Boolean {
+        if (!LocalIntentGate.consume(ctx, by, "relay.remove")) return false
+        remove(ctx)
+        return true
+    }
+
     /** Remote access off, or a new pairing. */
     fun remove(ctx: android.content.Context) {
         approval(ctx).remove()

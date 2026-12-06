@@ -121,8 +121,16 @@ object Store {
     /** Set only by the owner (emergency disconnect): stay off until they tap Connect. */
     fun isPaused(ctx: Context) = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean("paused", false)
 
-    fun setPaused(ctx: Context, paused: Boolean) {
+    /** Pause or resume. Only the owner's own press may: it takes a [LocalIntent]. */
+    fun setPaused(ctx: Context, paused: Boolean, by: LocalIntent): Boolean {
+        if (!LocalIntentGate.consume(ctx, by, if (paused) "pause" else "resume")) return false
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("paused", paused).apply()
+        return true
+    }
+
+    /** A new pairing (entered or scanned by the owner) starts unpaused. The only write of the flag without a press. */
+    fun resumeForNewPairing(ctx: Context) {
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("paused", false).apply()
     }
 
     fun clear(ctx: Context) {
@@ -288,7 +296,7 @@ object Pairing {
         )
         Store.save(ctx, pc)
         Relay.remove(ctx)   // a relay approved for an earlier pairing isn't this PC's; this one proposes its own
-        Store.setPaused(ctx, false)
+        Store.resumeForNewPairing(ctx)
         return pc
     }
 

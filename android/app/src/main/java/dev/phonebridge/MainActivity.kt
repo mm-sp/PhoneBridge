@@ -26,7 +26,10 @@ import android.widget.Toast
 import com.google.zxing.integration.android.IntentIntegrator
 import org.json.JSONObject
 
-class MainActivity : Activity() {
+class MainActivity : Activity(), LocalHost {
+    override val localInstance: Long = kotlin.random.Random.nextLong()
+    override val isResumed: Boolean get() = Companion.resumed
+
     private lateinit var statusText: TextView
     private lateinit var pairedText: TextView
     private lateinit var checklist: LinearLayout
@@ -93,6 +96,7 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         resumed = true
+        LocalIntentGate.enter(this)
         BridgeService.stateListener = { runOnUiThread { refresh(); followLink() } }
         BridgeService.pcListener = ::routePcMessage
         followLink(reload = false)   // it may have changed while the app was in the background
@@ -124,6 +128,7 @@ class MainActivity : Activity() {
 
     override fun onPause() {
         resumed = false
+        LocalIntentGate.leave(this)
         statusHandler.removeCallbacks(promptTicker)
         closePrompt()
         BridgeService.stateListener = null
@@ -457,8 +462,11 @@ class MainActivity : Activity() {
         card.addView(pairedText)
         card.addView(statusText)
         connectBtn = button("Connect to PC", primary = true) {
-            BridgeService.start(this, BridgeService.ACTION_CONNECT)
-            refresh()
+            Ui.localClick(this) { by ->
+                Store.setPaused(this, false, by)   // the pause flag changes only by this press
+                BridgeService.start(this, BridgeService.ACTION_CONNECT)
+                refresh()
+            }
         }
         card.addView(connectBtn)
         scanBtn = button("Scan QR code on PC", primary = true) { scanQr() }

@@ -94,7 +94,7 @@ class BridgeService : Service() {
         lastStopReason = null
         when (intent?.action) {
             ACTION_RECONNECT -> { later { dropIfRepaired() }; wake() }
-            ACTION_CONNECT -> { Store.setPaused(this, false); stepAside.clear(); wake() }
+            ACTION_CONNECT -> { stepAside.clear(); wake() }   // the pause flag is cleared by the press itself (MainActivity)
             ACTION_UNPAIR -> worker.execute {
                 // Tell the PC to forget us too, so neither side keeps a dead pairing.
                 PhoneAudit.log(this, "device.unpaired")
@@ -625,9 +625,9 @@ class BridgeService : Service() {
     }
 
     /** Emergency stop from the Security tab: end the session now and stay off until the user taps Connect again. */
-    fun emergencyDisconnect() {
+    fun emergencyDisconnect(by: LocalIntent) {
+        if (!Store.setPaused(this, true, by)) return
         PhoneAudit.log(this, "session.disconnect_all")
-        Store.setPaused(this, true)
         Transfer.pool.execute { Transfer.revocations.withdraw() }
         main.post { Hotspot.stopLocal() }
         worker.execute { conn?.endSession("emergency") }

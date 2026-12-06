@@ -288,8 +288,8 @@ def main():
             print(f"  (not run: a silent address, needs {exc})")
         else:
             sources = [ANDROID / n for n in ("Connection.kt", "PinnedTrust.kt", "RateLimits.kt", "RelayAddressPolicy.kt", "ConnectAttempt.kt", "SecureSession.kt", "Crypto.kt",
-                                             "FrameLimit.kt", "RelayAuth.kt", "RelayApproval.kt", "Correlation.kt")]
-            built = K.compile(full, sources + [HERE / "connect/SilentPeerHarness.kt", HERE / "v4/android/util/Base64.kt"],
+                                             "FrameLimit.kt", "RelayAuth.kt", "RelayApproval.kt", "Correlation.kt", "LocalIntent.kt")]
+            built = K.compile(full, sources + [HERE / "connect/SilentPeerHarness.kt", HERE / "v4/android/util/Base64.kt", HERE / "v4/GateStub.kt"],
                               Path(tmp) / "silent", bc=True, android=True)
             check("Android Connection.kt compiles on the JVM", built.ok)
             if not built.ok:
