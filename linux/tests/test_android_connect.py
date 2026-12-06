@@ -289,7 +289,7 @@ def main():
         else:
             sources = [ANDROID / n for n in ("Connection.kt", "PinnedTrust.kt", "RateLimits.kt", "RelayAddressPolicy.kt", "ConnectAttempt.kt", "SecureSession.kt", "Crypto.kt",
                                              "FrameLimit.kt", "RelayAuth.kt", "RelayApproval.kt", "Correlation.kt", "LocalIntent.kt")]
-            built = K.compile(full, sources + [HERE / "connect/SilentPeerHarness.kt", HERE / "v4/android/util/Base64.kt", HERE / "v4/GateStub.kt"],
+            built = K.compile(full, sources + [HERE / "connect/SilentPeerHarness.kt", HERE / "v4/android/util/Base64.kt", HERE / "v4/GateStub.kt", HERE / "connect/AuditStub.kt"],
                               Path(tmp) / "silent", bc=True, android=True)
             check("Android Connection.kt compiles on the JVM", built.ok)
             if not built.ok:
