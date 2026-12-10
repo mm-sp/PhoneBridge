@@ -65,6 +65,24 @@ page.keep_switch.set_active(False)
 check("turning it off keeps the file for later", cp.HISTORY_PATH.exists() and page.notice.get_visible())
 page.delete_saved()
 check("a confirmed delete removes it", not cp.HISTORY_PATH.exists() and not page.notice.get_visible())
+print("test_clipboard_empty_text_survives_rebuild")
+
+
+def shows_empty_text():
+    child = page._list.get_first_child()
+    while child is not None:
+        if isinstance(child, cp.Gtk.Label) and child.get_label().startswith("Nothing to show"):
+            return True
+        child = child.get_next_sibling()
+    return False
+
+
+page.keep_switch.set_active(True)
+page.add("short lived", "pc")
+page._on_clear(None)
+check("after Clear history the empty list still says why it is empty",
+      page._list.get_row_at_index(0) is None and shows_empty_text())
+page.keep_switch.set_active(False)
 print("test_clipboard_sync_off_by_default")
 check("automatic sync is off until chosen", privacy.get("clipboard_sync") == 0 and not page.sync_switch.get_active())
 page.sync_switch.set_active(True)

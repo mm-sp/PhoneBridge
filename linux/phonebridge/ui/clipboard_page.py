@@ -317,8 +317,9 @@ class ClipboardPage(Gtk.Box):
     # --- UI ---
 
     def _rebuild(self) -> None:
-        while (child := self._list.get_first_child()) is not None:
-            self._list.remove(child)
+        # Rows only: get_first_child() also returns the placeholder, and removing that leaves an empty list blank.
+        while (row := self._list.get_row_at_index(0)) is not None:
+            self._list.remove(row)
         for item in self._history:
             self._list.append(self._row(item))
 
