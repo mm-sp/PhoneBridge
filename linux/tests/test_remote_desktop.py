@@ -162,6 +162,21 @@ def session_tests(tmp: Path) -> None:
     check("the session still starts", answers == [None] and remote.ready)
 
 
+def typing_tests() -> None:
+    print("typing text")
+    remote = new_remote(FakeBus())
+    keys: list[int] = []
+    remote.tap_key = lambda sym, modifiers=None: keys.append(sym)
+    gdk = pc_remote.Gdk
+    remote.type_text("a\tb\nc")
+    check("Tab and Enter in typed text press those keys",
+          keys == [ord("a"), gdk.KEY_Tab, ord("b"), gdk.KEY_Return, ord("c")])
+    keys.clear()
+    remote.type_text("a\r\nb\rc")
+    check("any kind of line ending presses Enter once",
+          keys == [ord("a"), gdk.KEY_Return, ord("b"), gdk.KEY_Return, ord("c")])
+
+
 def pc_control_tests(tmp: Path) -> None:
     real_apply = pcmod.PcControl._apply_input  # noqa: SLF001
     real_streamer = pc_remote.ScreenStreamer
@@ -439,6 +454,7 @@ def pc_control_tests(tmp: Path) -> None:
 def main() -> int:
     tmp = Path(tempfile.mkdtemp())
     session_tests(tmp)
+    typing_tests()
     pc_control_tests(tmp)
     print(f"\n{PASS} passed, {FAIL} failed")
     return 1 if FAIL else 0

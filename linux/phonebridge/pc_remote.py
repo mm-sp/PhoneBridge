@@ -275,9 +275,10 @@ class RemoteDesktop:
             self.keysym(m, False)
 
     def type_text(self, text: str) -> None:
-        for ch in text:
-            if ch == "\n":
-                self.tap_key(Gdk.KEY_Return)
+        # Gdk.unicode_to_keyval has no key for control characters: Enter and Tab are named here.
+        for ch in text.replace("\r\n", "\n").replace("\r", "\n"):
+            if ch in "\n\t":
+                self.tap_key(Gdk.KEY_Return if ch == "\n" else Gdk.KEY_Tab)
                 continue
             sym = Gdk.unicode_to_keyval(ord(ch))
             if sym:
