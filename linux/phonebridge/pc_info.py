@@ -218,13 +218,13 @@ def listening_ports() -> list[dict]:
 # --------------------------------------------------------------------------- apps
 
 
-_APP_DIRS = [
+_APP_DIRS = [   # lowest precedence first
     Path("/usr/share/applications"),
     Path("/usr/local/share/applications"),
-    HOME / ".local/share/applications",
     Path("/var/lib/flatpak/exports/share/applications"),
     HOME / ".local/share/flatpak/exports/share/applications",
     Path("/var/lib/snapd/desktop/applications"),
+    HOME / ".local/share/applications",   # the user's own copy of an entry (edited or hidden) beats every other
 ]
 _ICON_DIRS = [HOME / ".local/share/icons", Path("/usr/share/icons/hicolor"), Path("/usr/share/icons"),
               Path("/usr/share/pixmaps"), Path("/var/lib/flatpak/exports/share/icons/hicolor"),

@@ -61,6 +61,37 @@ def app_list() -> None:
           and "elsewhere-only" in names and "hidden" not in names)
 
 
+def app_overrides() -> None:
+    """The user's own copy of a Flatpak or Snap app's entry is the one listed and launched, as on the desktop."""
+    real_dirs = pc_info._APP_DIRS
+    user_dir = pc_info.HOME / ".local/share/applications"
+    with tempfile.TemporaryDirectory() as tmp:
+        # The real folders in their real order, moved under a temporary root.
+        moved = {d: Path(tmp) / d.relative_to("/") for d in real_dirs}
+
+        def app(folder: Path, file: str, name: str, *lines: str) -> None:
+            moved[folder].mkdir(parents=True, exist_ok=True)
+            (moved[folder] / file).write_text(
+                "\n".join(["[Desktop Entry]", "Type=Application", f"Name={name}", "Exec=true", *lines]) + "\n")
+
+        others = [d for d in real_dirs if d != user_dir]
+        for i, folder in enumerate(others):
+            app(folder, f"edited{i}.desktop", f"packaged{i}")
+            app(user_dir, f"edited{i}.desktop", f"mine{i}")
+            app(folder, f"hidden{i}.desktop", f"unwanted{i}")
+            app(user_dir, f"hidden{i}.desktop", f"unwanted{i}", "NoDisplay=true")
+        pc_info._APP_DIRS = list(moved.values())
+        try:
+            names = {a["name"] for a in pc_info.list_apps()}
+            launched = [pc_info.desktop_file_path(f"edited{i}.desktop") for i in range(len(others))]
+        finally:
+            pc_info._APP_DIRS = real_dirs
+    check("the user's edited entry is listed instead of the packaged one",
+          names == {f"mine{i}" for i in range(len(others))})
+    check("the user's edited entry is the one launched",
+          all(p is not None and p.parent == moved[user_dir] for p in launched))
+
+
 def main() -> int:
     real_run = pc_info.subprocess.run
     seen = {}
@@ -91,6 +122,7 @@ def main() -> int:
           seen.get("env", {}).get("LC_ALL") == "C.UTF-8" and seen.get("errors") == "replace")
 
     app_list()
+    app_overrides()
 
     print(f"\n{PASS} passed, {FAIL} failed")
     return 1 if FAIL else 0
