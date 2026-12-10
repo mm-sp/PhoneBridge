@@ -92,6 +92,29 @@ def app_overrides() -> None:
           all(p is not None and p.parent == moved[user_dir] for p in launched))
 
 
+def open_ports() -> None:
+    """A port the network can reach is never shown as local-only."""
+    real_run = pc_info.subprocess.run
+
+    def ports(*locals_: str) -> list[dict]:
+        output = "".join(f"tcp LISTEN 0 128 {local} 0.0.0.0:*\n" for local in locals_)
+        pc_info.subprocess.run = lambda argv, **kw: types.SimpleNamespace(stdout=output, returncode=0)
+        try:
+            return pc_info.listening_ports()
+        finally:
+            pc_info.subprocess.run = real_run
+
+    for order in (("127.0.0.53%lo:53", "192.168.122.1:53"), ("192.168.122.1:53", "127.0.0.53%lo:53")):
+        found = ports(*order)
+        check(f"a port open on loopback and on the network is listed once, as exposed ({order[0]} first)",
+              [(p["port"], p["address"], p["exposed"]) for p in found] == [(53, "192.168.122.1", True)])
+    check("every loopback address counts as local-only",
+          all(not ports(a)[0]["exposed"] for a in ("127.0.0.1:80", "127.0.1.1:80", "[::1]:80",
+                                                   "[::ffff:127.0.0.1]:80")))
+    check("wildcard and network addresses count as exposed",
+          all(ports(a)[0]["exposed"] for a in ("0.0.0.0:80", "*:80", "[::]:80", "[fe80::1]%eth0:80")))
+
+
 def main() -> int:
     real_run = pc_info.subprocess.run
     seen = {}
@@ -123,6 +146,7 @@ def main() -> int:
 
     app_list()
     app_overrides()
+    open_ports()
 
     print(f"\n{PASS} passed, {FAIL} failed")
     return 1 if FAIL else 0

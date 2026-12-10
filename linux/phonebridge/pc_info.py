@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import base64
 import configparser
+import ipaddress
 import os
 import re
 import platform
@@ -180,6 +181,15 @@ def _service_name(port: int, proto: str) -> str:
         return ""
 
 
+def _is_loopback(host: str) -> bool:
+    """Whether a listener on `host` can only be reached from this PC."""
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:   # "*": every address
+        return False
+    return (getattr(ip, "ipv4_mapped", None) or ip).is_loopback
+
+
 def listening_ports() -> list[dict]:
     """Open TCP/UDP listening sockets (`ss -tulnp`); process names show for your own
     processes only (root-owned ones like sshd show without a name)."""
@@ -187,8 +197,7 @@ def listening_ports() -> list[dict]:
         out = subprocess.run(["ss", "-tulnpH"], capture_output=True, text=True, timeout=3).stdout
     except (OSError, subprocess.TimeoutExpired):
         return []
-    seen = set()
-    ports = []
+    ports: dict[tuple[str, int, str], dict] = {}
     for line in out.splitlines():
         parts = line.split()
         if len(parts) < 5:
@@ -202,17 +211,17 @@ def listening_ports() -> list[dict]:
         process = ""
         if "users:((" in line:
             process = line.split('users:(("', 1)[1].split('"', 1)[0]
-        host = host.strip("[]").split("%")[0]
+        host = host.split("%")[0].strip("[]")
         key = (proto, port, process)
-        if key in seen:
-            continue  # IPv4 + IPv6 listeners of the same service
-        seen.add(key)
-        ports.append({
+        exposed = not _is_loopback(host)
+        if key in ports and (ports[key]["exposed"] or not exposed):
+            continue  # IPv4 + IPv6 listeners of the same service: one that the network can reach is the one to show
+        ports[key] = {
             "proto": proto, "port": port, "address": host or "*",
             "service": _service_name(port, proto), "process": process,
-            "exposed": host not in ("127.0.0.1", "::1", "127.0.0.53", "127.0.0.54"),
-        })
-    return sorted(ports, key=lambda p: (p["port"], p["proto"]))
+            "exposed": exposed,
+        }
+    return sorted(ports.values(), key=lambda p: (p["port"], p["proto"]))
 
 
 # --------------------------------------------------------------------------- apps
