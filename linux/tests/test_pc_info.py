@@ -115,6 +115,26 @@ def open_ports() -> None:
           all(ports(a)[0]["exposed"] for a in ("0.0.0.0:80", "*:80", "[::]:80", "[fe80::1]%eth0:80")))
 
 
+def versioned_services() -> None:
+    """PHP-FPM is listed under the unit names distributions give it."""
+    real_run = pc_info.subprocess.run
+
+    def services(*units: tuple[str, str]) -> list[tuple[str, str, str]]:
+        output = "".join(f"{unit} loaded {active} running A server\n" for unit, active in units)
+        pc_info.subprocess.run = lambda argv, **kw: types.SimpleNamespace(stdout=output, returncode=0)
+        try:
+            return [(s["name"], s["unit"], s["active"]) for s in pc_info.system_services()]
+        finally:
+            pc_info.subprocess.run = real_run
+
+    for unit in ("php-fpm.service", "php8.3-fpm.service", "php7-fpm.service"):
+        check(f"{unit} is listed as php-fpm", services((unit, "active")) == [("php-fpm", unit, "active")])
+    check("of two PHP versions the running one is shown",
+          services(("php8.1-fpm.service", "inactive"), ("php8.3-fpm.service", "active"))
+          == [("php-fpm", "php8.3-fpm.service", "active")])
+    check("other PHP units are not taken for the server", services(("phpsessionclean.service", "active")) == [])
+
+
 def main() -> int:
     real_run = pc_info.subprocess.run
     seen = {}
@@ -147,6 +167,7 @@ def main() -> int:
     app_list()
     app_overrides()
     open_ports()
+    versioned_services()
 
     print(f"\n{PASS} passed, {FAIL} failed")
     return 1 if FAIL else 0

@@ -333,6 +333,8 @@ _SERVER_UNITS = ("ssh", "sshd", "apache2", "httpd", "nginx", "lighttpd", "caddy"
 def _unit_base(unit: str) -> str:
     base = unit.removesuffix(".service")
     base = base.split("@", 1)[0]
+    if re.fullmatch(r"php\d+(\.\d+)?-fpm", base):   # Debian/Ubuntu put the PHP version in the name (php8.3-fpm)
+        return "php-fpm"
     return base.removeprefix("snap.").split(".", 1)[0] if base.startswith("snap.") else base
 
 
