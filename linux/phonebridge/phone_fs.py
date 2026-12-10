@@ -4,7 +4,7 @@ integration): a FUSE mount at ~/PhoneBridge/<phone>/ that any file manager or ap
 Folder listings come from the phone on demand (`files.list`, cached for a short while); a file is
 fetched through the normal file-transfer machinery (`files.get`, sha256-verified, data connection)
 the first time something opens it and then served from a cache under ~/.cache/phonebridge/mount/.
-Needs the optional `fusepy` package and libfuse (`fusermount3`).
+Needs the optional `fusepy` package and libfuse (`fusermount3` or `fusermount`).
 """
 from __future__ import annotations
 
@@ -213,7 +213,13 @@ class Mount:
         return None
 
     def unmount(self) -> None:
-        subprocess.run(["fusermount3", "-u", "-z", str(self.path)], capture_output=True)
+        # A system with only libfuse2 has `fusermount` and no `fusermount3`.
+        for tool in ("fusermount3", "fusermount"):
+            try:
+                subprocess.run([tool, "-u", "-z", str(self.path)], capture_output=True)
+                break
+            except FileNotFoundError:
+                continue   # closing the app unmounts too: a missing tool must not stop the rest of its cleanup
         if self._thread:
             self._thread.join(3)
         self._thread = None

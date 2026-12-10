@@ -89,6 +89,26 @@ def main() -> int:
         path = phone_fs.Mount(None, None, "cafe", name).path
         check(f"phone name {name!r}", path.parent == base and path.name not in ("", ".", "..") and not path.name.startswith("."))
 
+    print("4. unmounting with whichever fusermount the system has")
+    real_subprocess = phone_fs.subprocess
+    for installed, expected in ((("fusermount3", "fusermount"), ["fusermount3"]), (("fusermount",), ["fusermount"]), ((), [])):
+        ran = []
+
+        def run(cmd, **_kw):
+            if cmd[0] not in installed:
+                raise FileNotFoundError(cmd[0])
+            ran.append(cmd[0])
+
+        phone_fs.subprocess = types.SimpleNamespace(run=run)
+        try:
+            phone_fs.Mount(None, None, "cafe", "Pixel").unmount()
+            raised = False
+        except OSError:
+            raised = True
+        finally:
+            phone_fs.subprocess = real_subprocess
+        check(f"with {installed or 'neither tool'} installed", not raised and ran == expected)
+
     loop.call_soon_threadsafe(loop.stop)
     print(f"\n{PASS} passed, {FAIL} failed")
     return 1 if FAIL else 0
