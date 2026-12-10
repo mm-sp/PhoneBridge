@@ -12,6 +12,7 @@ Everything here shells out to bluetoothctl / pactl and blocks: call it from a wo
 from __future__ import annotations
 
 import logging
+import os
 import re
 import subprocess
 import time
@@ -24,8 +25,10 @@ _previous_profile: dict[str, str] = {}
 
 def _try(*cmd: str, timeout: float = 8.0) -> tuple[bool, str]:
     """(it exited successfully, its output)."""
+    # The output is parsed, and pactl translates it ("Active Profile:", "sinks:") into the desktop's language.
+    env = {**os.environ, "LC_ALL": "C.UTF-8", "LANGUAGE": ""}
     try:
-        done = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        done = subprocess.run(cmd, capture_output=True, text=True, errors="replace", timeout=timeout, env=env)
     except (OSError, subprocess.TimeoutExpired) as exc:
         log.debug("%s failed: %s", cmd[0], exc)
         return False, ""
