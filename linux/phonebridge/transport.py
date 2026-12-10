@@ -12,6 +12,7 @@ import asyncio
 import contextvars
 import json
 import logging
+import socket
 import ssl
 from collections.abc import Awaitable, Callable
 from typing import Any
@@ -118,6 +119,23 @@ class DeviceConnection:
         blob = self._cipher.encrypt(envelope.to_json())
         self._writer.write(crypto.pack_frame(blob))
         await self._writer.drain()
+
+    def limit_unsent(self, nbytes: int) -> None:
+        """Cap the data the kernel may hold unsent on this connection (0 = no cap). On a slow, lossy path the default
+        buffer holds seconds of stale data; a small cap makes writes wait, so stale screen frames are dropped instead."""
+        sock = self._writer.get_extra_info("socket")
+        opt = getattr(socket, "TCP_NOTSENT_LOWAT", 25)
+        try:
+            if sock is not None:
+                sock.setsockopt(socket.IPPROTO_TCP, opt, max(0, int(nbytes)))
+        except OSError as exc:
+            log.debug("could not set the unsent limit: %s", exc)
+
+    @property
+    def peer_ip(self) -> str:
+        """The peer's address as this connection sees it ('' if unknown)."""
+        peer = self._writer.get_extra_info("peername")
+        return str(peer[0]) if peer else ""
 
     async def send_raw(self, data: bytes) -> None:
         """Used only for file/video chunk bytes — the receiver must already know (from a
@@ -1059,6 +1077,7 @@ class ControlChannelServer:
                         oldest.close()
                     proven[writer] = None
                     self.video_transport[fingerprint] = "tcp"
+                    log.info("video is using TCP (no UDP stream) from %s", ip)
                 if self._connections.get(fingerprint) is not owner:
                     break   # its session ended or was replaced: a new one opens its own video connection
                 sink = self._video_sink(fingerprint)

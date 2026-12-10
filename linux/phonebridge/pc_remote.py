@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import logging
 import os
+import time
 import secrets
 from pathlib import Path
 
@@ -289,7 +290,12 @@ class ScreenStreamer:
 
     on_error = None   # on_error(message): the capture stopped by itself (called on the GTK thread)
 
+    MIN_QUALITY = 20
+    HOLD_SECONDS = 15.0   # after a slow send, quality is not raised again for this long
+    _hold_until = 0.0
+
     def __init__(self, remote: RemoteDesktop, on_frame, max_width: int = 1280, fps: int = 8, quality: int = 55) -> None:
+        self.max_quality = self.quality = quality
         if not Gst.is_initialized():
             Gst.init(None)
         stream = remote.stream
@@ -299,7 +305,7 @@ class ScreenStreamer:
         self._pipeline = Gst.parse_launch(
             f"pipewiresrc fd={fd} path={stream['node']} do-timestamp=true keepalive-time=500 ! "
             f"videoconvert ! videoscale ! video/x-raw,width=[16,{max_width}],pixel-aspect-ratio=1/1 ! "
-            f"videorate drop-only=true ! video/x-raw,framerate={fps}/1 ! jpegenc quality={quality} ! "
+            f"videorate drop-only=true ! video/x-raw,framerate={fps}/1 ! jpegenc name=enc quality={quality} ! "
             "appsink name=sink emit-signals=true max-buffers=1 drop=true sync=false"
         )
         w, h = stream["size"] or (1920, 1080)
@@ -311,6 +317,24 @@ class ScreenStreamer:
         bus.connect("message::error", self._on_bus_message)
         bus.connect("message::eos", self._on_bus_message)
         self._pipeline.set_state(Gst.State.PLAYING)
+
+    def adapt(self, send_seconds: float) -> None:
+        """Called with how long the last frame took to get onto the wire: a slow send means the link can't keep up with
+        this picture size, so lower the JPEG quality (smaller frames); creep back up while sends are quick, but only
+        once HOLD_SECONDS have passed without a slow one (a lossy link sends quickly between stalls)."""
+        q = self.quality
+        now = time.monotonic()
+        if send_seconds > 0.4:
+            self._hold_until = now + self.HOLD_SECONDS
+            q = max(self.MIN_QUALITY, q - 10)
+        elif send_seconds < 0.12 and now >= self._hold_until:
+            q = min(self.max_quality, q + 5)
+        if q != self.quality and self._pipeline is not None:
+            self.quality = q
+            enc = self._pipeline.get_by_name("enc")
+            if enc is not None:
+                enc.set_property("quality", q)
+            log.info("screen view: JPEG quality -> %d (last frame took %.0f ms)", q, send_seconds * 1000)
 
     def _on_bus_message(self, _bus, message) -> None:
         if message.type == Gst.MessageType.ERROR:

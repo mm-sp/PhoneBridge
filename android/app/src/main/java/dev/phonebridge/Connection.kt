@@ -26,6 +26,9 @@ class Connection private constructor(private val socket: SSLSocket, pc: PairedPc
     /** The PC reaches this phone's localhost through the USB cable (`adb reverse`). */
     val isUsb: Boolean get() = socket.inetAddress?.isLoopbackAddress == true
 
+    /** The PC's address as this socket sees it (the relay's address when relayed). */
+    val peerAddress: java.net.InetAddress? get() = socket.inetAddress
+
     private var cipher = initialCipher
     private var maxFrame = Int.MAX_VALUE   // lowered while the handshake runs: its frames are small
 

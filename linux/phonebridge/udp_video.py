@@ -189,6 +189,10 @@ class _Stream:
         self.addr: tuple | None = None
         self.last_rx = 0.0
         self.reported = (0, 0)
+        self.dgrams = 0          # authentic video datagrams received (diagnostics only)
+        self.bytes = 0
+        self.rep_dgrams = 0
+        self.rep_bytes = 0
 
 
 class UdpVideoEndpoint(asyncio.DatagramProtocol):
@@ -250,12 +254,16 @@ class UdpVideoEndpoint(asyncio.DatagramProtocol):
         stream.addr = addr
         stream.last_rx = time.monotonic()
         if ptype == T_PROBE:
+            log.info("UDP probe from %s:%s answered", addr[0], addr[1])
             self._send(stream, T_PROBE_ACK, body)
             return
         if ptype != T_VIDEO:
             return
+        stream.dgrams += 1
+        stream.bytes += len(data)
         if epoch != stream.epoch:  # a new stream from the phone: frame ids restart
             stream.epoch = epoch
+            log.info("UDP video stream started from %s:%s", addr[0], addr[1])
             if self._on_stream:
                 self._on_stream(stream.device.fingerprint)
             stream.reassembler = Reassembler(
@@ -284,5 +292,10 @@ class UdpVideoEndpoint(asyncio.DatagramProtocol):
                 continue
             delivered, lost = r.delivered - stream.reported[0], r.lost - stream.reported[1]
             stream.reported = (r.delivered, r.lost)
+            dg, by = stream.dgrams - stream.rep_dgrams, stream.bytes - stream.rep_bytes
+            stream.rep_dgrams, stream.rep_bytes = stream.dgrams, stream.bytes
+            total = delivered + lost
+            log.info("UDP video report: delivered=%d lost=%d (%.0f%%) datagrams=%d rx=%.1f kB/s", delivered, lost,
+                     100.0 * lost / total if total else 0.0, dg, by / 1000.0 / REPORT_INTERVAL)
             self._send(stream, T_REPORT, struct.pack(">II", delivered, lost))
         self._report_handle = asyncio.get_running_loop().call_later(REPORT_INTERVAL, self._send_reports)

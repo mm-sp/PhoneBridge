@@ -39,6 +39,9 @@ class BridgeService : Service() {
     @Volatile var stateDetail = ""
         private set
     @Volatile private var conn: Connection? = null
+
+    /** Where the control connection to the PC goes (null when not connected): video uses it to pick its bitrate limit. */
+    fun controlPeer(): java.net.InetAddress? = conn?.peerAddress
     @Volatile private var running = true
     private val wakeSignal = Object()
 

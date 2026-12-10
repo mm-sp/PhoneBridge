@@ -18,7 +18,7 @@ from gi.repository import Gio, GLib  # noqa: E402
 from .netutil import spawn
 from . import file_transfer, pc_info, shared_files, shared_layout
 from .pc_remote import BTN_LEFT, BTN_MIDDLE, BTN_RIGHT, KEYSYMS, RemoteDesktop, ScreenStreamer
-from . import pairing
+from . import pairing, peer_policy
 from .security.capabilities import PC_CAPS, PERSISTABLE
 from .security import ledger as sec_ledger, permissions
 from .pairing import PairedDevice
@@ -686,7 +686,15 @@ class PcControl:
         remote.current = max(0, min(index, len(remote.streams) - 1))
         try:
             self._stream_conn = conn
-            streamer = self._streamer = ScreenStreamer(remote, self._on_frame)
+            # Mobile data, a VPN or a relay queue instead of dropping: smaller, slower frames keep the picture current.
+            if peer_policy.is_remote(getattr(conn, "peer_ip", "")):
+                profile = {"max_width": 960, "fps": 5, "quality": 40}
+            else:
+                profile = {}
+            log.info("screen view to %s: %s", getattr(conn, "peer_ip", "") or "?", f"remote profile {profile}" if profile else "local profile")
+            if profile and hasattr(conn, "limit_unsent"):
+                conn.limit_unsent(16 * 1024)   # no seconds-old frames queued in the kernel
+            streamer = self._streamer = ScreenStreamer(remote, self._on_frame, **profile)
             streamer.on_error = lambda message: self._on_stream_failed(streamer, message)
         except Exception as exc:  # noqa: BLE001
             self._stream_conn = None
@@ -726,6 +734,8 @@ class PcControl:
         if self._streamer is not None:
             self._streamer.stop()
             self._streamer = None
+        if self._stream_conn is not None and hasattr(self._stream_conn, "limit_unsent"):
+            self._stream_conn.limit_unsent(0)
         self._stream_conn = None
         return False
 
@@ -736,14 +746,18 @@ class PcControl:
         if conn is None or self._frame_in_flight:
             return
         self._frame_in_flight = True
+        streamer = self._streamer
 
         async def send() -> None:
+            started = time.monotonic()
             try:
                 if not self._allowed(conn.fingerprint, "pc.screen"):
                     return   # revoked since this frame was captured: it is not sent
                 async with conn.write_lock:
                     await conn.send_unlocked("control", "pc.screen_frame", {"size": len(jpeg)})
                     await conn.send_raw(jpeg)
+                if streamer is not None:
+                    streamer.adapt(time.monotonic() - started)
             except Exception:  # noqa: BLE001 - connection gone; the disconnect stops the stream
                 pass
             finally:

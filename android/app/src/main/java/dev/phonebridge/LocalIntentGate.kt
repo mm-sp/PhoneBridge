@@ -9,7 +9,7 @@ import android.os.SystemClock
 /** An activity that can say whether it is in front (implemented by MainActivity). */
 interface LocalHost {
     val localInstance: Long
-    val isResumed: Boolean
+    val hostResumed: Boolean   // not "isResumed": newer Android has a final Activity.isResumed() this would clash with
 }
 
 /** The one place a LocalIntent is made, and the one place it is used up. */
@@ -43,7 +43,7 @@ object LocalIntentGate {
     }
 
     private fun state(act: Activity, host: LocalHost, window: android.view.Window?) = object : ActivityStatePort {
-        override val resumed get() = host.isResumed
+        override val resumed get() = host.hostResumed
         override val hasFocus get() = window?.decorView?.hasWindowFocus() ?: act.hasWindowFocus()
         override val interactive get() = (act.getSystemService(Context.POWER_SERVICE) as PowerManager).isInteractive
         override val locked get() = (act.getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager).isKeyguardLocked

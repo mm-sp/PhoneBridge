@@ -114,10 +114,10 @@ async def main_async():
     server = transport.ControlChannelServer(port=0)
     await server.start()
     port = server._server.sockets[0].getsockname()[1]  # noqa: SLF001
-    asyncio.ensure_future(server.serve_forever())
+    serving = asyncio.ensure_future(server.serve_forever())  # noqa: F841 - asyncio keeps only weak references to tasks
     file_transfer.register(server, lambda _p: tmp / "downloads", None, None)
     stop = asyncio.Event()
-    asyncio.ensure_future(fake_phone(port, "cafe", key, stop, ident, server.cert_fingerprint))
+    phone = asyncio.ensure_future(fake_phone(port, "cafe", key, stop, ident, server.cert_fingerprint))  # noqa: F841 - or it can be collected mid-test
     await asyncio.sleep(0.4)
 
     loop = asyncio.get_running_loop()

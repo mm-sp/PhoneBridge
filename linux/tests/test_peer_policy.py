@@ -68,6 +68,20 @@ def main():
     os.environ["PHONEBRIDGE_ALLOW_PUBLIC"] = "1"
     check("PHONEBRIDGE_ALLOW_PUBLIC=1 switches the check off on purpose", pp.is_allowed("8.8.8.8", nets))
     del os.environ["PHONEBRIDGE_ALLOW_PUBLIC"]
+    real = pp._egress_dev  # noqa: SLF001
+    pp._egress_dev = lambda ip: "tailscale0"  # noqa: SLF001
+    check("tailnet peer (100.x routed via tailscale0) is allowed", pp.is_allowed("100.101.1.1", nets))
+    check("100.x outside CGNAT range is still refused", not pp.is_allowed("101.101.1.1", nets))
+    pp._egress_dev = lambda ip: "wlp4s0"  # noqa: SLF001
+    check("100.x routed via a normal interface (carrier CGNAT) is refused", not pp.is_allowed("100.101.1.1", nets))
+    pp._egress_dev = lambda ip: ""  # noqa: SLF001
+    check("100.x with unknown route is refused", not pp.is_allowed("100.101.1.1", nets))
+    pp._egress_dev = real  # noqa: SLF001
+    check("is_remote: loopback/USB is local", not pp.is_remote("127.0.0.1", nets))
+    check("is_remote: home LAN is local", not pp.is_remote("10.106.48.230", nets))
+    check("is_remote: Tailscale 100.x is remote", pp.is_remote("100.64.204.71", nets))
+    check("is_remote: public address is remote", pp.is_remote("8.8.8.8", nets))
+    check("is_remote: garbage counts as local", not pp.is_remote("not-an-ip", nets))
     check("this machine's own networks are discovered", len(pp.local_networks()) > 0)
     tmp = Path(tempfile.mkdtemp())
     try:

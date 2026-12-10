@@ -32,11 +32,14 @@ import org.json.JSONObject
  * (PROTOCOL.md section 1b): one encrypted raw frame per access unit. SPS/PPS are
  * re-sent in front of every keyframe so the PC decoder can join at any point.
  */
-class H264Stream(private val pc: PairedPc, val width: Int, val height: Int, bitrate: Int, staticContent: Boolean) {
+class H264Stream(private val pc: PairedPc, val width: Int, val height: Int, requestedBitrate: Int, staticContent: Boolean) {
+    // Mobile data, a VPN address or a relay: cap the rate (VideoPolicy) so the uplink queue stays short.
+    private val remote: Boolean = VideoPolicy.isRemote(BridgeService.instance?.controlPeer(), Relay.active)
+    private val bitrate: Int = VideoPolicy.maxBitrate(requestedBitrate, remote)
     // --- bitrate adaptation: a slow socket write means the link (or the PC) can't keep up.
-    private val maxBitrate = bitrate
-    private val minBitrate = maxOf(300_000, bitrate / 12)
-    @Volatile var currentBitrate = bitrate
+    private val maxBitrate: Int = bitrate
+    private val minBitrate: Int = minOf(maxOf(300_000, bitrate / 12), bitrate)
+    @Volatile var currentBitrate: Int = bitrate
         private set
     private var slowFrames = 0
     private var fastFrames = 0
@@ -85,7 +88,8 @@ class H264Stream(private val pc: PairedPc, val width: Int, val height: Int, bitr
             udp = if (Relay.active) null  // UDP can't go through the relay; TCP video does
                   else UdpVideoSender.tryOpen(pc, onKeyframeRequest = ::requestKeyframe, onReport = ::onLossReport)
             if (udp == null) conn = Connection.open(pc, video = true)
-            Log.i(BridgeService.TAG, "video transport: ${if (udp != null) "udp" else "tcp"}")
+            Log.i(BridgeService.TAG, "video transport: ${if (udp != null) "udp" else "tcp"}, " +
+                if (remote) "remote path, bitrate capped at ${maxBitrate / 1000} kbps" else "local path, up to ${maxBitrate / 1000} kbps")
             val info = MediaCodec.BufferInfo()
             while (running) {
                 val idx = codec.dequeueOutputBuffer(info, 100_000)

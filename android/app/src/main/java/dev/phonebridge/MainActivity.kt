@@ -28,7 +28,7 @@ import org.json.JSONObject
 
 class MainActivity : Activity(), LocalHost {
     override val localInstance: Long = kotlin.random.Random.nextLong()
-    override val isResumed: Boolean get() = Companion.resumed
+    override val hostResumed: Boolean get() = Companion.resumed
 
     private lateinit var statusText: TextView
     private lateinit var pairedText: TextView

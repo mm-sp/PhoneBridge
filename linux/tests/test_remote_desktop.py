@@ -397,6 +397,28 @@ def pc_control_tests(tmp: Path) -> None:
     capture._on_bus_message(None, types.SimpleNamespace(type=pc_remote.Gst.MessageType.EOS))  # noqa: SLF001
     check("…but nothing after the capture was stopped", len(reported) == 2)
 
+    # Quality adaptation on a lossy link: quick sends between stalls must not undo the lowering.
+    adaptive = real_streamer.__new__(real_streamer)
+    adaptive._pipeline = types.SimpleNamespace(get_by_name=lambda _n: None)  # noqa: SLF001
+    adaptive.quality = adaptive.max_quality = 40
+    clock = [1000.0]
+    real_time, pc_remote.time = pc_remote.time, types.SimpleNamespace(monotonic=lambda: clock[0])
+    try:
+        adaptive.adapt(2.0)
+        check("a slow send lowers the quality", adaptive.quality == 30)
+        clock[0] += adaptive.HOLD_SECONDS - 1
+        adaptive.adapt(0.01)
+        check("a quick send during the hold-down leaves it low", adaptive.quality == 30)
+        adaptive.adapt(2.0)
+        clock[0] += adaptive.HOLD_SECONDS - 1
+        adaptive.adapt(0.01)
+        check("another slow send lowers it further and restarts the hold-down", adaptive.quality == 20)
+        clock[0] += 2
+        adaptive.adapt(0.01)
+        check("after the hold-down a quick send raises it again", adaptive.quality == 25)
+    finally:
+        pc_remote.time = real_time
+
     print("8. input that outlives its session")
     bus = FakeBus()
     remote = new_remote(bus)
