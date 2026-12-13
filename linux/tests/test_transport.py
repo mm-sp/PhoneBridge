@@ -7,6 +7,7 @@ Android client will (compare SHA-256 of the peer cert to the fingerprint
 handed out at pairing time), then round-trips an encrypted envelope.
 Run directly: `python3 tests/test_transport.py`
 """
+import os.path as _p, sys as _s; _s.path.insert(0, _p.dirname(_p.abspath(__file__))); import _home  # noqa: E401,E402,F401  (first: isolates HOME)
 import asyncio
 import hashlib
 import shutil

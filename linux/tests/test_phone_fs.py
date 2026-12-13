@@ -2,6 +2,7 @@
 """FUSE phone mount: real FUSE mount in a temp dir, a real control server, and a fake phone that answers
 files.list / files.get like the Android app (data connection + sha256). Skips if fusepy or /dev/fuse
 are unavailable. Run with a Python that has fusepy: `python tests/test_phone_fs.py`"""
+import os.path as _p, sys as _s; _s.path.insert(0, _p.dirname(_p.abspath(__file__))); import _home  # noqa: E401,E402,F401  (first: isolates HOME)
 import asyncio
 import faulthandler
 import hashlib
@@ -55,9 +56,9 @@ async def fake_phone(port, fp, key, stop, ident, tls_fp):
     cipher = session.cipher
     seq = [0]
 
-    async def send(t, p):
+    async def send(t, p, re=None):
         seq[0] += 1
-        w.write(crypto.pack_frame(cipher.encrypt(Envelope("control", t, seq[0], p).to_json())))
+        w.write(crypto.pack_frame(cipher.encrypt(Envelope("control", t, seq[0], p, re=re).to_json())))
         await w.drain()
 
     async def stream(path, tid):
@@ -86,12 +87,12 @@ async def fake_phone(port, fp, key, stop, ident, tls_fp):
         if env.type == "files.list":
             path = env.payload["path"]
             entries = [{"name": n_, "is_dir": d, "size": s, "mtime": 1700000000000} for n_, d, s in TREE[path]]
-            await send("files.list_result", {"path": path, "entries": entries})
+            await send("files.list_result", {"path": path, "entries": entries}, env.req)
         elif env.type == "files.get":
             path = env.payload["path"]
             tid = "t" + str(abs(hash(path)))[:10]
             await send("file.offer", {"transfer_id": tid, "filename": Path(path).name, "size": len(FILES[path]),
-                                      "mime": "x/y", "resume_key": "rk" + tid, "data_conn": True, "source_path": path})
+                                      "mime": "x/y", "resume_key": "rk" + tid, "data_conn": True, "source_path": path}, env.req)
             awaiting[tid] = path
         elif env.type == "file.accept":
             tid = env.payload["transfer_id"]
@@ -113,10 +114,10 @@ async def main_async():
     server = transport.ControlChannelServer(port=0)
     await server.start()
     port = server._server.sockets[0].getsockname()[1]  # noqa: SLF001
-    asyncio.ensure_future(server.serve_forever())
+    serving = asyncio.ensure_future(server.serve_forever())  # noqa: F841 - asyncio keeps only weak references to tasks
     file_transfer.register(server, lambda _p: tmp / "downloads", None, None)
     stop = asyncio.Event()
-    asyncio.ensure_future(fake_phone(port, "cafe", key, stop, ident, server.cert_fingerprint))
+    phone = asyncio.ensure_future(fake_phone(port, "cafe", key, stop, ident, server.cert_fingerprint))  # noqa: F841 - or it can be collected mid-test
     await asyncio.sleep(0.4)
 
     loop = asyncio.get_running_loop()

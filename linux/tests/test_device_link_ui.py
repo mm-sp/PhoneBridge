@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """The Device card says HOW the phone is connected (USB / Wi-Fi / mobile data / hotspot), not just "Connected".
 Needs a display or xvfb-run: `xvfb-run -a python3 tests/test_device_link_ui.py`"""
+import os.path as _p, sys as _s; _s.path.insert(0, _p.dirname(_p.abspath(__file__))); import _home  # noqa: E401,E402,F401  (first: isolates HOME)
 import os
 import sys
 import tempfile

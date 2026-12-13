@@ -11,6 +11,8 @@ from gi.repository import Adw, GLib, Gtk  # noqa: E402
 from .loading import LoadingBar, LoadingMixin
 from .notifications_page import friendly_time
 
+DIAL_REPORT_MS = 30_000   # a call the phone places is reported within seconds
+
 _CALL_ICONS = {
     "incoming": ("call-incoming-symbolic", "Incoming"),
     "outgoing": ("call-outgoing-symbolic", "Outgoing"),
@@ -46,6 +48,10 @@ class CallsPage(Gtk.Box, LoadingMixin):
         self._contacts: list[dict] = []
         self._loaded = False
         self._call_started: float | None = None
+        self._dialing = False      # the banner shows a call asked for here that the phone hasn't reported yet
+        self._dials = 0
+        self._link_lost = False    # the banner only remains for the PC-audio switch
+        self._pc_audio_phone = ""
         self._n_calls = 0
         self._n_missed = 0
         self._loading_bars = {
@@ -206,15 +212,46 @@ class CallsPage(Gtk.Box, LoadingMixin):
     def mark_requested(self) -> None:
         self._loaded = True
 
+    def after_refusal(self, what: str) -> None:
+        if what == "contacts":
+            self._more_contacts_btn.set_sensitive(True)
+            if not self._contacts:
+                self._loaded = False   # ask again the next time the tab is opened
+        else:
+            self._more_calls_btn.set_sensitive(True)
+            if not self._n_calls:
+                self._loaded = False
+
+    def forget_phone(self) -> None:
+        """Another phone takes over: the previous one's call history, contacts and typed number go."""
+        self._loaded = False
+        self._clear_history()
+        self._clear_contacts()
+        self._number.set_text("")
+        self._contact_search.set_text("")
+        self._contact_search.set_placeholder_text("Search contacts")
+        self._recent_count.set_label("")
+        self._more_calls_btn.set_visible(False)
+        self._more_contacts_btn.set_visible(False)
+
+    def _clear_history(self) -> None:
+        # (get_first_child() would also return the list's placeholder, so walk the rows)
+        while (row := self._recent_list.get_row_at_index(0)) is not None:
+            self._recent_list.remove(row)
+        self._n_calls = 0
+        self._n_missed = 0
+
+    def _clear_contacts(self) -> None:
+        self._contacts = []
+        while (row := self._contact_list.get_row_at_index(0)) is not None:
+            self._contact_list.remove(row)
+
     def set_history(self, payload: dict) -> None:
         """A page of the call log: offset 0 replaces, later pages append."""
         self._loaded = True
         calls = payload.get("calls", [])
         if not payload.get("offset"):
-            while (child := self._recent_list.get_first_child()) is not None:
-                self._recent_list.remove(child)
-            self._n_calls = 0
-            self._n_missed = 0
+            self._clear_history()
         self._n_calls += len(calls)
         missed = 0
         for c in calls:
@@ -244,9 +281,7 @@ class CallsPage(Gtk.Box, LoadingMixin):
         """A page of contacts (A-Z): offset 0 replaces, later pages append."""
         contacts = payload.get("contacts", [])
         if not payload.get("offset"):
-            self._contacts = []
-            while (child := self._contact_list.get_first_child()) is not None:
-                self._contact_list.remove(child)
+            self._clear_contacts()
         self._contacts = self._contacts + contacts
         self._more_contacts_btn.set_visible(bool(payload.get("has_more")))
         self._more_contacts_btn.set_sensitive(True)
@@ -284,8 +319,10 @@ class CallsPage(Gtk.Box, LoadingMixin):
 
     def _dial(self, number: str) -> None:
         number = number.strip()
-        if number:
-            self._on_dial(number)
+        if number and self._on_dial(number) is not False:   # False: no phone connected, nothing is being called
+            self._dialing = True
+            self._dials += 1
+            GLib.timeout_add(DIAL_REPORT_MS, self._dial_unreported, self._dials)
             self._call_box.set_visible(True)
             self._call_title.set_label(f"Calling {self._name_for(number) or number}…")
             self._call_sub.set_label("Talk on your phone (or its headset)")
@@ -301,7 +338,38 @@ class CallsPage(Gtk.Box, LoadingMixin):
 
     # ---------------------------------------------------------------- live call
 
+    def dial_refused(self) -> None:
+        """The phone didn't place the call asked for here: take the "Calling…" banner away (never a real call's)."""
+        if self._dialing and self._call_started is None:
+            self._call_box.set_visible(False)
+        self._dialing = False
+
+    def _dial_unreported(self, dial: int) -> bool:
+        """The phone says nothing about a call it couldn't place (a missing phone permission, no signal), nor about any
+        call when "Calls and contacts" is switched off there: the banner must not claim "Calling…" for ever."""
+        if dial == self._dials and self._dialing and self._call_started is None:
+            self._dialing = False
+            self._call_box.set_visible(False)
+        return False
+
+    def on_disconnected(self) -> None:
+        """Without the link nothing more is heard about a call and its buttons do nothing. Call audio that goes through
+        this PC (Bluetooth) may well be running still: it is left alone, with its switch."""
+        self._dialing = False
+        if not self._pc_audio:
+            self.on_state({"state": "ended"})
+            return
+        self._call_started = None
+        self._reset_toggles()
+        self._call_box.set_visible(True)
+        self._call_title.set_label("Call audio is still routed to this PC")   # (stays true after a reconnect)
+        self._call_sub.set_label("The call controls were lost with the phone's connection")
+        self._set_buttons(ringing=False, active=False)
+        self._pc_audio_btn.set_visible(True)
+        self._link_lost = True
+
     def on_ringing(self, caller_name: str, number: str) -> None:
+        self._dialing = self._link_lost = False
         self._call_box.set_visible(True)
         who = caller_name or self._name_for(number) or number or "Unknown caller"
         self._call_title.set_label(f"Incoming call: {who}")
@@ -312,6 +380,7 @@ class CallsPage(Gtk.Box, LoadingMixin):
     def on_state(self, payload: dict) -> None:
         state = payload.get("state", "")
         number = payload.get("number", "")
+        self._dialing = self._link_lost = False
         if state == "active":
             who = payload.get("caller_name") or self._name_for(number) or number or "Call"
             self._call_box.set_visible(True)
@@ -323,10 +392,13 @@ class CallsPage(Gtk.Box, LoadingMixin):
             self._call_started = None
             if self._pc_audio:
                 self._pc_audio_btn.set_active(False)  # restores the phone's normal Bluetooth profile
-            self._muted = False
-            self._speaker = False
-            self._mute_btn.set_label("Mute")
-            self._speaker_btn.set_label("Speaker")
+            self._reset_toggles()
+
+    def _reset_toggles(self) -> None:
+        self._muted = False
+        self._speaker = False
+        self._mute_btn.set_label("Mute")
+        self._speaker_btn.set_label("Speaker")
 
     def _phone_name(self) -> str:
         root = self.get_root()
@@ -340,10 +412,17 @@ class CallsPage(Gtk.Box, LoadingMixin):
 
         from .. import call_audio
 
-        want, name = button.get_active(), self._phone_name()
+        want = button.get_active()
+        # Switching back uses the name from switching on: by then the phone may be disconnected from PhoneBridge.
+        name = self._phone_name() if want else self._pc_audio_phone
         if want == self._pc_audio or not name:
             return
         self._pc_audio = want
+        if want:
+            self._pc_audio_phone = name
+        elif self._link_lost:
+            self._link_lost = False
+            self._call_box.set_visible(False)
 
         def work() -> None:
             if want:

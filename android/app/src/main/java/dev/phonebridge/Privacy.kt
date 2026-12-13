@@ -18,7 +18,8 @@ object Privacy {
         "com.google.android.gms.auth.api.credentials",
     )
 
-    private val CODE_WORDS = Regex("(?i)\\b(otp|one[- ]time|verification|security code|passcode|login code|2fa|two[- ]factor|auth(entication)? code)\\b")
+    private val CODE_WORDS = Regex("(?i)\\b(otp|one[- ]time|verification|security code|passcode|login code|2fa|two[- ]factor|auth(entication)? code|" +
+        "code is|your( \\w+)? (code|pin)|pin is)\\b")
     private val SECRET_WORDS = Regex("(?i)\\b(password|passcode|passphrase|cvv|cvc)\\b")
     private val DIGIT_RUN = Regex("\\b\\d{4,8}\\b")
 
@@ -33,7 +34,7 @@ object Privacy {
     // ---- settings
     private fun prefs(ctx: Context) = ctx.applicationContext.getSharedPreferences("privacy", Context.MODE_PRIVATE)
 
-    fun notificationsEnabled(ctx: Context) = prefs(ctx).getBoolean("notif_enabled", true)
+    fun notificationsEnabled(ctx: Context) = prefs(ctx).getBoolean("notif_enabled", false)
     fun setNotificationsEnabled(ctx: Context, on: Boolean) = log(ctx, prefs(ctx).edit().putBoolean("notif_enabled", on), "notifications_enabled", on)
     fun hideNotificationText(ctx: Context) = prefs(ctx).getBoolean("notif_hide_all", false)
     fun setHideNotificationText(ctx: Context, on: Boolean) = log(ctx, prefs(ctx).edit().putBoolean("notif_hide_all", on), "notifications_hide_text", on)
@@ -47,7 +48,7 @@ object Privacy {
         PhoneAudit.log(ctx, "privacy.changed", "setting" to "notifications_blocked_apps", "count" to set.size)
     }
 
-    fun clipboardEnabled(ctx: Context) = prefs(ctx).getBoolean("clip_enabled", true)
+    fun clipboardEnabled(ctx: Context) = prefs(ctx).getBoolean("clip_enabled", false)
     fun setClipboardEnabled(ctx: Context, on: Boolean) = log(ctx, prefs(ctx).edit().putBoolean("clip_enabled", on), "clipboard_sync", on)
 
     /** Seconds after which text received from the PC is removed from the phone clipboard (0 = keep). */

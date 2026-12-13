@@ -2,6 +2,7 @@
 """Security hardening checks: replayed control frames are rejected, and PC file browsing/fetching
 can't reach hidden paths (~/.ssh, ~/.config/phonebridge keys...) or escape ~ through symlinks.
 Run: `python3 tests/test_hardening.py`"""
+import os.path as _p, sys as _s; _s.path.insert(0, _p.dirname(_p.abspath(__file__))); import _home  # noqa: E401,E402,F401  (first: isolates HOME)
 import os
 import sys
 import tempfile
@@ -64,24 +65,6 @@ check("PC frame reflected back at the PC is rejected", fails(lambda: pc.decrypt(
 check("phone frame reflected back at the phone is rejected", fails(lambda: phone.decrypt(phone.encrypt(b"x"))))
 check("a frame with no direction label (v2 format) is rejected",
       fails(lambda: phone.decrypt((n := os.urandom(12)) + crypto.AESGCM(key).encrypt(n, b"x", None))))
-
-with tempfile.TemporaryDirectory() as tmp:
-    home = Path(tmp).resolve()
-    (home / ".ssh").mkdir(); (home / ".ssh/id_rsa").write_text("secret")
-    (home / "Docs").mkdir(); (home / "Docs/a.txt").write_text("hi")
-    outside = Path(tempfile.mkdtemp()); (outside / "x.txt").write_text("out")
-    (home / "link").symlink_to(outside)
-    (home / "Docs/.hidden").write_text("h")
-    pc_info.HOME = home
-    check("normal file allowed", pc_info.resolve_home_file("Docs/a.txt") == home / "Docs/a.txt")
-    check(".ssh key refused", pc_info.resolve_home_file(".ssh/id_rsa") is None)
-    check("hidden file in visible dir refused", pc_info.resolve_home_file("Docs/.hidden") is None)
-    check("../ escape refused", pc_info.resolve_home_file("../" + outside.name + "/x.txt") is None)
-    check("symlink escape refused", pc_info.resolve_home_file("link/x.txt") is None)
-    check("home itself is not a file", pc_info.resolve_home_file("") is None)
-    check(".ssh listing refused", bool(pc_info.list_dir(".ssh").get("error")))
-    check("symlink listing refused", bool(pc_info.list_dir("link").get("error")))
-    check("normal listing works", [e["name"] for e in pc_info.list_dir("Docs")["entries"]] == ["a.txt"])
 
 print("privacy settings")
 import tempfile as _tf

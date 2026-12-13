@@ -81,12 +81,42 @@ def discovery_tag(session_key: bytes, bucket: int) -> str:
     return h.finalize().hex()[:32]
 
 
-def relay_room(session_key: bytes) -> str:
-    """Name of this pairing's meeting point on a relay server: HMAC(session_key, label)[:32 hex]. Only the
-    two paired devices can compute it, so the relay needs no accounts and can't link rooms to people."""
+def relay_identity(session_key: bytes):
+    """The Ed25519 key both paired devices derive from their pairing key, used only to register at a relay."""
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
     h = hmac.HMAC(session_key, hashes.SHA256())
-    h.update(b"phonebridge-relay-v1")
-    return h.finalize().hex()[:32]
+    h.update(b"phonebridge-relay-auth-v2")
+    return Ed25519PrivateKey.from_private_bytes(h.finalize())
+
+
+def relay_public(session_key: bytes) -> bytes:
+    from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+
+    return relay_identity(session_key).public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
+
+
+def relay_room_of(public: bytes) -> str:
+    """The room a relay identity owns: the relay can check this without any secret."""
+    digest = hashes.Hash(hashes.SHA256())
+    digest.update(b"phonebridge-relay-room-v2")
+    digest.update(public)
+    return digest.finalize().hex()[:32]
+
+
+def relay_room(session_key: bytes) -> str:
+    """Name of this pairing's meeting point on a relay server (PROTOCOL.md section 1g)."""
+    return relay_room_of(relay_public(session_key))
+
+
+def relay_signed_text(role: str, room: str, nonce: str) -> bytes:
+    return f"PBRELAY2|{role}|{room}|{nonce}".encode("ascii")
+
+
+def relay_auth_line(session_key: bytes, role: str, room: str, nonce: str) -> bytes:
+    """The answer to a relay's CHALLENGE: proof that the sender holds the pairing the room belongs to."""
+    signature = relay_identity(session_key).sign(relay_signed_text(role, room, nonce))
+    return b"AUTH %s %s\n" % (base64.b64encode(relay_public(session_key)), base64.b64encode(signature))
 
 
 DISCOVERY_BUCKET_SECONDS = 300

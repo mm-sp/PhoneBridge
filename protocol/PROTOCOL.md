@@ -110,30 +110,59 @@ reachable at a known address. Packets are paced in bursts of 8; there is no retr
 
 ## 1g. Optional relay (away from the PC's network)
 
-Off by default; PhoneBridge never needs it on one network. If you run `python3 -m phonebridge.relay_server`
-(default port 28200) on a machine both devices can reach, and enter its address in the PC app (Device tab → "Use
-away from home", or `~/.config/phonebridge/relay.json` = `{"host", "port"}`, or `$PHONEBRIDGE_RELAY=host[:port]`),
-a phone that cannot reach the PC directly connects through it. No accounts, nothing stored; the relay forwards bytes.
+Off by default on both sides; PhoneBridge never needs it on one network. **No relay is provided or hosted by the
+project.** You run `python3 -m phonebridge.relay_server` (default port 28200) on a machine both devices can reach, enter
+its address in the PC app (Device tab, or `~/.config/phonebridge/relay.json` = `{"host", "port"}`, or
+`$PHONEBRIDGE_RELAY=host[:port]`), and approve it on the phone. This is the only way across networks: there is no NAT
+traversal (no STUN, TURN or ICE) and no direct remote path.
 
-- **Room:** `HMAC-SHA256(session_key, "phonebridge-relay-v1")` as hex, first 32 characters. Only the two paired
-  devices can compute it.
-- **PC:** keeps 3 idle outbound connections ("slots") per paired phone, each starting `PBRELAY pc <room>\n`.
-- **Phone:** sends `PBRELAY phone <room>\n`. The relay takes a live slot, sends `GO\n` to the PC, the PC answers
-  `READY\n` and starts a TLS *server* handshake on that socket; only then does the relay answer the phone `OK\n` and
-  copy bytes both ways. No waiting slot: `NOPC\n`. The phone then runs the normal pinned-TLS client handshake through
-  the tunnel and everything in sections 2-3 (control, file data and TCP video connections) is unchanged. A
-  replacement slot is parked as soon as one is taken, since a phone opens several connections.
-- **Config push:** while connected, the PC sends `relay.config {host, port}` (empty host = off) so the phone knows
-  the relay without typing it. The phone tries direct -> mDNS -> UDP discovery -> relay.
-- **Not relayed:** UDP video (the phone falls back to TCP video), mDNS/BLE wake. The PC does not record the
-  relay's address as the phone's LAN address.
-- **What the relay learns:** that a room was used, when, from which IPs, and how many bytes. It can drop or delay
-  traffic. It cannot read or alter it: TLS is pinned to the PC's certificate and every frame is AES-GCM under the
-  pairing key. Limits: 8 slots per room, 10,000 rooms. Rooms are unguessable (128 bits) but not rate-limited per IP —
-  firewall it or run it privately. There is no TLS on the relay's own port and no authentication of the room name
-  beyond secrecy; put it on a host you control.
+**Registration (PBRELAY2).** Both ends derive one Ed25519 key from the pairing key:
+`seed = HMAC-SHA256(session_key, "phonebridge-relay-auth-v2")`. The room is the first 32 hex characters of
+`SHA256("phonebridge-relay-room-v2" || public_key)`.
+
+```
+client -> PBRELAY2 <pc|phone> <room>\n
+relay  -> CHALLENGE <32 hex, fresh each time>\n
+client -> AUTH <base64 public key> <base64 signature of "PBRELAY2|role|room|challenge">\n
+```
+
+The relay checks that the room is the hash of the key and verifies the signature; anything else is disconnected without
+disturbing the room. A seen room name or a recorded answer is therefore useless. The relay learns no secret.
+
+- **Who is served.** Anyone can make a key, and so a room. The relay therefore serves only the rooms in its allow file
+  (`--allow-file`; `--list-rooms` on the PC prints them; the file is re-read when it changes). A new or repeated pairing
+  has a new room. `--open` serves anybody and is only for a private network.
+- **PC:** keeps 3 parked connections ("slots") per paired phone whose remote access is allowed.
+- **Joining:** the relay takes a live slot, sends `GO\n` to the PC, the PC answers `READY\n` and starts a TLS *server*
+  handshake; then the relay answers the phone `OK\n` and copies bytes both ways. No slot: `NOPC\n`.
+- **End to end:** the phone then runs the normal pinned-TLS connection and the section 1h handshake through the tunnel.
+  The relay is not a TLS endpoint; every grant and permission is checked as on the LAN. Remote access grants nothing.
+- **Configuration.** While connected, the PC sends `relay.config {host, port}` (empty host = off). This is only a
+  **proposal**: the phone uses a relay only after its owner approves exactly that host and port for that PC on the
+  Security tab (including, as a separate choice, private-network addresses). The phone answers
+  `relay.status {status}`: `proposed`, `pending`, `unchanged`, `declined`, `invalid`, `cleared`, later `approved`,
+  `declined` or `removed`. A declined value is not asked again for 24 hours; an approval ends on removal, a new
+  pairing, or 90 days without use. Relays stored by earlier versions are discarded.
+- **Route order:** USB, LAN address, discovered address, relay.
+- **Which relay the phone accepts:** an IPv4/IPv6 literal or DNS name of at least two labels; port 443 or 1024-65535;
+  every resolved address public unless private addresses were approved; loopback, link-local and special-use
+  addresses never. The phone connects the validated literal address, caps reply lines, and allows 15 s in all up to
+  the end of the handshake.
+- **Per phone on the PC:** "Connect from other networks" (Security tab). Deny withdraws that phone's slots and ends
+  its relayed session.
+- **Relay limits** (`relay_server.Limits`): 2000 connections, 64 open and 120 new per minute per address, 8 slots per
+  room, 8 joined connections per room, 10,000 rooms, 256 not yet signed in (the oldest is dropped), 10 s to register, a joined pair closed after 300 s of silence or 8 GiB in one direction.
+- **What the relay learns:** a per-pairing public key and room, IP addresses, times and byte counts. It can drop or
+  delay traffic, not read or change it. The relay's own port has no TLS.
+- **Not relayed:** UDP video (TCP video is used), mDNS and BLE wake.
+- **Compatibility:** PBRELAY2 replaces `PBRELAY`. Update relay server, PC and phone together; old and new refuse each
+  other, and nothing falls back to the old protocol.
 
 ## 1c. File transfer v2 (one data connection per file)
+
+**Offer fields are checked first.** `transfer_id` (1-128 characters), `data_conn` (`true`) and `size` (a whole number,
+0 or more) are required; `filename`, `resume_key`, `source_path`, `mime` and `dest_path` are text when present. An offer
+that fails this is answered with `file.reject`; one repeating the id of a running transfer is ignored.
 
 Files no longer travel on the control connection (that blocked every other message for the
 length of a transfer). The sender announces the file on the control channel; the phone then
@@ -152,10 +181,20 @@ opens a **separate TLS connection per file** (the PC is always the server):
    (on `BAD` the partial file is discarded). Frames are capped at 8 MiB everywhere.
 5. The receiver saves `file.saved {transfer_id, filename, path}` (PC->phone).
 
-Several transfers can run at once and the control channel stays free while they do.
+Several transfers can run at once and the control channel stays free while they do. Two running transfers never write
+the same partial: a second offer with the same `resume_key` on the same control session gets a partial of its own
+(`offset` 0, not kept if it fails), while one from a newer session is a retry, which ends the old transfer and resumes.
+
+For an upload (phone->PC) the PC gives up, reports the file as failed and keeps any partial for a resume when no data
+connection arrives within 120 s of `file.accept`, or when a running one delivers nothing for 120 s. There is no limit
+on the length of a transfer that keeps delivering. The phone gives an upload up when the control link an offer went out
+on is lost before the PC answered it (the answer can only come over that link), or when one frame it is writing to the
+data connection isn't taken within 120 s.
 
 ## 1d. Discovery
 
+- **Names:** the service is `PhoneBridge-<4 hex>`, its target a random `pb-<12 hex>.local` made at each start; `name` in the
+  pairing offer and `hostname` in `pc.info` are a display name, never the machine's host name.
 - **mDNS / DNS-SD:** the PC advertises `_phonebridge._tcp` (Avahi) with TXT `cert=<first 16 hex of the TLS
   cert fingerprint>`; the phone (NsdManager) tries it before UDP broadcast.
 - **UDP broadcast (28101):** the phone sends `{"phonebridge":"discover","tag":HMAC(session_key,
@@ -168,11 +207,10 @@ Several transfers can run at once and the control channel stays free while they 
 
 The `<fingerprint>\n` line is not a secret. The PC therefore waits (15 s) for **one frame that decrypts with
 the session key** before it replaces an existing connection, remembers the phone's address or tells the UI.
-Phone-controlling-PC features (`pc.*`, `pcfiles.*`: shell, files, remote input, screen view, clipboard read)
-are refused with `pc.status {denied:true}` unless the user enabled **Allow PC control** for that phone on the
-PC (off by default). The phone pings every 30 s; the idle timeout is 100 s (PC) / 90 s (phone).
+Phone-controlling-PC features (`pc.*`, `pcfiles.*`: files, remote input, screen view, clipboard read; the `pc.term_*` messages are always refused, see 4c)
+each need their own capability, granted on the PC (section 4c, "PC capabilities"; all off by default). The phone pings every 30 s; the idle timeout is 100 s (PC) / 90 s (phone).
 
-## 1h. Protocol v4: device identities, forward secrecy, key rotation
+## 1h. Protocol v5: device identities, forward secrecy, key rotation
 
 **Identities.** Every device has a long-term Ed25519 key pair. The public keys are exchanged at the very end of
 pairing (pairing protocol v3): the PC's `id_pub` rides in the `lan_info` frame and the phone answers with
@@ -181,46 +219,59 @@ cannot substitute his own). Private keys never leave their device: PC = desktop 
 Android-Keystore AES key.
 
 **Connection handshake** (replaces "first frame is any message sealed with the pairing key"). After TLS and the ident
-line `<fp>\n`, with `K_hs = HKDF(pairing_key, info="phonebridge-v4|handshake")`:
+line `<fp>\n`, with `K_hs = HKDF(pairing_key, info="phonebridge-v5|handshake")`:
 
-1. phone -> PC: `AES-GCM(K_hs, aad="phonebridge-v4|hs|phone>pc")` of
-   `{"v":4,"eph":b64(X25519 pub),"n":b64(16 random),"sig":b64(Ed25519_phone("phonebridge-v4|client|fp|tls_cert_sha256|eph|n"))}`
-2. PC -> phone (aad `...|pc>phone`): `{"v":4,"eph","n","sig":Ed25519_pc("phonebridge-v4|server|fp|tls_cert_sha256|c_eph|c_n|eph|n")}`
-3. `master = HKDF(X25519(eph_c, eph_s), salt=pairing_key, info="phonebridge-v4|master|" || SHA256(server_signed_msg))`;
-   `c2s`/`s2c` = HKDF(master, info "phonebridge-v4|c2s" / "...|s2c"); `exporter` = HKDF(master, info "phonebridge-v4|exporter").
+1. phone -> PC: `AES-GCM(K_hs, aad="phonebridge-v5|hs|phone>pc")` of
+   `{"v":5,"eph":b64(X25519 pub),"n":b64(16 random),"sig":b64(Ed25519_phone("phonebridge-v5|client|fp|tls_cert_sha256|eph|n"))}`
+2. PC -> phone (aad `...|pc>phone`): `{"v":5,"eph","n","sig":Ed25519_pc("phonebridge-v5|server|fp|tls_cert_sha256|c_eph|c_n|eph|n")}`
+3. `master = HKDF(X25519(eph_c, eph_s), salt=pairing_key, info="phonebridge-v5|master|" || SHA256(server_signed_msg))`;
+   `c2s`/`s2c` = HKDF(master, info "phonebridge-v5|c2s" / "...|s2c"); `exporter` = HKDF(master, info "phonebridge-v5|exporter").
 
 Ephemeral keys are discarded, so later compromise of the pairing key and both identity keys does not reveal recorded
 sessions (forward secrecy). The pairing key still gates the handshake; the signatures mean the pairing key alone can't
 impersonate either device; they cover the PC's TLS certificate hash (channel binding). Frames then use the per-direction
 keys with the v3 direction AAD. A pairing without `identity_pub`, a v3-style first frame or a bad signature is refused.
 
-**Derived keys.** File data connections use `HKDF(exporter, "phonebridge-v4|data|file|<transfer_id>")`, the video
-connection `...|data|video`, UDP video `HKDF(exporter, "phonebridge-v4|udp")`. A data connection or UDP datagram is only
+**Derived keys.** File data connections use `HKDF(exporter, "phonebridge-v5|data|file|<transfer_id>")`, the video
+connection `...|data|video`, UDP video `HKDF(exporter, "phonebridge-v5|udp")`. A data connection or UDP datagram is only
 accepted while the control session that owns the exporter is live.
 
-**Rotation.** The PC starts a rekey after 1,000,000 frames or one hour: `rekey {eph}` (PC->phone), `rekey.ack {eph}`
+**Rotation.** The PC starts a rekey after 1,000,000 frames or one hour: `rekey {eph, gen}` (PC->phone), `rekey.ack {eph, gen}`
 (phone->PC, last frame under the old phone->PC key; the phone then sends with the new key), `rekey.done` (PC->phone, last
 frame under the old PC->phone key; the PC then sends with the new key). New master = `HKDF(X25519(e1,e2), salt=old master,
-info="phonebridge-v4|rekey|<generation>")`. The exporter is unchanged for the session.
+info="phonebridge-v5|rekey|<generation>")`. The exporter is unchanged for the session. `gen` is the next generation; the PC
+requires it echoed and closes the session if no `rekey.ack` arrives within 5 s.
 
 ## 1i. Session lifecycle: key confirmation, termination, identity rotation, cancelling, USB
 
-* **Key confirmation.** After the v4 handshake reply the PC does not count the session (or drop an existing one for the same
+* **Key confirmation.** After the v5 handshake reply the PC does not count the session (or drop an existing one for the same
   phone) until the phone's first frame decrypts under the new keys. A replayed recorded hello therefore cannot displace the
   real phone. The Android app's first frame is `device.info`.
 * **Termination.** `session.end {reason}` is an authenticated close (`closed`, `revoked`, `disconnect_all`, `unpaired`,
   `emergency`, `app_stopped`). A link that ends without one is recorded as *abrupt* (reset or truncation).
-* **Identity rotation.** `identity.rotate {new_pub, sig}` where `sig = Ed25519_old("phonebridge-v4|rotate|<fp>|<new_pub>")`
+* **Identity rotation.** `identity.rotate {new_pub, counter, sig}` where
+  `sig = Ed25519_old("phonebridge-v5|rotate|<fp>|<fingerprint of the old key>|<counter>|<new_pub>")` and `counter` is one
+  more than the rotations the receiver has applied from that side (a repeat of the last one is only acknowledged; any
+  other number is refused). Both sides show a notice. The phone also accepts the PC's previous key in a handshake until
+  the PC has signed with the new one,
   is accepted in either direction; the receiver replies `identity.rotated {new_pub}`. The PC keeps a rotated phone's previous
-  key acceptable until the phone signs in with the new one, and signs a phone's handshake with the PC key that phone last
-  acknowledged (so an offline phone is never locked out); a PC rotation notice is sent right after such a handshake.
+  key acceptable until the phone signs in with the new one (and, while the phone still signs in with the previous key,
+  repeats `identity.rotated` after each handshake in case the first one was lost), and signs a phone's handshake with the
+  PC key that phone last acknowledged (so an offline phone is never locked out); a PC rotation notice is sent right after
+  such a handshake. While its own rotation is unacknowledged the phone sends that same key again (once per link, when asked
+  to rotate), never a newer one, which it could not get acknowledged if the PC had already taken the first.
 * **Cancelling transfers.** `file.cancel {transfer_id}` (either direction) stops the stream, closes the data connection and
   deletes the receiver's partial download. Partial downloads are private (PC: 0600; phone: app-private storage, copied into
   the shared folder only after the SHA-256 check) and partials older than 7 days are purged.
 * **USB.** `adb reverse tcp:<port> tcp:<port>` makes the phone's `127.0.0.1:<port>` reach the PC's control port over the cable
   only. The phone tries it first; data connections follow the control connection's route; UDP video is not used over USB.
+* **Unsolicited `pong`.** While an "Ask" prompt holds up the PC's reading, it sends `pong` every 20 s so the phone does not
+  take the silent link for dead; receivers ignore a `pong` they did not ask for.
 * **Permission denials.** `permission.denied {feature, type}` is the reply to a request the other side's permission manager
-  refused.
+  refused (or, for a request that cannot wait, is still asking its user about). The phone also repeats the request's
+  `transfer_id`, `request_id` or `path` when it had one, so the PC can tell which request failed; it never repeats
+  content such as numbers, texts or file names of an offer. The PC repeats the `transfer_id` of a refused offer. A refused
+  `file.offer` gets no `file.reject`, so the sender ends that transfer on the denial.
 
 ## 1j. Pairing v4: SPAKE2 PIN verification and the USB route
 
@@ -252,6 +303,35 @@ guesses offline. A pairing v3 hello (HMAC proof) is refused with "update PhoneBr
 `adb reverse tcp:28102 tcp:28102`; the phone tries `127.0.0.1:<pport>` first (no probe: the PC accepts a single connection),
 and falls back to the QR's LAN addresses, discovery or Bluetooth if nothing answers. The exchange is identical; the PC
 removes the tunnel when the dialog closes. Nothing is exposed on any network.
+
+## 1k. Protocol version 5: versions and request ids
+
+**Versions.** Pairing and session version are both 5 and exactly one version is accepted; nothing negotiates down and no
+older version is retried. Session labels are `phonebridge-v5|...` (section 1h). A v5 PC that gets a hello it cannot open
+tries the v4 handshake key only to recognise it, then writes `PBVERSION 5 4\n` and closes: no session, an audit record,
+not counted as a failed login. A 1.4.0 phone cannot read the marker and shows its ordinary connection failure. A 1.4.0
+PC refuses a v5 phone silently. **Update both apps together.** Pairing keys and identities are unchanged. The relay
+protocol (1g) does not carry a version of this protocol and needs no change.
+
+**Envelope.** `{ch, type, seq, payload, req?, re?}`. `req`/`re` are 16 random bytes, base64url, matching
+`^[A-Za-z0-9_-]{16,32}$`. A message with a missing or mistyped field ends the session. `seq` must be new within the window
+(replays end the session).
+
+**Rules.** Each side remembers what it asked for on this connection only (120 s, at most 256). A message with `re` is
+only ever a reply: unknown or used ids, the wrong reply type and late answers are dropped and recorded. A request id the
+peer has already used is dropped.
+
+| Requests that carry `req` | Replies not taken without a matching `re` |
+|---|---|
+| PC: `files.list`, `files.get`, `photos.list`, `photos.get`, `sms.list_threads`, `sms.get_thread`, `calls.history_request`, `contacts.list_request`, `apps.list_request`, `hotspot.request` | `files.list_result`, `photos.list_result`, `sms.thread_list`, `contacts.list`, `apps.list`, a `file.offer` naming `source_path` or `photo_id`, a `hotspot.state` carrying `ssid`/`password` |
+| Phone: `pc.info_request`, `pc.ports_request`, `pc.servers_request`, `pc.server_action`, `pc.apps_request`, `pcfiles.list`, `pcfiles.get`, `pc.clipboard_get` | `pc.info`, `pc.ports`, `pc.servers`, `pc.apps`, `pc.files`, `pc.clipboard` |
+
+The phone saves a file from the PC without a permission prompt only when its `re` answers the phone's own `pcfiles.get`
+(and the permission is not Deny).
+
+**Not correlated:** messages that are also pushed on the phone's or PC's own initiative (`sms.thread_messages`,
+`calls.history`, `notifications.all`, `device.info`, status messages, `error`) are taken without `re`. Video and data
+connection idents are unchanged: they are protected by keys derived from the live session.
 
 ## 2. Reconnection
 
@@ -336,6 +416,11 @@ with `ch` set to `file`/`video` and `payload` holding raw bytes directly
 |---|---|---|
 | `device.info` (extended) | phone→pc | adds `model, android_version, battery_temp_c, battery_health, carrier, network_type, signal_level (0-4), signal_dbm, sim_state, on_wifi, wifi_rssi, wifi_signal_pct, wifi_link_mbps, storage_total, storage_free, ram_total, ram_free` |
 | `device.info_request` | pc→phone | `{}` — phone answers with `device.info` |
+
+`device.info`, `screen.state` and `volume.state` are sent only under the phone's "Phone status" permission (default
+Ask; an unanswered question sends nothing). With it the phone sends `name, model, os, android_version, sdk, battery_pct,
+charging, on_wifi, hotspot_on`. Every other
+field of `device.info` is sent only while the owner has set "Device details" to Allow on the phone (default Deny).
 | `notifications.sync` | pc→phone | `{}` — phone answers with `notifications.all` |
 | `notifications.all` | phone→pc | `{notifications:[<notification.posted payload>…]}` — the full active set, replaces the PC's list |
 | `notifications.unavailable` | phone→pc | `{}` — notification access not granted |
@@ -343,28 +428,35 @@ with `ch` set to `file`/`video` and `payload` holding raw bytes directly
 | `notification.action` (extended) | pc→phone | `action_id`: `dismiss`, `dismiss_all`, `open`, `reply` (+`reply_text`), or `action:<index>` |
 | `sms.thread_list` (extended) | phone→pc | threads add `name` (contact), `count` |
 | `sms.thread_messages` (extended) | phone→pc | adds `address, name`; messages add `status: ok\|sending\|failed` |
-| `sms.sent` | phone→pc | `{thread_id, address}` after an `sms.send` |
+| `sms.sent` | phone→pc | `{thread_id, address}` after an `sms.send`, once the phone's radio has confirmed every part. If sending fails the phone sends `error {message, sms_address, reason}` instead; with no answer from the radio it sends neither. The phone also sends it with `mms: true` to announce a picture message that arrived or was stored (the PC then reloads its conversation list but marks no waiting text as sent) |
 | `calls.history_request` | pc→phone | `{limit}` |
 | `calls.history` | phone→pc | `{calls:[{number, name, type: incoming\|outgoing\|missed\|rejected\|blocked\|voicemail, ts, duration}]}` — also pushed after every call ends |
 | `contacts.list_request` | pc→phone | `{}` |
 | `contacts.list` | phone→pc | `{contacts:[{id, name, starred, numbers:[{number, label}]}]}` |
 | `call.dial` | pc→phone | `{number}` — placed via TelecomManager; audio stays on the phone |
 | `call.action` (extended) | pc→phone | adds `end`, `speaker_on`, `speaker_off` |
-| `call.state` (extended) | phone→pc | adds `number, caller_name, direction` |
+| `call.state` (extended) | phone→pc | adds `number, caller_name, direction`. When a connection starts while a call is ringing or in progress, the phone sends `call.ringing` or `call.state` `active` for it |
 | `photos.list` (extended) | pc→phone | `{offset, limit}` — paged, newest first |
 | `photos.list_result` (extended) | phone→pc | adds `offset, total`; photos add `name, size` |
 | `files.list` | pc→phone | `{path}` — relative to the phone's shared storage root |
 | `files.list_result` | phone→pc | `{path, entries:[{name, is_dir, size, mtime}], free, total, error?}` |
-| `files.get` | pc→phone | `{path}` — answered with `file.offer` (+chunks) carrying `source_path` |
-| `file.offer` (extended) | pc→phone | optional `dest_path` (phone folder to save into, default `Download/PhoneBridge`) |
-| `file.saved` | phone→pc | `{transfer_id, filename, path}` once a PC→phone file is written |
+| `files.get` | pc→phone | `{path}` — answered with `file.offer` (+chunks) carrying `source_path`, or `error {message, source_path}` if the phone can't send it (`photos.get` likewise: `error {message, photo_id}`) |
+| `file.offer` (extended) | pc→phone | optional `dest_path`: a folder inside `Download/PhoneBridge` to save into; any other value is ignored and the file lands in `Download/PhoneBridge` |
+| `file.saved` | phone→pc | `{transfer_id, filename, path}` once a PC→phone file is written (`filename` may differ from the offered one if that name was taken). If writing it fails, the phone sends `error {message, transfer_id}` instead |
 | `webcam.start` (extended) | pc→phone | `{facing: front\|back}` |
 | `webcam.switch` | pc→phone | `{facing}` — restarts the stream on the other camera |
 | `video.started` | phone→pc | `{kind: mirror\|webcam, width, height, rotation, facing?, input_available?}` |
 | `video.stopped` | phone→pc | `{kind}` |
-| `mirror.status` / `webcam.status` | phone→pc | `{state, message}` — consent pending/denied, missing permission, camera errors |
+| `mirror.status` / `webcam.status` | phone→pc | `{state, message}` — consent pending/denied, missing permission, camera errors. `webcam.status` with `error` or `stopped` means no camera stream is running (any more): the PC ends its view |
 | `mirror.input` (extended) | pc→phone | adds `kind: long_press {x,y}` and keys `notifications, quick_settings, power, lock, screenshot, backspace, enter` |
 | `apps.list` (extended) | phone→pc | apps add `system` |
+
+**Phone permissions and pushed data.** A permission set to **Deny** on the phone also stops what the phone would send on
+its own. "Messages (read)": no `sms.new`, `sms.thread_list` or `sms.thread_messages`, and no `sms.sent` announcing an
+incoming picture message (the `sms.sent` confirming a text the PC sent is still sent). "Calls and contacts": no
+`call.ringing`, `call.state`, `calls.history` or `contacts.list`; the PC takes its own "Calling…" banner down if no
+call state arrives within 30 s. With **Ask** these pushes go on until the user refuses that permission's prompt, which
+then holds for the connection like a Deny (the same applies to pushed notifications and clipboard text).
 
 **Paging.** `sms.list_threads`, `sms.get_thread`, `calls.history_request`,
 `contacts.list_request` and `photos.list` take `{offset, limit}` (PC defaults: 20 / 20 / 20 /
@@ -374,10 +466,16 @@ message; each page is returned oldest-first. While building any of these the pho
 `load.progress {what, done, total}` (`what`: sms.threads, sms.thread, calls.history,
 contacts, files, photos, apps) for the PC's progress bars.
 
+A request the phone fails to carry out (a missing Android permission, an unreadable database) is answered with
+`error {message, request}`, `request` being the message type that failed, so the PC can end that tab's loading state
+with the reason.
+
 **LAN discovery (UDP 28101).** If the stored `lan_ip` stops answering (new DHCP lease), the
-phone broadcasts `{"phonebridge":"discover","fp":"<fingerprint>"}`; the PC replies
-`{"phonebridge":"here","port":28100}` only for fingerprints it has a pairing record for,
-and the phone connects to the replying address (TLS pinning still applies).
+phone broadcasts `{"phonebridge":"discover","tag":"<tag>"}`, where `tag` is the first 32 hex characters of
+`HMAC-SHA256(session_key, "phonebridge-discover-v2|<unix time // 300>")`; the pairing fingerprint is never broadcast.
+The PC replies `{"phonebridge":"here","port":28100}` only if the tag verifies for a phone it has paired with (this
+5-minute bucket or the one either side of it), and the phone connects to the replying address (TLS pinning still
+applies).
 
 **Wi-Fi first pairing.** While the Pair dialog is open the PC also listens on TCP
 28102 and runs the identical section-1 handshake there (same offer/hello/ack lines, same
@@ -386,38 +484,41 @@ encrypted lan_info frame; `lan_ip` is the address the phone reached). The QR pay
 With only the PIN, the phone broadcasts `{"phonebridge":"pair_discover"}` to UDP 28101 and
 the PC answers `{"phonebridge":"pairing_here","name","port"}` only while its dialog is
 open. Bluetooth RFCOMM is the fallback; the phone turns Bluetooth on itself if needed.
-Re-pairing removes the PC's older records with the same phone name.
+Once a re-pairing has completed (the phone's identity key has arrived), the PC removes its older records with the
+same phone name; an attempt that fails leaves them alone.
 
 **Bluetooth pairing channel.** The PC listens on RFCOMM channel 4 without an SDP record,
 so the phone connects to channel 4 directly (UUID lookup is only a fallback).
 
 **Unpaired / liveness.** A connection from an unknown fingerprint gets the plain bytes
 `PBUNPAIRED\n` before close, so the phone shows "pair again" instead of retrying. The
-phone sends `ping` every 15 s (PC answers `pong`); either side drops a link that has been
-silent for ~45-50 s, and the phone reconnects at once when its network changes.
+phone sends `ping` every 30 s (PC answers `pong`); the phone drops a link that has been silent for 90 s and the PC
+one that has been silent for 100 s, and the phone reconnects at once when its network changes. While a permission
+prompt keeps the PC from reading, it sends an unsolicited `pong` every 20 s.
 
 ### 4c. Phone controls the PC (the phone app's Device/Files/Screen/Clipboard/Apps/Mouse/Keyboard/Ports tabs)
 
 | type | direction | payload |
 |---|---|---|
-| `pc.info_request` → `pc.info` | phone→pc → pc→phone | `{interfaces (real adapters, as in pc.ports), hostname, user, os, kernel, arch, desktop, session, cpu_model, cpu_cores, cpu_pct, load_avg, ram_total, ram_free, swap_*, disk_total, disk_free, home_*, uptime_s, ips, battery_pct?, battery_status?, wifi_ssid?, wifi_signal_pct?}` |
+| `pc.info_request` → `pc.info` | phone→pc → pc→phone | `pc.info.basic`: only hostname, os, ram_*, swap_*, disk_*, home_*; with `pc.info.detailed` also {interfaces (real adapters, as in pc.ports), hostname, user, os, kernel, arch, desktop, session, cpu_model, cpu_cores, cpu_pct, load_avg, ram_total, ram_free, swap_*, disk_total, disk_free, home_*, uptime_s, ips, battery_pct?, battery_status?, wifi_ssid?, wifi_signal_pct?} |
 | `pc.ports_request` → `pc.ports` | | `{ports:[{proto, port, address, service, process, exposed}], interfaces:[{name, kind: wifi\|ethernet\|virtual, mac, state, addresses:[{family, address, prefix}]}]}` |
 | `pc.servers_request` → `pc.servers` | | `{docker: {available, error?, containers:[{id, name, image, state, status, ports, project}]}, services:[{name, unit, active, state, description}], programs:[{process, ports:["8080/tcp"]}]}` |
 | `pc.server_action` | phone→pc | `{kind: "docker", id, action: start\|stop\|restart}` — answered with `pc.status {message, ok}` and a fresh `pc.servers`; system services are view-only (they need the PC's admin password) |
 | `pc.apps_request` → `pc.apps` | | `{apps:[{id (desktop file name), name, comment, icon (base64 png)}]}` |
 | `pc.app_launch` | phone→pc | `{id}` — answered with `pc.status {message}` |
-| `pcfiles.list` → `pc.files` | | `{path}` relative to the PC user's home (nothing outside it) → `{path, entries:[{name, is_dir, size, mtime}], free, total, error?}` |
+| `pcfiles.list` → `pc.files` | | `{path}` relative to `~/PhoneBridge-Shared/Outgoing` on the PC (nothing outside it, no hidden names or links) → `{path, entries:[{name, is_dir, size, mtime}], truncated, free, total, error?}` (`size` is 0 for folders) |
 | `pcfiles.get` | phone→pc | `{path}` — answered with `file.offer`(+chunks, `from_pc: true`); the phone saves to Download/PhoneBridge |
-| `pc.clipboard_get` | phone→pc | `{}` — answered with `clipboard.update {text, requested: true}` |
+| `pc.clipboard_get` | phone→pc | `{id}` — answered with `pc.clipboard {id, state, text?}` (see "Fetching the PC's clipboard") |
 | `pc.input` | phone→pc | `{kind: move {dx,dy} \| click {button: left\|right\|middle} \| button {button, down} \| scroll {dy, dx?} \| tap_abs {x, y in [0,1] of the viewed window, button?} \| abs {x, y, down?} (drag) \| text {text} \| key {key (X keysym name or one char), mods: [Control_L, Alt_L, Shift_L, Super_L]}}` |
 | `pc.screen_start` / `pc.screen_stop` | phone→pc | `{}` — shares the whole screen. PC answers `pc.screen_started {index, count, kind, width, height}` then streams `pc.screen_frame {size}` envelopes, each immediately followed by one raw frame holding a JPEG (≈8 fps, ≤1280 px wide; frames are dropped, never queued, if the phone falls behind) |
-| `pc.term_open` | phone→pc | `{cols, rows, new?}` — starts the user's shell in a PTY (TERM=dumb, no pager), or re-attaches and replays recent output (`pc.term_output {data, replay: true}`); `new: true` starts a fresh shell |
-| `pc.term_input` / `pc.term_resize` / `pc.term_close` | phone→pc | `{data}` raw keystrokes (e.g. `\r`, `\u007f`, `\u0003`, `\u001b[A`) / `{cols, rows}` / `{}` |
-| `pc.term_output` / `pc.term_exit` | pc→phone | `{data}` (batched every ~30 ms) / `{code}` |
+| `pc.term_open` / `pc.term_input` / `pc.term_resize` / `pc.term_close` | phone→pc | **Unavailable.** The PC never reads the payload and answers each with `pc.status {denied: true, message: "The terminal is not available"}`, whether or not PC control is allowed and without an approval prompt; each is recorded as `access.denied` |
+| `pc.term_output` / `pc.term_exit` | pc→phone | no longer sent |
 | `pc.remote_status` | pc→phone | `{state: waiting\|ready\|no_input\|denied, message}` — `no_input`: the screen is shared but GNOME's "Allow remote interaction" switch was off, so touch/typing can't work; the next `pc.screen_start` asks again |
 
 Input and screen go through xdg-desktop-portal's RemoteDesktop portal (with a ScreenCast
-stream in the same session) because Wayland allows nothing else: the first use shows
+stream in the same session) because Wayland allows nothing else. `pc.screen_stop` is always honoured: it needs no PC
+control and never raises an approval prompt. When control is switched off or times out while the phone is viewing (or
+waiting for the PC's dialog), the PC ends the view and says so with `pc.status {denied: true, message}`. The first use shows
 GNOME's "allow remote control / share screen" dialog on the PC; the portal restore token
 is kept in `~/.config/phonebridge/remote_desktop_token` so later sessions don't ask again.
 
@@ -433,9 +534,47 @@ layer below it never changes — every later phase is additive.
 | `file.accept` / `file.reject` | receiver->sender | `{transfer_id, offset}` / `{transfer_id, reason}` — now used |
 | `clipboard.update` (extended) | both | image form: `{image: base64 PNG, mime}` (max 4 MiB); the text form is unchanged |
 | `sms.thread_messages` (extended) | phone->pc | MMS rows are merged by time: `{mms: true, text, attachments:[{mime, name, thumb(base64 jpeg)}]}`; `sms_count` = SMS rows in the page (the PC pages by SMS rows only) |
-| `hotspot.request` | pc->phone | `{action: start_local \| stop_local \| open_settings}` |
-| `hotspot.state` | phone->pc | `{on, kind: local_only \| tether, ssid?, password?, tether_on?, error?, message?}` — local-only hotspot = private Wi-Fi with no internet; `open_settings` shows a notification that opens the phone's hotspot screen |
-| `pc.status` (extended) | pc->phone | `{denied: true, message}` when "Allow PC control" is off for this phone |
+| `hotspot.request` | pc->phone | `{action: start_local \| stop_local \| open_settings}`. The phone's "Hotspot" permission asks every time (Deny by default if remote control was already denied); stopping needs no permission. Any other action does nothing and is answered `error: unsupported_action` |
+| `hotspot.state` | phone->pc | `{on, kind: local_only \| tether, ssid?, password?, tether_on?, error?, message?}`. `ssid`/`password` are sent only as the answer to `start_local`, to the connection that asked, if still allowed then; the PC accepts them only for a start it asked for within 180 s, never displays the password, and uses it only for a temporary, unsaved NetworkManager profile that it removes by UUID — local-only hotspot = private Wi-Fi with no internet; `open_settings` shows a notification that opens the phone's hotspot screen |
+| `pc.status` (extended) | pc->phone | `{denied: true, message}` when the request needs a capability the phone doesn't hold; `{ok: true, approved: true, message}` once the PC's owner grants it (the phone reloads the open tab) |
+
+### PC capabilities
+
+Every `pc.*` / `pcfiles.*` request needs exactly one capability that the PC's owner granted to that phone. None implies
+another, and only the PC can grant. `pc.files` may be stored, up to 30 days or "forever"; every other capability is held
+in memory, lasts at most 15 minutes (`pc.screen`, `pc.info.basic` and `pc.info.detailed`: 60) and ends with the connection.
+
+| Capability | Messages |
+|---|---|
+| `pc.info.basic` | `pc.info_request` |
+| `pc.info.detailed` | `pc.ports_request`; the extra fields of `pc.info`; services and programs in `pc.servers` (containers need `pc.docker`) |
+| `pc.files` | `pcfiles.list`, `pcfiles.get` |
+| `pc.screen` | `pc.screen_start` |
+| `pc.mouse` | `pc.input` of kind `move`, `click`, `button`, `scroll`, `tap_abs`, `abs` |
+| `pc.keyboard` | `pc.input` of kind `text`, `key` |
+| `pc.clipboard.read` | `pc.clipboard_get` |
+| `pc.apps` | `pc.apps_request`, `pc.app_launch` |
+| `pc.docker` | `pc.server_action` |
+
+An unknown `pc.input` kind is refused. A refused mouse or keyboard request is answered with
+`pc.remote_status {state: "no_input", message}` (not `denied`, so an allowed screen view goes on), at most once in five
+seconds. `pc.screen_stop` needs nothing.
+
+* `pc.permissions` (PC to phone, on connect and on every change):
+  `{permissions: [{id, name, description, granted, until}]}`; `until` is Unix seconds, 0 for "off" or "until revoked"
+  (`granted` tells them apart).
+* `pc.permissions_drop` (phone to PC): `{ids: [...]}`. The phone gives capabilities up; this can never grant.
+
+Uploads from the phone (`file.offer`) and the clipboard are not `pc.*` requests: they are the per-phone settings
+"File transfer", "Phone may set this PC's clipboard" and "Send this PC's clipboard to the phone".
+
+**Compatibility.** The protocol version is unchanged: enforcement is entirely on the PC and the two messages are
+additions. An older phone app is held to the same capabilities and doesn't show the list. An older PC never sends it,
+and the newer app says so. The single "Allow PC control" grant of older PC versions is not carried over, and a newer PC
+leaves that old switch off in its records, so going back to an older version grants nothing.
+
+**Withdrawal.** When the PC's owner denies `screen`, the PC closes the video connection and sends `mirror.stop` and
+`webcam.stop`. A video connection whose control session has ended is closed at its next frame.
 
 ### 4e. Sending MMS
 
@@ -489,6 +628,8 @@ Call audio on the PC needs no protocol: the PC connects the phone's Bluetooth au
 HFP headset profile for the length of the call (`call_audio.py`). MMS can be viewed (section 4d) and sent (section 4e).
 
 
+A message type that neither side's permission table names is refused and recorded (`reason=unmapped`).
+
 ## 6. Screen sync (`sync.command` / `sync.ack`)
 
 Session-level commands layered on mirroring (section 1b) to open each app from the other, confirm frames and manage the phone's
@@ -496,4 +637,27 @@ display. Envelope `payload` of `sync.command`: `{cmd, session_id, command_id, ts
 `ts` integer ms, `origin` `user|auto`); reply `sync.ack {command_id, ok, result, reason}`. Commands: `OPEN_PHONE_BRIDGE`,
 `OPEN_PHONE_BRIDGE_VIEWER`, `START_MIRRORING`, `STOP_MIRRORING`, `DISPLAY_OFF`, `DISPLAY_ON`, `MIRROR_READY`, `CONNECTION_STATUS`.
 Receivers validate cmd allow-list per direction, argument schema, freshness (±5 min), `command_id` uniqueness and session
-binding; `sync.*` is governed by the **screen** permission. Full description: `docs/SCREEN_SYNC.md`.
+binding; `sync.*` is governed by the **screen** permission. The phone does not use `origin` to decide what a command may
+do: app sync off refuses `START_MIRRORING`; Smart Screen Mode "disabled" or automatic screen-off off refuses
+`DISPLAY_OFF` unless the owner asked on the phone within 15 s. `STOP_MIRRORING`, `DISPLAY_ON`, `mirror.stop` and
+`webcam.stop` need no permission, and the first two no matching session label. A PC authorised for USB debugging can
+still blank the screen itself. Full description: `docs/SCREEN_SYNC.md`.
+
+### Fetching the PC's clipboard
+
+`pc.clipboard_get {id}` (phone to PC; `id` is 16 to 64 ASCII letters and digits, fresh for every request) needs the
+`pc.clipboard.read` permission. The PC answers `pc.clipboard {id, state, text?}` with `state` one of `ok` (with
+`text`, at most 256 KiB), `empty`, `unsupported`, `too_large`, `busy` (asked again within 2 s), `pending` (waiting for
+the owner's approval) or `denied`. The permission is checked again right before `text` is sent. The phone acts only on
+the first reply that names its outstanding request, on the same connection, within 30 s.
+
+`link.disconnect` (PC to phone, Android): the phone ends the session and does not reconnect for exactly 600 s. The wait is
+held in memory only; the owner's Connect, a restart or a new pairing end it. A repeat during the wait does not extend it.
+
+## Message limits
+
+Each side limits what it accepts from the other, per paired device and across reconnects; the numbers are in
+`linux/phonebridge/security/ratelimit.py` and `RateLimits.kt`. Over a limit a message is dropped (a `file.offer` is
+answered with `file.reject`, reason `rate_limited`); drops in three windows in a row end the session with
+`session.end` and refuse the device for 60 s. More than 30 sessions in 600 s are refused for 300 s. A `rekey` that is
+pending, has the wrong generation or comes within 30 s of the last one ends the session.

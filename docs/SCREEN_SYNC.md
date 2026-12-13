@@ -2,14 +2,14 @@
 
 Opening PhoneBridge on either device opens it on the other, starts mirroring, and (when it can) turns the phone's
 physical display off while the PC keeps showing and controlling it. Everything rides on the existing authenticated
-control channel (pinned TLS + v4 handshake + AES-GCM); nothing new is listening.
+control channel (pinned TLS + v5 handshake + AES-GCM); nothing new is listening.
 
 ## What Android allows (and what we do about it)
 
 | Need | Mechanism | Needs | Verified |
 |---|---|---|---|
 | Panel powered off, capture continues | PC runs `adb shell cmd display power-off 0`; restore = `cmd display power-reset 0` (there is **no** `power-on`) | USB debugging / Wireless Debugging authorised for this PC. No root. | Mi A3, LineageOS, Android 17 (see below) |
-| No ADB | **Dim only**: transparent 1-window overlay asking minimum brightness. Reported as *Dimmed*, never *Off* | "Display over other apps" | Not hardware-verified |
+| No ADB | **Dim only**: transparent 1-window overlay asking minimum brightness (added on the main thread, at an opacity Android 12+ still passes touches through). Reported as *Dimmed*, never *Off* | "Display over other apps" | Not hardware-verified |
 | Lock via accessibility (`GLOBAL_ACTION_LOCK_SCREEN`) | Not used: on this device a sleep turned the MediaProjection virtual display off and ended the capture within 5 s | | observed |
 | Open the phone app from the PC | Phone service `startActivity` (allowed in the background by "Display over other apps"), else `adb shell am start`, else a notification asking for a tap | | launch verified |
 | Screen-capture consent | Always Android's own "Start now" prompt. Never bypassed, never reused (a reused grant yields no frames on current Android) | a person | |
@@ -79,7 +79,11 @@ for the actual capture and remote control.
 ### Display safety
 Display is touched only after frames are confirmed. After power-off the PC **proves** the stream is live by asking the phone
 to flicker a 1-pixel overlay and waiting for a frame (a still screen sends no frames, so silence proves nothing). Failure →
-panel restored, device not retried this session. Restored on: stop, error, video stopped on phone, link loss (PC via ADB *and*
+panel restored, device not retried this session (a check that could not be made because the phone lacks "Display over
+other apps", or that the session ending or "Turn screen on" overtook, is not held against the device). If ADB cannot be
+reached to restore a powered-off panel, the marker is kept and the user is told to press the power button: a request to
+the phone alone does not count as restored. A restore uses the ADB device named in the marker when it is attached.
+Restored on: stop, error, video stopped on phone, link loss (PC via ADB *and*
 the phone by itself via `DisplayPower.restore`), window close, process restart (marker / persisted flag). While dark it re-probes
 every 20 s; two failures restore the panel.
 
@@ -91,7 +95,9 @@ removes the marker (retrying for 45 s if adb is briefly unreachable). It never d
 
 ## Security
 Commands are accepted only from the authenticated peer (existing handshake) and only if the device's **Screen** permission is
-Allow/granted (`sync.*` maps to `screen`). Per-command allow-list by direction, strict argument schemas, `command_id` replay
+Allow/granted (`sync.*` maps to `screen`). On the phone, `START_MIRRORING` starts a capture only while the phone's own
+**Screen** permission is Allow: with Deny it is refused (`permission_denied`), with Ask it only acknowledges
+(`awaiting_permission`) and the accompanying `mirror.start` raises the prompt. Per-command allow-list by direction, strict argument schemas, `command_id` replay
 cache (2048 / 15 min, duplicate → idempotent ack), ±5 min timestamp window, session binding, never raises on junk. Remote input
 needs the PhoneBridge Accessibility service the user enabled on the phone; the capture needs Android's own prompt each time.
 ADB use is limited to `cmd display power-*`/`help`, `dumpsys display|power`, `getprop ro.build.version.sdk`, `ip -o -4 addr` (to match the phone), `adb connect <your Wireless Debugging address>`, `am start -n dev.phonebridge/.MainActivity`, `input keyevent

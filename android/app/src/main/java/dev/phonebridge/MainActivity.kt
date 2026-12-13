@@ -26,12 +26,20 @@ import android.widget.Toast
 import com.google.zxing.integration.android.IntentIntegrator
 import org.json.JSONObject
 
-class MainActivity : Activity() {
+class MainActivity : Activity(), LocalHost {
+    override val localInstance: Long = kotlin.random.Random.nextLong()
+    override val hostResumed: Boolean get() = Companion.resumed
+
     private lateinit var statusText: TextView
     private lateinit var pairedText: TextView
     private lateinit var checklist: LinearLayout
     private lateinit var unpairBtn: Button
     private lateinit var connectBtn: Button
+    private lateinit var scanBtn: Button
+    private lateinit var pinBtn: Button
+    private lateinit var setupTitle: TextView
+    private val todoRows = mutableListOf<View>()
+    private val doneRows = mutableListOf<View>()
 
     private val runtimePermissions = arrayOf(
         Manifest.permission.READ_SMS, Manifest.permission.SEND_SMS, Manifest.permission.RECEIVE_SMS,
@@ -42,6 +50,7 @@ class MainActivity : Activity() {
     ) + (if (android.os.Build.VERSION.SDK_INT >= 31) arrayOf(Manifest.permission.BLUETOOTH_SCAN) else emptyArray())
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        PcAccess.migrate(this)
         super.onCreate(savedInstanceState)
         window.statusBarColor = Ui.BG
         setContentView(buildShell())
@@ -59,36 +68,149 @@ class MainActivity : Activity() {
 
     private fun reportLaunch(intent: Intent?) {
         val origin = if (intent?.getStringExtra(EXTRA_ORIGIN) == Origin.AUTO.wire) Origin.AUTO else Origin.USER
-        val sync = BridgeService.instance?.screenSync
-        if (sync != null) sync.onUserOpenedApp(origin)
-        else if (origin == Origin.USER) ScreenSync.pendingOpen = true   // service not up yet: forwarded when the link is
+        launchGate.launched(origin == Origin.AUTO)
+        if (origin == Origin.AUTO) BridgeService.instance?.screenSync?.onUserOpenedApp(origin)
+    }
+
+    private val launchGate = LaunchGate()
+
+    override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean {
+        if (ev.actionMasked == android.view.MotionEvent.ACTION_DOWN) {
+            val touch = launchGate.touch(ev.flags and android.view.MotionEvent.FLAG_WINDOW_IS_OBSCURED != 0)
+            if (touch.forwardLaunch) {
+                val sync = BridgeService.instance?.screenSync
+                if (sync != null) sync.onUserOpenedApp(Origin.USER)
+                else ScreenSync.pendingOpen = true   // service not up yet: forwarded when the link is
+            }
+            // Delayed, so that a tap on "Send clipboard to PC now" is handled (and reported) by that button first.
+            if (touch.first) statusHandler.postDelayed({ if (resumed) Clipboard.sendIfNew(this) }, 400)
+        }
+        return super.dispatchTouchEvent(ev)
+    }
+
+    override fun onStop() {
+        launchGate.hidden()
+        super.onStop()
     }
 
     override fun onResume() {
         super.onResume()
         resumed = true
-        BridgeService.stateListener = { runOnUiThread { refresh() } }
+        LocalIntentGate.enter(this)
+        BridgeService.stateListener = { runOnUiThread { refresh(); followLink() } }
         BridgeService.pcListener = ::routePcMessage
+        followLink(reload = false)   // it may have changed while the app was in the background
         current?.onShow()
         // Opening the app (re)starts the link; it stops itself again if it can't connect.
         if (Store.load(this) != null && !Store.isPaused(this)) {
             BridgeService.instance?.let { if (!it.isConnected()) it.wake() } ?: BridgeService.start(this)
         }
         refresh()
+        offerPermissionChoices()
+        laterPrompts.clear()   // coming back to the app shows a question put off with "Later" again
+        promptTicker.run()
+    }
+
+    private var choicesDialog: android.app.Dialog? = null
+    private var choicesOffered = false
+
+    /** Once per run of the app while paired and never saved; "Not now" leaves a reminder in the setup list. */
+    private fun offerPermissionChoices() {
+        if (choicesOffered || Store.load(this) == null || !PcAccess.choicesPending(this)) return
+        choicesOffered = true
+        showPermissionChoices()
+    }
+
+    private fun showPermissionChoices() {
+        if (choicesDialog?.isShowing == true) return
+        choicesDialog = PermissionScreen(this) { refresh() }.show()
     }
 
     override fun onPause() {
         resumed = false
+        LocalIntentGate.leave(this)
+        statusHandler.removeCallbacks(promptTicker)
+        closePrompt()
         BridgeService.stateListener = null
         BridgeService.pcListener = null
         current?.onHide()
         super.onPause()
     }
 
+    // ---- a question from the PC that is waiting for Allow or Deny (see PcAccess.ask)
+    private val statusHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private var promptDialog: AlertDialog? = null
+    private var promptShown: PendingPrompts.Prompt? = null
+    private val laterPrompts = HashSet<String>()
+    private val promptTicker = object : Runnable {
+        override fun run() {
+            showPendingPrompt()
+            statusHandler.postDelayed(this, 1000)
+        }
+    }
+
+    private var promptCountdown: TextView? = null
+    private var promptWarned = false
+
+    private fun closePrompt() {
+        promptShown = null
+        promptCountdown = null
+        promptDialog?.dismiss()
+        promptDialog = null
+    }
+
+    private fun showPendingPrompt() {
+        val live = PcAccess.prompts.live()
+        promptShown?.let { shown ->
+            if (live.none { it === shown }) {   // answered elsewhere, expired or withdrawn
+                if (shown.deadline <= android.os.SystemClock.elapsedRealtime()) say(PromptText.EXPIRED)
+                closePrompt()
+            }
+        }
+        val p = promptShown ?: live.firstOrNull { it.key !in laterPrompts } ?: return
+        val seconds = maxOf(0L, (p.deadline - android.os.SystemClock.elapsedRealtime()) / 1000)
+        promptCountdown?.let { countdown ->
+            countdown.text = PromptText.countdown(seconds)
+            PromptText.warning(seconds, promptWarned)?.let { promptWarned = true; countdown.announceForAccessibility(it) }
+            return
+        }
+        promptShown = p
+        promptWarned = false
+        val label = PcAccess.FEATURES[p.feature] ?: p.feature
+        // The countdown has a view of its own that screen readers skip: rewriting the question every second would make
+        // TalkBack start reading it again.
+        val countdown = TextView(this).apply {
+            text = PromptText.countdown(seconds)
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            setPadding(dp(24), 0, dp(24), 0)
+        }
+        promptCountdown = countdown
+        val dialog = AlertDialog.Builder(this)
+            .setTitle(PromptText.title(label))
+            .setMessage(PromptText.body(Store.load(this)?.name ?: "your paired PC", label, p.detail,
+                p.feature in PcAccess.ASK_EVERY_TIME))
+            .setView(countdown)
+            .setPositiveButton("Allow") { _, _ -> PcAccess.answer(p.key, true); closePrompt() }
+            .setNegativeButton("Deny") { _, _ -> PcAccess.answer(p.key, false); closePrompt() }
+            .setNeutralButton("Later") { _, _ -> laterPrompts.add(p.key); closePrompt() }
+            .setOnCancelListener { laterPrompts.add(p.key); closePrompt() }
+            .create()
+        promptDialog = dialog
+        dialog.show()
+        // Another app drawn over the button must not be able to collect the tap.
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).filterTouchesWhenObscured = true
+    }
+
+    private fun say(message: String) {
+        Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+        window.decorView.announceForAccessibility(message)
+    }
+
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        // The only moment Android 10+ lets us read the clipboard: while we're focused.
-        if (hasFocus) Clipboard.sendIfNew(this)
+        // The only moment Android 10+ lets us read the clipboard: while we're focused. Not for a screen another app may
+        // have just put in front of the owner: see LaunchGate.
+        if (hasFocus && launchGate.touched) Clipboard.sendIfNew(this)
     }
 
     // ------------------------------------------------------------------ UI
@@ -121,8 +243,18 @@ class MainActivity : Activity() {
      */
     private fun buildShell(): View {
         filesPanel = FilesPanel(this)
-        panels = listOf(DevicePanel(this), filesPanel, ScreenPanel(this), AppsPanel(this),
-            TerminalPanel(this), PortsPanel(this), ServersPanel(this), SecurityPanel(this))
+        panels = PanelCatalog.TITLES.map { title ->
+            when (title) {
+                "Device" -> DevicePanel(this)
+                "Files" -> filesPanel
+                "Screen" -> ScreenPanel(this)
+                "Apps" -> AppsPanel(this)
+                "Ports" -> PortsPanel(this)
+                "Servers" -> ServersPanel(this)
+                "Security" -> SecurityPanel(this)
+                else -> error("no panel for $title")
+            }
+        }
         homeView = buildUi()
         content = android.widget.FrameLayout(this)
 
@@ -177,7 +309,7 @@ class MainActivity : Activity() {
     /** Re-arranges the same views for the current orientation (the activity handles rotation itself, it is not recreated). */
     private fun applyOrientation() {
         val portrait = isPortrait()
-        // Landscape screens are short: hide the status bar there so the tabs (and the terminal above the keyboard)
+        // Landscape screens are short: hide the status bar there so the tabs 
         // get that space. In portrait keep it.
         @Suppress("DEPRECATION")
         if (portrait) window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_FULLSCREEN)
@@ -287,9 +419,31 @@ class MainActivity : Activity() {
         super.onBackPressed()
     }
 
+    /** The connection the tabs were last filled over; null: none. */
+    private var shownLink: Connection? = null
+
+    /** Tells the tabs when their connection is gone, and loads the open one again over a new connection (a request made
+     *  while there was none, or whose answer the old one took with it, would otherwise stay "Loading…"). */
+    private fun followLink(reload: Boolean = true) {
+        val link = BridgeService.instance?.connection()
+        if (link === shownLink) return
+        if (shownLink != null) panels.forEach { it.onLinkLost() }
+        shownLink = link
+        if (reload && link != null) current?.onShow()
+    }
+
     private fun routePcMessage(type: String, p: org.json.JSONObject) {
         // Clipboard history and file-saved notices are kept even when their tab isn't open.
         if (type == "pc.file_saved" && current !== filesPanel) filesPanel.onMessage(type, p)
+        if (type == "pc.status" && p.optBoolean("denied")) {
+            current?.onDenied(p.optString("message")) ?: toast(p.optString("message"))
+            return
+        }
+        if (type == "pc.status" && p.optBoolean("approved")) {
+            toast(p.optString("message"))
+            current?.onShow()   // load what was refused while the PC was waiting for its owner
+            return
+        }
         current?.onMessage(type, p)
     }
 
@@ -308,12 +462,17 @@ class MainActivity : Activity() {
         card.addView(pairedText)
         card.addView(statusText)
         connectBtn = button("Connect to PC", primary = true) {
-            BridgeService.start(this, BridgeService.ACTION_CONNECT)
-            refresh()
+            Ui.localClick(this) { by ->
+                Store.setPaused(this, false, by)   // the pause flag changes only by this press
+                BridgeService.start(this, BridgeService.ACTION_CONNECT)
+                refresh()
+            }
         }
         card.addView(connectBtn)
-        card.addView(button("Scan QR code on PC", primary = true) { scanQr() })
-        card.addView(button("Pair with PIN instead") { pinDialog() })
+        scanBtn = button("Scan QR code on PC", primary = true) { scanQr() }
+        card.addView(scanBtn)
+        pinBtn = button("Pair with PIN instead") { pinDialog() }
+        card.addView(pinBtn)
         unpairBtn = button("Unpair") { confirmUnpair() }.also { Ui.styleButton(it, Ui.Kind.DANGER) }
         card.addView(unpairBtn)
         root.addView(card)
@@ -324,13 +483,17 @@ class MainActivity : Activity() {
             "to the PC when you tap Copy/Cut or an app says \"Copied\" (needs \"Control phone from PC\" and " +
             "\"Open apps & screen mirror\" allowed below). This button sends it by hand.",
             13f, color = Ui.TEXT2))
+        clipCard.addView(button("Get PC clipboard") {
+            toast(BridgeService.instance?.requestPcClipboard() ?: "Not connected")
+        })
         clipCard.addView(button("Send clipboard to PC now") {
             val sent = Clipboard.sendIfNew(this)
             toast(if (BridgeService.instance?.isConnected() != true) "Not connected" else if (sent) "Sent" else "Already sent or empty")
         })
         root.addView(clipCard)
 
-        root.addView(section("Setup"))
+        setupTitle = section("Setup")
+        root.addView(setupTitle)
         checklist = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         root.addView(checklist)
 
@@ -345,9 +508,16 @@ class MainActivity : Activity() {
             ?: if (pc == null) "Open PhoneBridge on your PC, click \"Pair a device\" and scan its QR code." else "Not connected."
         unpairBtn.visibility = if (pc == null) View.GONE else View.VISIBLE
         connectBtn.visibility = if (pc != null && svc?.isConnected() != true) View.VISIBLE else View.GONE
+        // One filled button at a time: Connect once paired, otherwise the QR scan; re-pairing is the quieter choice.
+        Ui.styleButton(scanBtn, if (pc == null) Ui.Kind.PRIMARY else Ui.Kind.SECONDARY)
+        Ui.styleButton(pinBtn, if (pc == null) Ui.Kind.SECONDARY else Ui.Kind.GHOST)
         if (::headerChip.isInitialized) updateHeaderChip()
 
         checklist.removeAllViews()
+        todoRows.clear(); doneRows.clear()
+        if (pc != null) offerPermissionChoices()   // just paired
+        if (pc != null) addCheck("What this PC may do with your phone", !PcAccess.choicesPending(this),
+            if (PcAccess.choicesPending(this)) "Not reviewed yet: until then it has to ask" else "Reviewed") { showPermissionChoices() }
         val missingRuntime = runtimePermissions.filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
         addCheck("Messages, calls, contacts, photos, files, camera", missingRuntime.isEmpty(),
             if (missingRuntime.isEmpty()) "All allowed" else "${missingRuntime.size} permission(s) still needed") {
@@ -384,6 +554,11 @@ class MainActivity : Activity() {
             @Suppress("BatteryLife")
             startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
         }
+        // Things still to do come first; finished ones shrink to a single line below.
+        todoRows.forEach { checklist.addView(it) }
+        doneRows.forEach { checklist.addView(it) }
+        val total = todoRows.size + doneRows.size
+        setupTitle.text = if (todoRows.isEmpty()) "SETUP · ALL DONE" else "SETUP · ${doneRows.size} OF $total DONE"
     }
 
     private fun notificationAccess(): Boolean {
@@ -394,16 +569,17 @@ class MainActivity : Activity() {
 
     private fun addCheck(title: String, ok: Boolean, detail: String, onAllow: () -> Unit) {
         val row = card()
+        if (ok) row.setPadding(dp(16), dp(8), dp(16), dp(8))
         val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         top.addView(Ui.chip(this, if (ok) "✓" else "!", if (ok) Ui.GREEN else Ui.WARN,
             Color.parseColor(if (ok) "#163327" else "#3A2E14")).apply { setPadding(dp(10), dp(4), dp(10), dp(4)) })
         val texts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), 0, dp(8), 0) }
-        texts.addView(Ui.text(this, title, 15f, bold = true, color = if (ok) Ui.TEXT else Ui.TEXT))
-        texts.addView(Ui.text(this, detail, 12f, color = Ui.MUTED))
+        texts.addView(Ui.text(this, title, 15f, bold = true, color = if (ok) Ui.TEXT2 else Ui.TEXT))
+        if (!ok) texts.addView(Ui.text(this, detail, 12f, color = Ui.MUTED))
         top.addView(texts, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         if (!ok) top.addView(Ui.button(this, "Allow", Ui.Kind.PRIMARY) { onAllow() })
         row.addView(top)
-        checklist.addView(row)
+        (if (ok) doneRows else todoRows).add(row)
     }
 
     // ------------------------------------------------------------------ pairing
@@ -567,7 +743,7 @@ class MainActivity : Activity() {
         private val TAB_ICONS = mapOf(
             "Home" to R.drawable.ic_tab_home, "Device" to R.drawable.ic_tab_device, "Files" to R.drawable.ic_tab_files,
             "Screen" to R.drawable.ic_tab_screen, "Apps" to R.drawable.ic_tab_apps,
-            "Terminal" to R.drawable.ic_tab_terminal, "Ports" to R.drawable.ic_tab_ports, "Servers" to R.drawable.ic_tab_servers, "Security" to R.drawable.ic_tab_security,
+            "Ports" to R.drawable.ic_tab_ports, "Servers" to R.drawable.ic_tab_servers, "Security" to R.drawable.ic_tab_security,
         )
     }
 }

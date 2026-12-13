@@ -45,6 +45,7 @@ class NotificationsPage(Gtk.Box):
         self._on_action = on_action
         self._rows: dict[str, Gtk.Widget] = {}
         self._data: dict[str, dict] = {}
+        self._entries: dict[str, Gtk.Entry] = {}   # reply boxes, so a rebuilt row keeps what was typed
 
         header = Gtk.Box(spacing=8, margin_top=12, margin_bottom=6, margin_start=16, margin_end=16)
         self._count = Gtk.Label(xalign=0, hexpand=True, css_classes=["title-3"])
@@ -73,18 +74,23 @@ class NotificationsPage(Gtk.Box):
     # --- data from phone ---
 
     def set_all(self, notifications: list[dict]) -> None:
+        drafts = {notif_id: self._draft(notif_id) for notif_id in self._entries}
         for row in list(self._rows.values()):
             self._list.remove(row)
         self._rows.clear()
+        self._entries.clear()
         self._data.clear()
         for n in notifications:
             self.add_notification(n, at_top=False)
+            self._restore_draft(n.get("id", ""), drafts.get(n.get("id", "")))
         self._update_count()
 
     def add_notification(self, n: dict, at_top: bool = True) -> None:
         notif_id = n.get("id", "")
+        draft = self._draft(notif_id)   # the app updated it (another message in a chat) while a reply was being typed
         if notif_id in self._rows:
             self._list.remove(self._rows.pop(notif_id))
+        self._entries.pop(notif_id, None)
         row = self._build_row(n)
         if at_top:
             self._list.prepend(row)
@@ -92,17 +98,43 @@ class NotificationsPage(Gtk.Box):
             self._list.append(row)
         self._rows[notif_id] = row
         self._data[notif_id] = n
+        self._restore_draft(notif_id, draft)
         self._update_count()
 
     def remove_notification(self, notif_id: str) -> None:
         row = self._rows.pop(notif_id, None)
+        self._entries.pop(notif_id, None)
         self._data.pop(notif_id, None)
         if row is not None:
             self._list.remove(row)
         self._update_count()
 
     def clear(self) -> None:
+        """Forgets everything, typed replies included (the link dropped, or another phone takes over)."""
+        self._entries.clear()
         self.set_all([])
+
+    def _draft(self, notif_id: str) -> tuple[str, int, bool] | None:
+        """The reply being typed under a notification: (text, cursor position, has the keyboard), or None."""
+        entry = self._entries.get(notif_id)
+        if entry is None:
+            return None
+        root = entry.get_root()
+        focus = root.get_focus() if root is not None else None
+        focused = focus is not None and (focus is entry or focus.is_ancestor(entry))
+        if not entry.get_text() and not focused:
+            return None
+        return entry.get_text(), entry.get_position(), focused
+
+    def _restore_draft(self, notif_id: str, draft: tuple[str, int, bool] | None) -> None:
+        entry = self._entries.get(notif_id)
+        if draft is None or entry is None:
+            return
+        text, position, focused = draft
+        entry.set_text(text)
+        if focused:
+            entry.grab_focus()   # selects everything, so the cursor is put back afterwards
+        entry.set_position(position)
 
     # --- UI ---
 
@@ -156,6 +188,7 @@ class NotificationsPage(Gtk.Box):
         if any(a.get("is_reply") for a in actions):
             reply = Gtk.Box(spacing=6, margin_start=42)
             entry = Gtk.Entry(placeholder_text="Reply…", hexpand=True)
+            self._entries[notif_id] = entry
             send = Gtk.Button(icon_name="mail-send-symbolic", css_classes=["suggested-action"])
 
             def do_reply(*_a, e=entry):

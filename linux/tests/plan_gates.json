@@ -1,0 +1,232 @@
+{
+ "note": "This repository's own words. Which test files carry each gate; the plan itself is private and is not copied here.",
+ "count": 43,
+ "gates": {
+  "1": {
+   "tests": [
+    "test_message_rules.py",
+    "test_android_audit.py"
+   ]
+  },
+  "2": {
+   "tests": [
+    "test_safe_defaults.py",
+    "test_android_permission_setup.py"
+   ]
+  },
+  "3": {
+   "external": "the maintainer's VM bind-mount procedure",
+   "tests": []
+  },
+  "4": {
+   "tests": [
+    "test_shared_files.py",
+    "test_shared_wiring.py"
+   ]
+  },
+  "5": {
+   "tests": [
+    "test_upload_hardening.py"
+   ]
+  },
+  "6": {
+   "tests": [
+    "test_upload_hardening.py"
+   ]
+  },
+  "7": {
+   "tests": [
+    "test_upload_hardening.py"
+   ]
+  },
+  "8": {
+   "tests": [
+    "test_pc_control.py",
+    "test_file_transfer.py",
+    "test_revoke_transfers.py"
+   ]
+  },
+  "9": {
+   "tests": [
+    "test_session_grants.py",
+    "test_pending_prompts.py"
+   ]
+  },
+  "10": {
+   "tests": [
+    "test_permission_migration.py"
+   ]
+  },
+  "11": {
+   "tests": [
+    "test_permission_migration.py"
+   ]
+  },
+  "12": {
+   "tests": [
+    "test_android_permission_setup.py",
+    "test_android_relay_approval.py"
+   ]
+  },
+  "13": {
+   "external": "downgrade and re-upgrade on a device",
+   "tests": []
+  },
+  "14": {
+   "tests": [
+    "test_security.py",
+    "test_android_audit.py"
+   ]
+  },
+  "15": {
+   "tests": [
+    "test_terminal_unavailable.py",
+    "test_android_tabs.py"
+   ]
+  },
+  "16": {
+   "tests": [
+    "test_pc_control.py",
+    "test_pc_info.py"
+   ]
+  },
+  "17": {
+   "tests": [
+    "test_android_file_policy.py",
+    "test_phone_fs.py"
+   ]
+  },
+  "18": {
+   "tests": [
+    "test_correlation.py",
+    "test_android_correlation.py",
+    "test_protocol_v5.py"
+   ]
+  },
+  "19": {
+   "tests": [
+    "test_discovery.py",
+    "test_discovery_privacy.py"
+   ]
+  },
+  "20": {
+   "tests": [
+    "test_clipboard_history_choice_ui.py",
+    "test_clipboard_privacy_ui.py"
+   ]
+  },
+  "21": {
+   "tests": [
+    "test_plan_consistency.py"
+   ]
+  },
+  "22": {
+   "tests": [
+    "test_strict_environment.py"
+   ]
+  },
+  "23": {
+   "external": "gradle lint and build on the release candidate (tools/final.sh)",
+   "tests": []
+  },
+  "24": {
+   "external": "device checklist on the final APK, by a person",
+   "tests": []
+  },
+  "25": {
+   "tests": [
+    "test_android_relay_approval.py"
+   ]
+  },
+  "26": {
+   "tests": [
+    "test_android_relay_policy.py"
+   ]
+  },
+  "27": {
+   "tests": [
+    "test_message_rules.py"
+   ]
+  },
+  "28": {
+   "tests": [
+    "test_rate_limits.py"
+   ]
+  },
+  "29": {
+   "tests": [
+    "test_rekey_hardening.py"
+   ]
+  },
+  "30": {
+   "tests": [
+    "test_secure_session.py"
+   ]
+  },
+  "31": {
+   "tests": [
+    "test_android_link_disconnect.py"
+   ]
+  },
+  "32": {
+   "tests": [
+    "test_android_screen_executor.py"
+   ]
+  },
+  "33": {
+   "tests": [
+    "test_android_revocations.py"
+   ]
+  },
+  "34": {
+   "tests": [
+    "test_android_screen_executor.py"
+   ]
+  },
+  "35": {
+   "tests": [
+    "test_screensync.py"
+   ]
+  },
+  "36": {
+   "tests": [
+    "test_android_screen_executor.py"
+   ]
+  },
+  "37": {
+   "tests": [
+    "test_launch_gate.py"
+   ]
+  },
+  "38": {
+   "external": "BootReceiver check on two Android images",
+   "tests": []
+  },
+  "39": {
+   "tests": [
+    "test_android_manifest.py"
+   ]
+  },
+  "40": {
+   "tests": [
+    "test_android_hotspot.py"
+   ]
+  },
+  "41": {
+   "tests": [
+    "test_android_localintent.py"
+   ]
+  },
+  "42": {
+   "tests": [
+    "test_file_transfer.py",
+    "test_protocol_v5.py"
+   ]
+  },
+  "43": {
+   "tests": [
+    "test_android_leases.py"
+   ]
+  }
+ }
+}

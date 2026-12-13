@@ -29,7 +29,17 @@ chmod +x "$BIN_DIR/phonebridge"
 
 echo "==> Installing desktop entry and icon"
 mkdir -p "$DATA_HOME/applications" "$DATA_HOME/icons/hicolor/scalable/apps"
-cp "$REPO_ROOT/linux/data/dev.phonebridge.Linux.desktop" "$DATA_HOME/applications/"
+# The desktop session may not have $BIN_DIR on its PATH (a ~/.local/bin created just now is added at the next login at the
+# earliest), and an entry whose command isn't found does not start or even show: name the launcher in full. A path with
+# characters that the desktop-entry format would need escaped keeps the plain command name.
+ENTRY="$REPO_ROOT/linux/data/dev.phonebridge.Linux.desktop"
+case $BIN_DIR in
+  *[\"\`\$\\%]*) cp "$ENTRY" "$DATA_HOME/applications/" ;;
+  *) while IFS= read -r line || [ -n "$line" ]; do
+       case $line in Exec=*) line="Exec=\"$BIN_DIR/phonebridge\"" ;; esac
+       printf '%s\n' "$line"
+     done < "$ENTRY" > "$DATA_HOME/applications/dev.phonebridge.Linux.desktop" ;;
+esac
 cp "$REPO_ROOT/linux/data/icons/dev.phonebridge.Linux.svg" "$DATA_HOME/icons/hicolor/scalable/apps/"
 
 command -v update-desktop-database >/dev/null && update-desktop-database "$DATA_HOME/applications" || true

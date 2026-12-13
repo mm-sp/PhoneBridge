@@ -32,11 +32,14 @@ import org.json.JSONObject
  * (PROTOCOL.md section 1b): one encrypted raw frame per access unit. SPS/PPS are
  * re-sent in front of every keyframe so the PC decoder can join at any point.
  */
-class H264Stream(private val pc: PairedPc, val width: Int, val height: Int, bitrate: Int, staticContent: Boolean) {
+class H264Stream(private val pc: PairedPc, val width: Int, val height: Int, requestedBitrate: Int, staticContent: Boolean) {
+    // Mobile data, a VPN address or a relay: cap the rate (VideoPolicy) so the uplink queue stays short.
+    private val remote: Boolean = VideoPolicy.isRemote(BridgeService.instance?.controlPeer(), Relay.active)
+    private val bitrate: Int = VideoPolicy.maxBitrate(requestedBitrate, remote)
     // --- bitrate adaptation: a slow socket write means the link (or the PC) can't keep up.
-    private val maxBitrate = bitrate
-    private val minBitrate = maxOf(300_000, bitrate / 12)
-    @Volatile var currentBitrate = bitrate
+    private val maxBitrate: Int = bitrate
+    private val minBitrate: Int = minOf(maxOf(300_000, bitrate / 12), bitrate)
+    @Volatile var currentBitrate: Int = bitrate
         private set
     private var slowFrames = 0
     private var fastFrames = 0
@@ -85,7 +88,8 @@ class H264Stream(private val pc: PairedPc, val width: Int, val height: Int, bitr
             udp = if (Relay.active) null  // UDP can't go through the relay; TCP video does
                   else UdpVideoSender.tryOpen(pc, onKeyframeRequest = ::requestKeyframe, onReport = ::onLossReport)
             if (udp == null) conn = Connection.open(pc, video = true)
-            Log.i(BridgeService.TAG, "video transport: ${if (udp != null) "udp" else "tcp"}")
+            Log.i(BridgeService.TAG, "video transport: ${if (udp != null) "udp" else "tcp"}, " +
+                if (remote) "remote path, bitrate capped at ${maxBitrate / 1000} kbps" else "local path, up to ${maxBitrate / 1000} kbps")
             val info = MediaCodec.BufferInfo()
             while (running) {
                 val idx = codec.dequeueOutputBuffer(info, 100_000)
@@ -184,12 +188,10 @@ class VideoManager(private val svc: BridgeService) {
     private var mirrorStream: H264Stream? = null
     private var projection: MediaProjection? = null
     private var virtualDisplay: VirtualDisplay? = null
-    private var projectionResult: Pair<Int, Intent>? = null
-    /** A consent prompt is on screen: a second request (e.g. sync START_MIRRORING + mirror.start) must not stack another. */
-    @Volatile private var consentPending = false
-    /** Bumped for every consent request; a result from an older prompt (stale activity) is ignored. */
-    @Volatile var consentGen = 0
-        private set
+    /** Android's capture prompt: a second request (e.g. sync START_MIRRORING + mirror.start) must not stack another, and
+     *  a result from an older or called-off prompt is ignored. */
+    private val consent = ConsentPrompt()
+    val consentGen get() = consent.generation
 
     private var camStream: H264Stream? = null
     private var camera: CameraDevice? = null
@@ -221,16 +223,15 @@ class VideoManager(private val svc: BridgeService) {
 
     fun requestMirror() {
         stopWebcam()
-        if (mirrorStream != null || consentPending) return
+        if (mirrorStream != null) return
+        val gen = consent.open() ?: return
         // A grant is never reused: once stopped, a projection is dead, and on current Android a reused grant yields a
         // virtual display that sends no frames at all (seen on Android 17) while also skipping the user's consent.
         // Every capture start shows Android's own prompt.
-        projectionResult = null
-        consentGen++
         // CLEAR_TASK: an unanswered prompt from an earlier request must not be reused (its result would be reported as "declined").
         val intent = Intent(svc, ScreenCaptureActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
-        consentPending = true
-        svc.main.postDelayed({ consentPending = false; releaseConsentWake() }, 90_000)   // never wedge if the prompt is dismissed silently
+        // Never wedge if the prompt is dismissed silently. (An older prompt's timer leaves a newer prompt alone.)
+        svc.main.postDelayed({ if (consent.stopWaiting(gen)) releaseConsentWake() }, 90_000)
         holdConsentWake()
         if (android.provider.Settings.canDrawOverlays(svc)) {
             svc.startActivity(intent)
@@ -238,8 +239,11 @@ class VideoManager(private val svc: BridgeService) {
                 .put("message", "Tap \"Start now\" on your phone to allow screen sharing"))
         } else {
             svc.alert(3000, "Screen mirroring requested", "Tap to allow your PC to see this screen", intent)
-            svc.send("mirror.status", JSONObject().put("state", "waiting_consent")
-                .put("message", "Tap the PhoneBridge notification on your phone to allow screen sharing"))
+            // With notifications off there is nothing to tap: say how to get one instead.
+            val shown = svc.getSystemService(android.app.NotificationManager::class.java).areNotificationsEnabled()
+            svc.send("mirror.status", JSONObject().put("state", "waiting_consent").put("message",
+                if (shown) "Tap the PhoneBridge notification on your phone to allow screen sharing"
+                else "PhoneBridge notifications are off on the phone. Turn them on (Home tab, Setup), then try again"))
         }
     }
 
@@ -285,8 +289,11 @@ class VideoManager(private val svc: BridgeService) {
             svc.startActivity(launch, android.app.ActivityOptions.makeBasic().setLaunchDisplayId(appDisplayId).toBundle())
         } catch (e: Exception) {
             Log.w(BridgeService.TAG, "app stream failed", e)
-            mirrorStream = stream  // so stopMirror() releases everything it created
-            stopMirror()
+            // Not stopMirror(): nothing was announced or holds the wake lock yet.
+            virtualDisplay?.release(); virtualDisplay = null
+            appDisplayId = -1
+            mirrorStream = null
+            stream.stop()
             return fail("Couldn't stream that app: ${e.message ?: e.javaClass.simpleName}")
         }
         svc.holdWake()
@@ -296,8 +303,12 @@ class VideoManager(private val svc: BridgeService) {
         svc.main.postDelayed({ mirrorStream?.requestKeyframe() }, 800)
     }
 
-    fun onProjectionResult(code: Int, data: Intent?) {
-        consentPending = false
+    fun onProjectionResult(gen: Int, code: Int, data: Intent?) {
+        // Only the newest prompt may report; one that was replaced or called off must not start a capture or read as "declined".
+        if (!consent.answer(gen)) {
+            Log.i(BridgeService.TAG, "ignored a stale screen-capture consent result ($code)")
+            return
+        }
         releaseConsentWake()
         Log.i(BridgeService.TAG, "screen-capture consent result code=$code (RESULT_OK=${Activity.RESULT_OK})")
         if (code != Activity.RESULT_OK || data == null) {
@@ -305,7 +316,12 @@ class VideoManager(private val svc: BridgeService) {
             svc.screenSync.onMirrorDenied("Screen sharing was declined on the phone")
             return
         }
-        projectionResult = code to data
+        if (PcAccess.mode(svc, "screen") == PcAccess.Mode.DENY) {   // switched off while Android's prompt was open
+            val message = "Screen mirroring is switched off for the PC on the phone"
+            svc.send("mirror.status", JSONObject().put("state", "denied").put("message", message))
+            svc.screenSync.onMirrorDenied(message)
+            return
+        }
         try {
             startMirror(code, data)
         } catch (e: Exception) {
@@ -325,14 +341,24 @@ class VideoManager(private val svc: BridgeService) {
         val scale = minOf(1f, 1280f / maxOf(metrics.widthPixels, metrics.heightPixels))
         val w = ((metrics.widthPixels * scale).toInt() / 16) * 16
         val h = ((metrics.heightPixels * scale).toInt() / 16) * 16
-        val stream = H264Stream(pc, w, h, 5_000_000, staticContent = true)
-        proj.registerCallback(object : MediaProjection.Callback() {
-            override fun onStop() { svc.main.post { stopMirror() } }
-        }, svc.main)
-        virtualDisplay = proj.createVirtualDisplay("PhoneBridge", w, h, metrics.densityDpi,
-            DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, stream.inputSurface, null, null)
-        projection = proj
-        mirrorStream = stream
+        var stream: H264Stream? = null
+        try {
+            val encoder = H264Stream(pc, w, h, 5_000_000, staticContent = true).also { stream = it }
+            proj.registerCallback(object : MediaProjection.Callback() {
+                // Only this capture's end: a late notice from an earlier one must not stop its successor.
+                override fun onStop() { svc.main.post { if (projection === proj) stopMirror() } }
+            }, svc.main)
+            virtualDisplay = proj.createVirtualDisplay("PhoneBridge", w, h, metrics.densityDpi,
+                DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, encoder.inputSurface, null, null)
+            mirrorLease = svc.leases.register(LeaseKind.SCREEN_CAPTURE, svc.connection()?.session?.sessionId ?: "", "screen",
+                cancel = { svc.main.post { stopMirror() } })
+            projection = proj
+            mirrorStream = encoder
+        } catch (e: Exception) {
+            stream?.stop()   // nothing is left running (or capturing) after a failed start
+            runCatching { proj.stop() }
+            throw e
+        }
         svc.holdWake()
         svc.send("video.started", JSONObject().put("kind", "mirror").put("width", w).put("height", h).put("rotation", 0)
             .put("input_available", InputService.instance != null))
@@ -340,14 +366,21 @@ class VideoManager(private val svc: BridgeService) {
         svc.main.postDelayed({ mirrorStream?.requestKeyframe() }, 500)
     }
 
+    private var mirrorLease: Lease? = null
+    private var camLease: Lease? = null
+
     fun stopMirror() {
+        // A request called off while Android's prompt is up: tapping "Start now" afterwards must not capture anything.
+        val calledOff = consent.cancel()
         releaseConsentWake()   // a cancelled request must not keep the screen on
         val wasRunning = mirrorStream != null
+        if (calledOff && !wasRunning) svc.screenSync.onVideoStopped()   // the session isn't "starting" any more
         if (wasRunning) svc.releaseWake()
         virtualDisplay?.release(); virtualDisplay = null
         appDisplayId = -1
         mirrorStream?.stop(); mirrorStream = null
         projection?.let { p -> projection = null; runCatching { p.stop() } }
+        mirrorLease?.let { mirrorLease = null; svc.leases.finish(it) }
         if (wasRunning) svc.send("video.stopped", JSONObject().put("kind", "mirror"))
         if (wasRunning) svc.screenSync.onVideoStopped()   // always restores the display
     }
@@ -374,15 +407,27 @@ class VideoManager(private val svc: BridgeService) {
         val pc = Store.load(svc) ?: return
         val cm = svc.getSystemService(Context.CAMERA_SERVICE) as CameraManager
         val wanted = if (camFacing == "front") CameraCharacteristics.LENS_FACING_FRONT else CameraCharacteristics.LENS_FACING_BACK
-        val id = cm.cameraIdList.firstOrNull { cm.getCameraCharacteristics(it).get(CameraCharacteristics.LENS_FACING) == wanted }
-            ?: cm.cameraIdList.firstOrNull()
-        if (id == null) {
-            svc.send("webcam.status", JSONObject().put("state", "error").put("message", "No camera found on the phone"))
+        fun refuse(message: String) = svc.send("webcam.status", JSONObject().put("state", "error").put("message", message))
+        // Asking the camera service anything can fail (camera blocked or in a bad state); on the main thread that would
+        // take the whole app down.
+        val found = try {
+            val id = cm.cameraIdList.firstOrNull { cm.getCameraCharacteristics(it).get(CameraCharacteristics.LENS_FACING) == wanted }
+                ?: cm.cameraIdList.firstOrNull()
+            id?.let {
+                val chars = cm.getCameraCharacteristics(it)
+                val sizes = chars.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)!!.getOutputSizes(MediaCodec::class.java)
+                Triple(it, chars, pickSize(sizes))
+            }
+        } catch (e: Exception) {
+            Log.w(BridgeService.TAG, "camera query failed", e)
+            refuse("Couldn't use the phone's camera: ${e.message ?: e.javaClass.simpleName}")
             return
         }
-        val chars = cm.getCameraCharacteristics(id)
-        val sizes = chars.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)!!.getOutputSizes(MediaCodec::class.java)
-        val size = pickSize(sizes)
+        if (found == null) {
+            refuse("No camera found on the phone")
+            return
+        }
+        val (id, chars, size) = found
         val sensor = chars.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 90
         val actualFacing = if (chars.get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_FRONT) "front" else "back"
         val fpsRange = chars.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
@@ -395,6 +440,9 @@ class VideoManager(private val svc: BridgeService) {
             return
         }
         camStream = stream
+        camLease = runCatching { svc.leases.register(LeaseKind.WEBCAM, svc.connection()?.session?.sessionId ?: "", "webcam",
+            cancel = { svc.main.post { endWebcam("stopped", "Camera sharing ended on the phone") } }) }.getOrNull()
+        if (camLease == null) { svc.main.post { endWebcam("stopped", "Camera sharing is not allowed now") } }
         svc.holdWake()
         try {
             cm.openCamera(id, object : CameraDevice.StateCallback() {
@@ -415,16 +463,14 @@ class VideoManager(private val svc: BridgeService) {
                                     fpsRange?.let { set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, it) }
                                     set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO)
                                 }.build()
-                            }.getOrNull() ?: return
+                            }.getOrNull() ?: run { failWebcam(stream, "Camera session failed"); return }
                             runCatching { session.setRepeatingRequest(req, null, camHandler) }
                             svc.send("video.started", JSONObject().put("kind", "webcam").put("facing", actualFacing)
                                 .put("width", size.width).put("height", size.height).put("rotation", sensor))
                         }
 
                         override fun onConfigureFailed(session: CameraCaptureSession) {
-                            if (camStream === stream) {
-                                svc.send("webcam.status", JSONObject().put("state", "error").put("message", "Camera session failed"))
-                            }
+                            failWebcam(stream, "Camera session failed")
                         }
                     }, camHandler)
                     } catch (e: Exception) {
@@ -433,12 +479,14 @@ class VideoManager(private val svc: BridgeService) {
                     }
                 }
 
-                override fun onDisconnected(device: CameraDevice) { device.close() }
+                override fun onDisconnected(device: CameraDevice) {
+                    device.close()
+                    failWebcam(stream, "The phone's camera was taken over by another app")
+                }
 
                 override fun onError(device: CameraDevice, error: Int) {
                     device.close()
-                    svc.send("webcam.status", JSONObject().put("state", "error")
-                        .put("message", "Camera error $error — is another app using the camera?"))
+                    failWebcam(stream, "Camera error $error — is another app using the camera?")
                 }
             }, camHandler)
         } catch (e: SecurityException) {
@@ -470,12 +518,29 @@ class VideoManager(private val svc: BridgeService) {
         runCatching { camSession?.close() }; camSession = null
         runCatching { camera?.close() }; camera = null
         camStream?.stop(); camStream = null
+        camLease?.let { camLease = null; svc.leases.finish(it) }
         if (wasRunning) svc.send("video.stopped", JSONObject().put("kind", "webcam"))
     }
 
     fun onStreamFailed(stream: H264Stream) {
-        if (stream === mirrorStream) stopMirror()
-        if (stream === camStream) stopWebcam()
+        if (stream === mirrorStream) {
+            stopMirror()
+            // After video.stopped: the PC shows why it ended instead of "stopped on the phone".
+            svc.send("mirror.status", JSONObject().put("state", "error").put("message", "The screen's video connection to the PC failed"))
+        }
+        if (stream === camStream) endWebcam("error", "The camera's video connection to the PC failed")
+    }
+
+    /** From a camera thread: [stream] can't continue. Nothing happens if it was replaced or stopped meanwhile. */
+    private fun failWebcam(stream: H264Stream, message: String) {
+        svc.main.post { if (camStream === stream) endWebcam("error", message) }
+    }
+
+    /** Ends the camera stream for a reason the PC didn't ask for: releases it and says why, so the PC stops waiting. */
+    fun endWebcam(state: String, message: String) {
+        if (camStream == null) return
+        stopWebcam()
+        svc.send("webcam.status", JSONObject().put("state", state).put("message", message))
     }
 
     fun stopAll() {
@@ -499,10 +564,7 @@ class ScreenCaptureActivity : Activity() {
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        val video = BridgeService.instance?.video
-        // Only the newest prompt may report; an older one (replaced or timed out) must not look like a "declined" answer.
-        if (video != null && video.consentGen == gen) video.onProjectionResult(resultCode, data)
-        else Log.i(BridgeService.TAG, "ignored a stale screen-capture consent result ($resultCode)")
+        BridgeService.instance?.video?.onProjectionResult(gen, resultCode, data)
         finish()
     }
 }

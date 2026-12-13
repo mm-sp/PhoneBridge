@@ -8,13 +8,10 @@ import java.net.DatagramSocket
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.SocketTimeoutException
-import java.security.MessageDigest
-import java.security.cert.X509Certificate
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.locks.ReentrantLock
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLSocket
-import javax.net.ssl.X509TrustManager
 import kotlin.concurrent.withLock
 
 /**
@@ -26,7 +23,14 @@ import kotlin.concurrent.withLock
  * inside it is additionally AES-GCM encrypted with the pairing session key.
  */
 class Connection private constructor(private val socket: SSLSocket, pc: PairedPc, initialCipher: Crypto.SessionCipher) {
+    /** The PC reaches this phone's localhost through the USB cable (`adb reverse`). */
+    val isUsb: Boolean get() = socket.inetAddress?.isLoopbackAddress == true
+
+    /** The PC's address as this socket sees it (the relay's address when relayed). */
+    val peerAddress: java.net.InetAddress? get() = socket.inetAddress
+
     private var cipher = initialCipher
+    private var maxFrame = Int.MAX_VALUE   // lowered while the handshake runs: its frames are small
 
     /** True once the PC sent an authenticated session.end: this close was deliberate, not a reset or truncation. */
     @Volatile var peerEnded = false
@@ -38,16 +42,24 @@ class Connection private constructor(private val socket: SSLSocket, pc: PairedPc
     private val output = BufferedOutputStream(socket.outputStream, 256 * 1024)
     private val seq = AtomicLong(0)
 
+    /** What the phone asked the PC for on this connection (protocol v5). */
+    val correlation = Correlation()
+
     /** Held for a whole file transfer so no other message lands between its raw chunks. */
     val writeLock = ReentrantLock()
 
     @Volatile var closed = false
         private set
 
-    fun send(type: String, payload: JSONObject = JSONObject(), ch: String = "control") {
+    /** Throws [MessageTooLarge], with nothing written, for a message the PC would drop the link over. */
+    fun send(type: String, payload: JSONObject = JSONObject(), ch: String = "control", re: String? = null) {
         val env = JSONObject()
             .put("ch", ch).put("type", type).put("seq", seq.incrementAndGet()).put("payload", payload)
-        writeLock.withLock { writeBlob(env.toString().toByteArray(Charsets.UTF_8)) }
+        correlation.outgoing(type)?.let { env.put("req", it) }
+        if (re != null) env.put("re", re)
+        val bytes = env.toString().toByteArray(Charsets.UTF_8)
+        if (bytes.size > FrameLimit.MAX_MESSAGE_BYTES) throw MessageTooLarge(type, bytes.size)
+        writeLock.withLock { writeBlob(bytes) }
     }
 
     /** Caller must hold [writeLock] when this is part of a multi-frame sequence. */
@@ -81,11 +93,27 @@ class Connection private constructor(private val socket: SSLSocket, pc: PairedPc
             }
             throw BusyException(rest.toString("UTF-8").removePrefix("SY ").trim())
         }
+        // "PBVERSION <PC> <phone>\n": the PC speaks another protocol version.
+        if (String(head, Charsets.US_ASCII) == "PBVE") {
+            val rest = StringBuilder()
+            while (rest.length < 32) {
+                val b = input.read()
+                if (b < 0 || b == '\n'.code) break
+                rest.append(b.toChar())
+            }
+            val theirs = rest.toString().removePrefix("RSION ").substringBefore(' ').toIntOrNull()
+            throw SecureSession.HandshakeException("Your PC uses protocol ${theirs ?: "another version"} and this phone uses " +
+                "${SecureSession.VERSION}. Update PhoneBridge on both devices.")
+        }
+        val length = java.nio.ByteBuffer.wrap(head).int
+        if (length < 0 || length > maxFrame) throw java.io.IOException("oversized frame during the handshake")
         input.reset()
         return Crypto.readFrame(input)
     }
 
     fun recvRaw(): ByteArray = cipher.decrypt(readFramePlain())
+
+    private var lastRekeyMs: Long? = null
 
     /** Control messages. Key rotation (PROTOCOL.md section 1h) is handled here and never surfaces to callers. */
     fun recv(): JSONObject {
@@ -94,11 +122,15 @@ class Connection private constructor(private val socket: SSLSocket, pc: PairedPc
             val s = session
             when (obj.optString("type")) {
                 "rekey" -> if (s != null) {
+                    val now = System.nanoTime() / 1_000_000
+                    RateLimiter.rekeyRefusal(obj.getJSONObject("payload").optInt("gen", -1), s.generation, s.rekeyPending,
+                        lastRekeyMs?.let { now - it })?.let { why -> throw java.io.IOException("refused a rekey: $why") }
+                    lastRekeyMs = now
                     val eph = s.respondRekey(obj.getJSONObject("payload").getString("eph"))
                     // The ack is the last frame under the old send key; then we switch to the new one (in order, under the lock).
                     writeLock.withLock {
                         val env = JSONObject().put("ch", "control").put("type", "rekey.ack").put("seq", seq.incrementAndGet())
-                            .put("payload", JSONObject().put("eph", eph))
+                            .put("payload", JSONObject().put("eph", eph).put("gen", s.generation + 1))
                         writeBlob(env.toString().toByteArray(Charsets.UTF_8))
                         s.commitSend()
                     }
@@ -116,7 +148,9 @@ class Connection private constructor(private val socket: SSLSocket, pc: PairedPc
         val identity = pc.identity ?: throw SecureSession.HandshakeException("no device identity")
         val (hello, state) = SecureSession.clientHello(pc.sessionKey, pc.fingerprint, pc.certFingerprint, identity)
         writePlainFrame(hello)   // sealed only by the handshake layer
-        val s = SecureSession.clientFinish(state, readFramePlain(), pc.pcIdentityPub)
+        maxFrame = RelayDialer.MAX_HANDSHAKE_FRAME
+        val s = SecureSession.clientFinish(state, readFramePlain(), pc.pcIdentityPub, pc.pcIdentityPrev)
+        maxFrame = Int.MAX_VALUE
         session = s
         cipher = s.cipher
     }
@@ -137,6 +171,7 @@ class Connection private constructor(private val socket: SSLSocket, pc: PairedPc
 
     companion object {
         const val DISCOVERY_PORT = 28101
+        private const val TLS_HANDSHAKE_TIMEOUT_MS = 15_000
         /** `adb reverse` makes the PC reachable at this address through the USB cable only. */
         const val USB_HOST = "127.0.0.1"
 
@@ -165,30 +200,23 @@ class Connection private constructor(private val socket: SSLSocket, pc: PairedPc
             ctx.init(null, arrayOf(PinningTrustManager(pc.certFingerprint)), null)
             val relayHost = Relay.host
             val socket: SSLSocket
+            var relayed: Deadline? = null
+            var relayGuard: AutoCloseable? = null
             if (Relay.active && relayHost != null) {
                 // Away from the PC's network: meet it at the relay (PROTOCOL.md section 1g), then run the very
-                // same pinned TLS handshake through the tunnel.
-                val raw = java.net.Socket()
-                raw.connect(InetSocketAddress(relayHost, Relay.port), 5000)
-                raw.tcpNoDelay = true
-                raw.keepAlive = true
-                raw.soTimeout = 15_000
+                // same pinned TLS handshake through the tunnel. RelayAddressPolicy decides what may be connected.
+                val deadline = Deadline(RelayDialer.OVERALL_MS)
+                val raw = RelayDialer.open(relayHost, Relay.port, Crypto.relayRoom(pc.sessionKey), deadline,
+                    auth = { RelayAuth.line(pc.sessionKey, "phone", it) }, allowPrivate = Relay.allowPrivate)
                 try {
-                    raw.getOutputStream().apply { write("PBRELAY phone ${Crypto.relayRoom(pc.sessionKey)}\n".toByteArray()); flush() }
-                    val answer = StringBuilder()
-                    while (true) {  // byte by byte: nothing past the newline may be consumed (TLS follows)
-                        val b = raw.getInputStream().read()
-                        if (b < 0 || b == '\n'.code) break
-                        answer.append(b.toChar())
-                    }
-                    if (answer.toString() != "OK") {
-                        throw java.io.IOException(if (answer.toString() == "NOPC") "The PC isn't connected to the relay"
-                        else "The relay refused the connection")
-                    }
+                    relayGuard = deadline.guard(raw)
+                    raw.soTimeout = deadline.cap(RelayDialer.PHASE_MS)
                     socket = ctx.socketFactory.createSocket(raw, relayHost, Relay.port, true) as SSLSocket
                     socket.startHandshake()
                     socket.soTimeout = 0
+                    relayed = deadline
                 } catch (e: Exception) {
+                    relayGuard?.close()
                     runCatching { raw.close() }
                     throw e
                 }
@@ -197,24 +225,44 @@ class Connection private constructor(private val socket: SSLSocket, pc: PairedPc
                 socket.connect(InetSocketAddress(useHost, usePort), 3000)
                 socket.tcpNoDelay = true
                 socket.keepAlive = true
-                socket.startHandshake()
+                // An address that accepts the connection and then says nothing (a stale one now used by another device, a
+                // network lost mid-handshake) must not hold the connection loop for ever: the next route has to be tried.
+                try {
+                    socket.soTimeout = TLS_HANDSHAKE_TIMEOUT_MS
+                    socket.startHandshake()
+                    socket.soTimeout = 0
+                } catch (e: Exception) {
+                    runCatching { socket.close() }
+                    throw e
+                }
             }
             // The control link gets a pong every 30 s; silence for this long means it's dead
             // (network changed under us) and recv() throws so the service reconnects.
             if (!video) socket.soTimeout = 90_000
-            val identLine = ident ?: if (video) "${pc.fingerprint}:video\n" else "${pc.fingerprint}\n"
-            socket.outputStream.write(identLine.toByteArray())
-            socket.outputStream.flush()
-            val conn = Connection(socket, pc, dataCipher ?: Crypto.SessionCipher(pc.sessionKey))
-            if (dataLabel == null) {
-                try {
-                    conn.handshake(pc)
-                } catch (e: Exception) {
-                    conn.close()
-                    throw e
+            val settled = socket.soTimeout
+            val conn: Connection
+            try {
+                relayed?.let { socket.soTimeout = it.cap(RelayDialer.PHASE_MS) }
+                val identLine = ident ?: if (video) "${pc.fingerprint}:video\n" else "${pc.fingerprint}\n"
+                socket.outputStream.write(identLine.toByteArray())
+                socket.outputStream.flush()
+                conn = Connection(socket, pc, dataCipher ?: Crypto.SessionCipher(pc.sessionKey))
+                if (dataLabel == null) {
+                    try {
+                        conn.handshake(pc)
+                    } catch (e: Exception) {
+                        conn.close()
+                        throw e
+                    }
+                    control = conn
+                    controlRoute = host to port
                 }
-                control = conn
-                controlRoute = host to port
+                socket.soTimeout = settled
+            } catch (e: Exception) {
+                runCatching { socket.close() }
+                throw e
+            } finally {
+                relayGuard?.close()   // the deadline ends with the handshake
             }
             return conn
         }
@@ -261,50 +309,64 @@ class Connection private constructor(private val socket: SSLSocket, pc: PairedPc
     }
 }
 
-class UnpairedException : Exception("this PC no longer has this phone paired")
-
-class BusyException(val otherPhone: String) : Exception("PC is connected to $otherPhone")
-
 /**
- * Certificate pinning: the PC's self-signed certificate is trusted if, and only if, its SHA-256 equals the fingerprint
- * handed over (inside the PIN-authenticated channel) at pairing. There is no CA, no hostname check and no expiry check by
- * design — the pin IS the identity. This is a client-side manager only; it never accepts client certificates.
- */
-private class PinningTrustManager(private val expectedSha256Hex: String) : X509TrustManager {
-    override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) {
-        throw java.security.cert.CertificateException("this side never authenticates peers by client certificate")
-    }
-
-    override fun checkServerTrusted(chain: Array<out X509Certificate>, authType: String?) {
-        if (chain.isEmpty()) throw java.security.cert.CertificateException("the PC sent no certificate")
-        val actual = MessageDigest.getInstance("SHA-256").digest(chain[0].encoded).toHex()
-        if (!MessageDigest.isEqual(actual.lowercase().toByteArray(), expectedSha256Hex.lowercase().toByteArray())) {
-            throw java.security.cert.CertificateException("PC certificate doesn't match the one from pairing")
-        }
-    }
-
-    override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
-}
-
-/**
- * Optional relay server (PROTOCOL.md section 1g). The PC pushes its address with `relay.config` while the phone
- * is on the same network; [active] is true while the current connection goes through it.
+ * Optional relay server (PROTOCOL.md section 1g). The PC proposes one with `relay.config`; only what the phone's owner
+ * approved ([RelayApproval]) is ever used, and it is the last route tried.
  */
 object Relay {
     @Volatile var host: String? = null
+        private set
     @Volatile var port: Int = 28200
+        private set
+    @Volatile var allowPrivate = false
+        private set
     @Volatile var active = false
+    /** Why the last attempt through the relay failed (shown on the Security tab), null once one works. */
+    @Volatile var lastError: String? = null
 
-    fun load(ctx: android.content.Context) {
-        val p = ctx.getSharedPreferences("relay", android.content.Context.MODE_PRIVATE)
-        host = p.getString("host", null)?.takeIf { it.isNotBlank() }
-        port = p.getInt("port", 28200)
+    fun approval(ctx: android.content.Context): RelayApproval {
+        val p = ctx.applicationContext.getSharedPreferences("relay_approval", android.content.Context.MODE_PRIVATE)
+        return RelayApproval(object : RelayApproval.Store {
+            override fun get(key: String) = p.getString(key, null)
+            override fun put(key: String, value: String?) { p.edit().putString(key, value).commit() }
+        })
     }
 
-    fun save(ctx: android.content.Context, newHost: String, newPort: Int) {
-        host = newHost.takeIf { it.isNotBlank() }
-        port = if (newPort in 1..65535) newPort else 28200
-        ctx.getSharedPreferences("relay", android.content.Context.MODE_PRIVATE).edit()
-            .putString("host", host ?: "").putInt("port", port).apply()
+    /** Sets what may be used from the stored approval for the paired PC. */
+    fun load(ctx: android.content.Context, pcFingerprint: String) {
+        // Earlier versions stored whatever the PC sent, without asking: that is not carried over.
+        val old = ctx.applicationContext.getSharedPreferences("relay", android.content.Context.MODE_PRIVATE)
+        if (old.all.isNotEmpty()) {
+            old.edit().clear().apply()
+            PhoneAudit.log(ctx.applicationContext, "relay.cleared_on_migration")   // once: the next load finds nothing to clear
+        }
+        val a = approval(ctx).active(pcFingerprint)
+        host = a?.host
+        port = a?.port ?: 28200
+        allowPrivate = a?.allowPrivate ?: false
+    }
+
+    /** What the connected PC sent. */
+    fun propose(ctx: android.content.Context, pcFingerprint: String, newHost: Any?, newPort: Any?): RelayApproval.Result {
+        val result = approval(ctx).propose(newHost, newPort, pcFingerprint)
+        load(ctx, pcFingerprint)
+        return result
+    }
+
+    /** The owner approves what the PC proposed: only by their own press. */
+    fun approve(ctx: android.content.Context, shown: RelayApproval.Proposal, allowPrivate: Boolean, by: LocalIntent): Boolean =
+        LocalIntentGate.consume(ctx, by, "relay.approve") && approval(ctx).approve(shown, allowPrivate)
+
+    /** The owner switches remote access off by their own press. */
+    fun removeByOwner(ctx: android.content.Context, by: LocalIntent): Boolean {
+        if (!LocalIntentGate.consume(ctx, by, "relay.remove")) return false
+        remove(ctx)
+        return true
+    }
+
+    /** Remote access off, or a new pairing. */
+    fun remove(ctx: android.content.Context) {
+        approval(ctx).remove()
+        load(ctx, "")
     }
 }

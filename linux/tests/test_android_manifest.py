@@ -8,6 +8,9 @@
 
 The test also proves it is not vacuous: copies of the manifest with either value changed must be reported.
 Run: `python3 tests/test_android_manifest.py`"""
+import os.path as _p, sys as _s; _s.path.insert(0, _p.dirname(_p.abspath(__file__))); import _home  # noqa: E401,E402,F401  (first: isolates HOME)
+import os
+import subprocess
 import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -61,6 +64,61 @@ def problems(xml_text: str) -> list[str]:
     return out
 
 
+# Plan 6.9. Everything else must be exported="false". The last one is added by an AndroidX library, so it shows only in a
+# built APK. BootReceiver: the plan keeps it exported until two Android images have passed GATE-38; this app already has
+# it non-exported (verified on one), which is the stricter side and is recorded as an open point.
+EXPORTED = {"dev.phonebridge.MainActivity": None,
+            "dev.phonebridge.NotificationRelay": "android.permission.BIND_NOTIFICATION_LISTENER_SERVICE",
+            "dev.phonebridge.InputService": "android.permission.BIND_ACCESSIBILITY_SERVICE"}
+LIBRARY_EXPORTED = {"androidx.profileinstaller.ProfileInstallReceiver": "android.permission.DUMP"}
+KINDS = ("activity", "activity-alias", "service", "receiver", "provider")
+
+
+def full_name(name: str) -> str:
+    return "dev.phonebridge" + name if name.startswith(".") else name
+
+
+def apk_components(apk: str) -> list[tuple[str, str | None, str | None]]:
+    """(name, exported, permission) of every component in a built APK's merged manifest, read with `aapt2 dump`."""
+    aapt2 = sorted(Path.home().glob("Android/Sdk/build-tools/*/aapt2"))[-1]
+    dump = subprocess.run([str(aapt2), "dump", "xmltree", "--file", "AndroidManifest.xml", apk],
+                          capture_output=True, text=True, check=True).stdout
+    out, current, indent = [], None, 0
+    for line in dump.splitlines():
+        depth, body = len(line) - len(line.lstrip()), line.strip()
+        if body.startswith("E: "):
+            if body.split()[1] in KINDS:
+                current, indent = {}, depth
+                out.append(current)
+            elif depth <= indent:
+                current = None
+        elif current is not None and depth == indent + 2:
+            for key in ("name", "exported", "permission"):
+                if f"/android:{key}(" in body:
+                    current[key] = body.split("=", 1)[1].split(" (Raw")[0].strip('"')
+    return [(c.get("name", ""), c.get("exported"), c.get("permission")) for c in out]
+
+
+def test_manifest_export_inventory() -> None:
+    app = ET.fromstring(MANIFEST.read_text(encoding="utf-8")).find("application")
+    source = [(full_name(c.get(ANDROID + "name")), c.get(ANDROID + "exported"), c.get(ANDROID + "permission"))
+              for c in app if c.tag in KINDS]
+    check("every declared component says whether it is exported", all(e in ("true", "false") for _n, e, _p in source))
+    check("exactly the launcher and the two system-bound services are exported",
+          {n: p for n, e, p in source if e == "true"} == EXPORTED)
+    check("the QR scanner and the boot receiver are explicitly not exported",
+          {n: e for n, e, _p in source}.get(QR_SCANNER) == "false"
+          and {n: e for n, e, _p in source}.get("dev.phonebridge.BootReceiver") == "false")
+    apk = os.environ.get("PB_RELEASE_APK")
+    if apk:   # the gate's own check, on the release APK itself
+        built = apk_components(apk)
+        check("the APK's merged manifest was read", len(built) >= 12)
+        check("the APK exports exactly the inventory",
+              {n: p for n, e, p in built if e == "true"} == {**EXPORTED, **LIBRARY_EXPORTED})
+        check("every other component in it is explicitly not exported",
+              all(e == "false" for n, e, _p in built if n not in {**EXPORTED, **LIBRARY_EXPORTED}))
+
+
 def main() -> int:
     text = MANIFEST.read_text(encoding="utf-8")
     print("1. the real manifest")
@@ -76,6 +134,20 @@ def main() -> int:
           main_act is not None and main_act.get(ANDROID + "screenOrientation") == "sensorLandscape")
     check("QR scanner value read directly: fullSensor",
           acts.get(QR_SCANNER) is not None and acts[QR_SCANNER].get(ANDROID + "screenOrientation") == "fullSensor")
+
+    print("exported components")
+    exported = {e.get(ANDROID + "name"): e.get(ANDROID + "permission") for e in root.find("./application")
+                if e.get(ANDROID + "exported") == "true"}
+    check("only the launcher and the two system-bound services are exported",
+          exported == {".MainActivity": None,
+                       ".NotificationRelay": "android.permission.BIND_NOTIFICATION_LISTENER_SERVICE",
+                       ".InputService": "android.permission.BIND_ACCESSIBILITY_SERVICE"})
+    check("every component says whether it is exported",
+          all(e.get(ANDROID + "exported") for e in root.find("./application")))
+    check("the boot receiver still listens for boot and update, and ignores other actions",
+          "android.intent.action.BOOT_COMPLETED" in text and "android.intent.action.MY_PACKAGE_REPLACED" in text
+          and "intent.action != Intent.ACTION_BOOT_COMPLETED" in
+          (MANIFEST.parent / "java/dev/phonebridge/BridgeService.kt").read_text(encoding="utf-8"))
 
     print("2. the guard really fires (mutated copies must be reported)")
     main_line = 'android:screenOrientation="sensorLandscape"'
@@ -97,6 +169,8 @@ def main() -> int:
           any("MainActivity declaration" in p for p in problems(text.replace('android:name=".MainActivity"', 'android:name=".Other"'))))
     check("an unparsable manifest is rejected", bool(problems("<manifest")))
 
+    print("export inventory")
+    test_manifest_export_inventory()
     print(f"\n{PASS} passed, {FAIL} failed")
     return 1 if FAIL else 0
 

@@ -12,6 +12,7 @@ import base64
 import json
 import logging
 import os
+import threading
 from pathlib import Path
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -36,6 +37,7 @@ DEFAULT_CONFIG_DIR = _account_home() / ".config" / "phonebridge"
 class KeyStore:
     backend = "none"
     protected = False
+    fallback = False   # True when the desktop keyring should have been used but could not be reached
 
     def get(self, name: str) -> bytes | None:
         raise NotImplementedError
@@ -84,6 +86,8 @@ class FileStore(KeyStore):
         self._path = directory / "secrets.json"
         self._passphrase = passphrase if passphrase is not None else os.environ.get("PHONEBRIDGE_PASSPHRASE") or None
         self.protected = self._passphrase is not None
+        # A change reads the whole file and writes it back: two at once (pairing thread, network thread) would lose one.
+        self._lock = threading.Lock()
         directory.mkdir(parents=True, exist_ok=True)
 
     def _kdf(self, salt: bytes) -> bytes:
@@ -120,14 +124,16 @@ class FileStore(KeyStore):
         return base64.b64decode(v) if v is not None else None
 
     def set(self, name: str, value: bytes) -> None:
-        data = self._load()
-        data[name] = base64.b64encode(value).decode()
-        self._save(data)
+        with self._lock:
+            data = self._load()
+            data[name] = base64.b64encode(value).decode()
+            self._save(data)
 
     def delete(self, name: str) -> None:
-        data = self._load()
-        if data.pop(name, None) is not None:
-            self._save(data)
+        with self._lock:
+            data = self._load()
+            if data.pop(name, None) is not None:
+                self._save(data)
 
 
 _cache: dict[str, KeyStore] = {}
@@ -139,10 +145,15 @@ def for_config_dir(config_dir: Path) -> KeyStore:
     key = str(config_dir)
     if key not in _cache:
         store: KeyStore | None = None
+        fallback = False
         if config_dir == DEFAULT_CONFIG_DIR and Path.home() == _account_home() and os.environ.get("PHONEBRIDGE_KEYSTORE") != "file":
             try:
                 store = SecretServiceStore()
             except Exception as exc:  # noqa: BLE001 - no daemon, locked keyring, missing gi bindings
                 log.warning("Secret Service unavailable (%s); using the file fallback", exc)
-        _cache[key] = store or FileStore(config_dir)
+                fallback = True
+        if store is None:
+            store = FileStore(config_dir)
+            store.fallback = fallback
+        _cache[key] = store
     return _cache[key]

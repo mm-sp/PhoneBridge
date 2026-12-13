@@ -17,18 +17,22 @@ from pathlib import Path
 from . import crypto, spake2
 
 PAIRING_TTL_SECONDS = 60   # a QR code / PIN is valid for one minute; the dialog shows a fresh one automatically
-PROTOCOL_VERSION = 4   # v4: the PIN is verified with SPAKE2 (a PAKE) instead of an offline-testable HMAC proof
+from .security.capabilities import MAX_SESSION_SECONDS, PC_CAPS, PERSISTABLE
+
+PROTOCOL_VERSION = 5   # the PIN is verified with SPAKE2 (a PAKE); 5 adds request ids to the session protocol
 # Wrong PINs allowed per pairing dialog; after that the PIN is burned and a new dialog is
 # needed, so a 6-digit PIN can't be guessed online while the dialog sits open.
 MAX_FAILED_ATTEMPTS = 3
 DEVICES_DIR = Path.home() / ".config" / "phonebridge" / "devices"
 
 
-PC_CONTROL_MAX_SECONDS = 3600   # hard ceiling: no setting, message or environment variable can authorise longer
+PC_CONTROL_MAX_SECONDS = 30 * 24 * 3600   # longest timed grant; anything longer has to be an explicit "forever"
+PC_CONTROL_FOREVER = -1   # in place of a number of minutes or seconds: until revoked (only chosen at the PC)
+PC_CONTROL_NO_DEADLINE = 253402300799.0   # the pc_control_until stored for it (year 9999); no deadline at all stays "off"
 
 
 def pc_control_ttl_seconds() -> int:
-    """How long "Allow PC control" lasts once switched on: PHONEBRIDGE_PC_CONTROL_MINUTES (default 60, 1..60)."""
+    """The default timed grant, also pre-filled as the custom time: PHONEBRIDGE_PC_CONTROL_MINUTES (default 60)."""
     try:
         minutes = int(os.environ.get("PHONEBRIDGE_PC_CONTROL_MINUTES", "60"))
     except ValueError:
@@ -86,12 +90,23 @@ def pc_identity_for(device):
     return prev if prev is not None and prev.public_b64 == device.pc_pub_acked else cur
 
 
+class RotationPending(Exception):
+    """Phones that have not yet heard of the last identity change (the message names them)."""
+
+
 def rotate_pc_identity():
     """Replaces this PC's identity key. The old one is kept (in the keystore) to authenticate phones that haven't heard
     about the change yet; it is deleted once all of them acknowledged. Returns (old_identity, new_identity)."""
     from .secure_session import Identity
 
     old = pc_identity()
+    # Only one previous key is kept: a second change would leave a phone that missed the first unable to connect.
+    waiting = [d.name for d in PairedDevice.list_all() if d.pc_pub_acked not in (None, old.public_b64)]
+    if waiting:
+        raise RotationPending(", ".join(waiting))
+    for device in PairedDevice.list_all():
+        if device.pc_pub_acked is None:   # paired before rotation existed: it holds the current key
+            PairedDevice.update(device.fingerprint, pc_pub_acked=old.public_b64)
     store = _keystore()
     old.save(store, PREV_IDENTITY_KEY)
     new = Identity.generate()
@@ -115,6 +130,112 @@ def _keystore():
     return keystore.for_config_dir(DEVICES_DIR.parent)
 
 
+# Version of the saved permission record. 2: every feature is written out, so no reader has to guess a default.
+PERM_SCHEMA = 2
+
+
+def _stored_permissions(obj: dict) -> dict:
+    """The owner's saved choices. What cannot be read is a refusal, never the default (which may be "allow"): a bad
+    value, a list that is not a mapping, a current record that lost it, or a record of a version not known here."""
+    from .security import permissions as perms
+
+    schema = obj.get("perm_schema")
+    stored = obj.get("permissions", {} if schema is None else None)
+    if schema not in (None, PERM_SCHEMA) or not isinstance(stored, dict):
+        return {feature: perms.DENY for feature in perms.FEATURES if feature not in PC_CAPS}
+    kept = {k: v if v in perms.MODES else perms.DENY for k, v in stored.items() if isinstance(k, str)}
+    if schema is None and kept.get("videos") == perms.DENY:   # "videos" never did anything: its refusal means photos
+        kept["photos"] = perms.DENY
+    return kept
+
+
+def _explicit(chosen: dict) -> dict:
+    """`chosen` with every feature it does not name written out at the current default. An older version reading the
+    record then finds a value for each, instead of falling back to its own more generous defaults."""
+    from .security import permissions as perms
+
+    return {f: perms.DEFAULTS[f] for f in perms.FEATURES if f not in PC_CAPS} | chosen
+
+
+def _keep_original(path) -> None:
+    """Keeps the record as it was before the first rewrite in the current form (<name>.json.v1.bak, never removed)."""
+    backup = path.with_name(path.name + ".v1.bak")
+    if backup.exists():
+        return
+    try:
+        old = json.loads(path.read_text())
+        if old.get("perm_schema") is not None:
+            return
+        old.pop("session_key", None)   # very old records held the key; no copy of that is made
+    except (OSError, ValueError, AttributeError):
+        return
+    tmp = path.with_name(path.name + f".bak.{os.getpid()}.tmp")
+    with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as fh:
+        json.dump(old, fh, indent=2)
+    os.replace(tmp, backup)
+
+
+def _clipboard_split(stored: dict) -> dict:
+    """"clipboard" used to cover both directions: whoever switched it off must not find the PC sending again."""
+    if stored.get("clipboard") == "deny":
+        stored.setdefault("clipboard_out", "deny")
+    return stored
+
+
+# (config directory, fingerprint) -> {capability: end time}. Memory only: gone with the process.
+_session_grants: dict[tuple[str, str], dict[str, float]] = {}
+_session_lock = threading.Lock()
+
+
+def _stored_grants(obj: dict) -> dict:
+    stored = obj.get("pc_grants")
+    if not isinstance(stored, dict):
+        return {}
+    return {k: v for k, v in stored.items() if k in PERSISTABLE and type(v) in (int, float)}
+
+
+def session_grants(fingerprint: str) -> dict:
+    """The memory-only grants of this phone. Expired ones stay listed until the sweep has stopped what they started;
+    pc_active() never counts them."""
+    with _session_lock:
+        return dict(_session_grants.get((str(DEVICES_DIR), fingerprint), {}))
+
+
+def set_session_grants(fingerprint: str, caps: list[str], until: float | None) -> None:
+    """Grants (until a time) or removes (None) memory-only capabilities; others in `caps` are ignored."""
+    with _session_lock:
+        held = _session_grants.setdefault((str(DEVICES_DIR), fingerprint), {})
+        for cap in caps:
+            if cap in MAX_SESSION_SECONDS:
+                if until is None:
+                    held.pop(cap, None)
+                else:
+                    held[cap] = until
+
+
+def end_session_grants(fingerprint: str) -> list[str]:
+    """The connection ended, was replaced, or the pairing is gone. Returns what was taken away."""
+    with _session_lock:
+        return sorted(_session_grants.pop((str(DEVICES_DIR), fingerprint), {}))
+
+
+def migrate_stored_grants() -> list[tuple[str, list[str]]]:
+    """Removes grants that older versions stored and this one never honours. Returns [(fingerprint, capabilities)]."""
+    done = []
+    for path in DEVICES_DIR.glob("*.json") if DEVICES_DIR.exists() else []:
+        try:
+            obj = json.loads(path.read_text())
+            grants = obj.get("pc_grants")   # a record from 1.4.0 has none
+            dropped = sorted(c for c in grants if c in MAX_SESSION_SECONDS) if isinstance(grants, dict) else []
+            fingerprint = obj["fingerprint"]
+            outdated = obj.get("perm_schema") is None
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            continue
+        if (dropped or outdated) and PairedDevice.mutate(fingerprint, lambda d: None) is not None and dropped:
+            done.append((fingerprint, dropped))
+    return done
+
+
 @dataclass
 class PairedDevice:
     fingerprint: str
@@ -124,12 +245,9 @@ class PairedDevice:
     last_lan_ip: str | None = None
     last_lan_port: int | None = None
     cert_fingerprint: str | None = None
-    # Shell / PC files / remote input / screen view from the phone. Off until the user
-    # turns it on for this phone on the PC (device card toggle).
-    allow_pc_control: bool = False
-    # Remote control is time-limited: it counts as on only until this Unix time (set when the user turns it on).
-    # A stored "on" with no deadline (older versions) is treated as expired - fail closed.
-    pc_control_until: float | None = None
+    # What the phone may do on this PC (security/capabilities.py): capability -> Unix time its grant ends. Absent = off.
+    # The single "PC control" switch of older versions is not carried over: it never said which of these was meant.
+    pc_grants: dict = field(default_factory=dict)
     # "android" or "ios" (sent in the phone's pairing hello). iPhones lack SMS, calls,
     # notification access, screen capture and file browsing, so the UI hides those tabs.
     platform: str = "android"
@@ -141,21 +259,32 @@ class PairedDevice:
     # The PC identity public key this phone last acknowledged; if it differs from the PC's current one the PC still
     # signs handshakes with the previous key and tells the phone about the new one in-session (see transport).
     pc_pub_acked: str | None = None
+    # How many identity rotations each side of this pairing has completed; each notice must carry the next number.
+    phone_rotations: int = 0
+    pc_rotations: int = 0
     # feature -> "allow" | "deny" | "ask" (security/permissions.py); missing features use the defaults.
     permissions: dict = field(default_factory=dict)
 
-    def pc_control_active(self, now: float | None = None) -> bool:
-        """True only while remote control is switched on AND its time limit has not run out."""
+    def pc_active(self, cap: str, now: float | None = None) -> bool:
+        """True only while this capability is granted AND its time limit has not run out."""
         import time
 
-        return bool(self.allow_pc_control and self.pc_control_until is not None
-                    and (time.time() if now is None else now) < self.pc_control_until)
+        until = self.pc_grants.get(cap)
+        return until is not None and (time.time() if now is None else now) < until
+
+    def pc_active_caps(self, now: float | None = None) -> list[str]:
+        return [cap for cap in PC_CAPS if self.pc_active(cap, now)]
+
+    def pc_control_active(self, now: float | None = None) -> bool:
+        """True while the phone holds at least one capability on this PC."""
+        return bool(self.pc_active_caps(now))
 
     def save(self) -> Path:
         DEVICES_DIR.mkdir(parents=True, exist_ok=True)
         DEVICES_DIR.chmod(0o700)
         DEVICES_DIR.parent.chmod(0o700)
         path = DEVICES_DIR / f"{self.fingerprint}.json"
+        _keep_original(path)
         tmp = path.with_name(path.name + f".{os.getpid()}.{threading.get_ident()}.tmp")
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)   # 0600 from creation, not chmod afterwards
         with os.fdopen(fd, "w") as fh:
@@ -168,14 +297,20 @@ class PairedDevice:
                     "last_lan_ip": self.last_lan_ip,
                     "last_lan_port": self.last_lan_port,
                     "cert_fingerprint": self.cert_fingerprint,
-                    "allow_pc_control": self.allow_pc_control,
-                    "pc_control_until": self.pc_control_until,
+                    # Always off: an older version reading this record must not turn a narrower grant into all of them.
+                    "allow_pc_control": False,
+                    "pc_control_until": None,
+                    # Session grants are never written to disk.
+                    "pc_grants": {c: t for c, t in self.pc_grants.items() if c in PERSISTABLE},
                     "platform": self.platform,
                     "identity_pub": self.identity_pub,
                     "identity_pub_prev": self.identity_pub_prev,
                     "identity_prev_at": self.identity_prev_at,
                     "pc_pub_acked": self.pc_pub_acked,
-                    "permissions": self.permissions,
+                    "phone_rotations": self.phone_rotations,
+                    "pc_rotations": self.pc_rotations,
+                    "perm_schema": PERM_SCHEMA,
+                    "permissions": _explicit(_clipboard_split(dict(self.permissions))),
                 },
                 indent=2,
             ))
@@ -237,13 +372,15 @@ class PairedDevice:
             identity_pub_prev=obj.get("identity_pub_prev"),
             identity_prev_at=obj.get("identity_prev_at"),
             pc_pub_acked=obj.get("pc_pub_acked"),
-            permissions={k: v for k, v in (obj.get("permissions") or {}).items() if v in ("allow", "deny", "ask")},
+            phone_rotations=int(obj.get("phone_rotations") or 0),
+            pc_rotations=int(obj.get("pc_rotations") or 0),
+            permissions=_explicit(_clipboard_split(_stored_permissions(obj))),
             bt_addr=obj.get("bt_addr"),
             last_lan_ip=obj.get("last_lan_ip"),
             last_lan_port=obj.get("last_lan_port"),
             cert_fingerprint=obj.get("cert_fingerprint"),
-            allow_pc_control=bool(obj.get("allow_pc_control", False)),
-            pc_control_until=obj["pc_control_until"] if isinstance(obj.get("pc_control_until"), (int, float)) else None,
+            # Anything else stored by an older version (including "forever") is ignored: it has to be asked again.
+            pc_grants=_stored_grants(obj) | session_grants(obj["fingerprint"]),
             platform=obj.get("platform") if obj.get("platform") in PLATFORMS else "android",
         )
 
@@ -299,20 +436,43 @@ def forget_device(fingerprint: str) -> bool:
         return False
     path = DEVICES_DIR / f"{fingerprint}.json"
     existed = path.exists()
+    end_session_grants(fingerprint)
     path.unlink(missing_ok=True)
     _keystore().delete(f"session-key:{fingerprint}")
     _written_keys.pop((str(DEVICES_DIR.parent), fingerprint), None)
     return existed
 
 
+def keep_restrictions(device: PairedDevice) -> None:
+    """Pairing a phone again must not undo what its owner took away: every Deny or Ask set for an earlier pairing of the
+    same name carries over (the stricter one wins). Nothing that allows is carried, and no PC permission."""
+    rank = {"allow": 0, "ask": 1, "deny": 2}
+    for other in PairedDevice.list_all():
+        if other.name != device.name or other.fingerprint == device.fingerprint:
+            continue
+        for feature, mode in other.permissions.items():
+            if rank.get(mode, 0) > rank.get(device.permissions.get(feature), 0):
+                device.permissions[feature] = mode
+        # Say the other clipboard direction too, or loading would take "clipboard: deny" alone to mean both.
+        if "clipboard" in device.permissions and "clipboard_out" in other.permissions:
+            device.permissions.setdefault("clipboard_out", other.permissions["clipboard_out"])
+
+
+on_replaced: list = []   # called with the fingerprint of a record removed because its phone paired again
+
+
 def remove_stale_pairings(keep: PairedDevice) -> list[str]:
     """Re-pairing the same phone creates a new key/fingerprint; the old record can never
-    connect again, so drop records with the same phone name. Returns removed fingerprints."""
+    connect again, so drop records of the same phone: same name AND same identity key (a second phone of the same
+    model has the same name; its pairing is not this one's to remove). Returns removed fingerprints."""
     removed = []
     for other in PairedDevice.list_all():
-        if other.fingerprint != keep.fingerprint and other.name == keep.name:
+        if (other.fingerprint != keep.fingerprint and other.name == keep.name and keep.identity_pub
+                and keep.identity_pub in (other.identity_pub, other.identity_pub_prev)):
             forget_device(other.fingerprint)
             removed.append(other.fingerprint)
+            for hook in on_replaced:
+                hook(other.fingerprint)
     return removed
 
 
@@ -438,8 +598,10 @@ class PendingPairing:
         device = PairedDevice(fingerprint=fp, name=phone_name, session_key=session_key,
                               platform=platform if platform in PLATFORMS else "android",
                               pc_pub_acked=pc_identity().public_b64)   # lan_info hands the phone this key right away
+        keep_restrictions(device)
         device.save()
-        remove_stale_pairings(device)
+        # An earlier pairing of this phone stays until the caller has the phone's identity key (remove_stale_pairings):
+        # an attempt that fails or is cancelled on the phone must leave the working pairing alone.
         return device
 
     def lan_info_message(self, lan_ip: str, lan_port: int, cert_fingerprint: str) -> dict:

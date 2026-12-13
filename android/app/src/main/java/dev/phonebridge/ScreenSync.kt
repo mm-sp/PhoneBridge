@@ -46,9 +46,15 @@ class ScreenSync(private val svc: BridgeService) {
     @Volatile var note = ""
         private set
     @Volatile var listener: (() -> Unit)? = null
-    private val probes = HashMap<Long, Long>()
+    /** Latency probes still unanswered (sent timestamp -> clock then), the newest 32. Used from the timer, the
+     *  connection and the main thread. */
+    private val probes = java.util.Collections.synchronizedMap(object : LinkedHashMap<Long, Long>() {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Long, Long>?) = size > 32
+    })
     @Volatile private var pendingUserLaunch = false
     @Volatile private var lastStatusAt = 0L
+    /** When the owner asked on this phone for the screen to go off (monotonic ms), 0 = not asked. */
+    @Volatile private var askedOffAt = 0L
 
     val launch = AppLaunchSyncManager(
         send = { sendCmd(it) },
@@ -74,6 +80,7 @@ class ScreenSync(private val svc: BridgeService) {
 
     /** Connection lost (Wi-Fi change, PC closed, process death on the PC...): the PC may be unable to turn the screen back on. */
     fun onLinkDown() {
+        askedOffAt = 0L
         display.restore("connection to the PC was lost")
         if (sm.state in SyncStateMachine.MIRRORING) sm.transition(SyncState.RECONNECTING, "connection lost")
         latencyMs = null
@@ -138,10 +145,12 @@ class ScreenSync(private val svc: BridgeService) {
 
     fun requestDisplay(on: Boolean) {
         if (on) {
+            askedOffAt = 0L
             display.restore("user turned the screen on")
             if (sessionId.isNotEmpty()) sendCmd(SyncWire.make(Cmd.DISPLAY_ON, sessionId, Origin.USER))
             if (sm.state == SyncState.DISPLAY_OFF) sm.transition(SyncState.MIRROR_ACTIVE, "screen on")
         } else if (sessionId.isNotEmpty() && sm.state in setOf(SyncState.MIRROR_ACTIVE, SyncState.DISPLAY_OFF)) {
+            askedOffAt = System.nanoTime() / 1_000_000
             sendCmd(SyncWire.make(Cmd.DISPLAY_OFF, sessionId, Origin.USER, JSONObject().put("performed", false)))
         }
         changed()
@@ -165,60 +174,44 @@ class ScreenSync(private val svc: BridgeService) {
         ack(c.commandId, ok, result)
     }
 
-    private fun execute(c: SyncCommand): Pair<Boolean, String> {
-        when (c.cmd) {
-            Cmd.OPEN_PHONE_BRIDGE -> return launch.onRemoteCommand(c)
-            Cmd.START_MIRRORING -> {
-                if (sessionId.isEmpty() || sm.state == SyncState.DISCONNECTED || sm.state == SyncState.ERROR) sessionId = c.sessionId
-                if (!prefs.autoAppSync && c.origin != Origin.USER) return true to "sync_disabled"
-                if (sm.state in SyncStateMachine.MIRRORING) return true to "already_active"
-                main.post { svc.video.requestMirror() }   // idempotent while a consent prompt is pending (VideoManager)
-                return true to "starting"
+    private val ports = object : ScreenPorts {
+        override fun gate(feature: String): ScreenGate {
+            val answer = svc.sessionAnswer(feature)
+            return when (PcAccess.mode(svc, feature)) {
+                PcAccess.Mode.ALLOW -> ScreenGate.ALLOW
+                PcAccess.Mode.DENY -> ScreenGate.DENY
+                PcAccess.Mode.ASK -> when (answer) { true -> ScreenGate.ALLOW; false -> ScreenGate.DENY; null -> ScreenGate.ASK }
             }
-            Cmd.STOP_MIRRORING -> {
-                main.post { svc.video.stopMirror() }
-                display.restore("PC stopped mirroring")
-                return true to "stopping"
-            }
-            Cmd.MIRROR_READY -> {
-                if (sm.state == SyncState.MIRROR_STARTING) sm.transition(SyncState.MIRROR_ACTIVE, "PC confirmed frames")
-                peerFps = c.args.optDouble("fps", peerFps)
-                changed()
-                return true to "ok"
-            }
-            Cmd.DISPLAY_OFF -> {
-                val performed = c.args.optBoolean("performed", false)
-                if (sm.state != SyncState.MIRROR_ACTIVE && sm.state != SyncState.DISPLAY_OFF) return false to "not_mirroring"
-                if (prefs.smartMode == "disabled" && c.origin != Origin.USER) {
-                    // Phone owner said "keep my display on": undo what the PC just did, or refuse.
-                    if (performed) sendCmd(SyncWire.make(Cmd.DISPLAY_ON, sessionId, Origin.AUTO))
-                    return true to "refused_by_phone_setting"
-                }
-                val done = if (performed) { display.markOffByPc(); true } else display.dim()
-                if (!done) return false to "dim_unavailable"
-                sm.transition(SyncState.DISPLAY_OFF, if (performed) "panel off (adb on PC)" else "dimmed")
-                changed()
-                return true to if (performed) "off" else "dimmed"
-            }
-            Cmd.DISPLAY_ON -> {
-                display.restore("PC asked for the display")
-                if (sm.state == SyncState.DISPLAY_OFF) sm.transition(SyncState.MIRROR_ACTIVE, "display on")
-                changed()
-                return true to "on"
-            }
-            Cmd.CONNECTION_STATUS -> {
-                val a = c.args
-                if (a.has("echo_ts")) probes.remove(a.getLong("echo_ts"))?.let { latencyMs = System.nanoTime() / 1_000_000 - it }
-                if (a.has("fps")) peerFps = a.optDouble("fps")
-                if (a.has("width") && a.has("height")) { width = a.optInt("width"); height = a.optInt("height") }
-                if (a.has("app_open")) launch.notePeerStatus(a.optBoolean("app_open"))
-                if (a.has("probe_ts")) sendStatus(echo = a.getLong("probe_ts"))
-                changed()
-                if (a.optBoolean("probe_content", false)) return true to (if (display.contentProbe()) "probing" else "probe_unavailable")
-                return true to "ok"
-            }
-            Cmd.OPEN_PHONE_BRIDGE_VIEWER -> return false to "not_allowed_here"
         }
+        override fun ask(feature: String) = svc.askInBackground(feature, "show PhoneBridge and turn off the display while mirroring")
+        override fun settings() = ScreenSettings(prefs.autoAppSync, prefs.smartMode, prefs.autoScreenOff)
+        override fun takeAskedHere(): Boolean {
+            val asked = askedOffAt != 0L && System.nanoTime() / 1_000_000 - askedOffAt <= ScreenPolicy.LOCAL_INTENT_MS
+            askedOffAt = 0L
+            return asked
+        }
+        override fun openApp(command: SyncCommand) = launch.onRemoteCommand(command)
+        override fun requestMirror() { main.post { svc.video.requestMirror() } }   // idempotent while consent is pending
+        override fun stopMirror() { main.post { svc.video.stopMirror() } }
+        override fun blank(performed: Boolean) = if (performed) { display.markOffByPc(); true } else display.dim()
+        override fun restore(why: String) { display.restore(why) }
+        override fun contentProbe() = display.contentProbe()
+        override fun tellPcDisplayOn() { sendCmd(SyncWire.make(Cmd.DISPLAY_ON, sessionId, Origin.AUTO)) }
+        override fun peerStatus(args: JSONObject) {
+            if (args.has("echo_ts")) probes.remove(args.getLong("echo_ts"))?.let { latencyMs = System.nanoTime() / 1_000_000 - it }
+            if (args.has("fps")) peerFps = args.optDouble("fps", peerFps)
+            if (args.has("width") && args.has("height")) { width = args.optInt("width"); height = args.optInt("height") }
+            if (args.has("app_open")) launch.notePeerStatus(args.optBoolean("app_open"))
+            if (args.has("probe_ts")) sendStatus(echo = args.getLong("probe_ts"))
+        }
+        override fun changed() = this@ScreenSync.changed()
+    }
+    private val executor by lazy { RemoteScreenExecutor(ports, sm) }
+
+    private fun execute(c: SyncCommand): Pair<Boolean, String> {
+        if (c.cmd == Cmd.START_MIRRORING && (sessionId.isEmpty() || sm.state == SyncState.DISCONNECTED || sm.state == SyncState.ERROR))
+            sessionId = c.sessionId
+        return executor.execute(c)
     }
 
     // ---------------------------------------------------------------- helpers
@@ -243,7 +236,7 @@ class ScreenSync(private val svc: BridgeService) {
             .put("app_open", MainActivity.resumed).put("mirroring", sm.state in SyncStateMachine.MIRRORING)
             .put("smart", prefs.smartMode).put("dim_ok", display.canDim())
         if (width > 0) { a.put("width", width); a.put("height", height) }
-        if (probe) { val t = System.currentTimeMillis(); a.put("probe_ts", t); probes[t] = System.nanoTime() / 1_000_000; if (probes.size > 32) probes.remove(probes.keys.first()) }
+        if (probe) { val t = System.currentTimeMillis(); a.put("probe_ts", t); probes[t] = System.nanoTime() / 1_000_000 }
         if (echo != null) a.put("echo_ts", echo)
         sendCmd(SyncWire.make(Cmd.CONNECTION_STATUS, sessionId.ifEmpty { SyncWire.newId() }, Origin.AUTO, a))
     }

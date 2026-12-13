@@ -26,27 +26,43 @@ object Clipboard {
         if (!allowed(ctx)) return false
         val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         // Password managers mark what they copy as sensitive: never forward those.
-        if (cm.primaryClipDescription?.extras?.getBoolean(Privacy.EXTRA_IS_SENSITIVE, false) == true) return false
-        if (sendImageIfNew(ctx, svc, cm)) return true
+        val desc = cm.primaryClipDescription
+        if (desc?.extras?.getBoolean(Privacy.EXTRA_IS_SENSITIVE, false) == true) return false
+        val mimes = desc?.let { d -> (0 until d.mimeTypeCount).map { d.getMimeType(it) } }.orEmpty()
+        val uri = runCatching { cm.primaryClip?.getItemAt(0)?.uri }.getOrNull()
+        when (ClipRoute.of(desc?.label, SYNCED_LABEL, mimes, uri != null)) {
+            ClipRoute.Kind.SKIP -> return false
+            ClipRoute.Kind.IMAGE -> return uri != null && sendImageIfNew(ctx, svc, uri)
+            ClipRoute.Kind.TEXT -> Unit
+        }
         val text = runCatching { cm.primaryClip?.getItemAt(0)?.coerceToText(ctx)?.toString() }.getOrNull()
         if (text.isNullOrEmpty() || text == svc.lastClipText) return false
         svc.lastClipText = text
-        svc.worker.execute { svc.send("clipboard.update", JSONObject().put("text", text)) }
+        svc.inOrder { svc.send("clipboard.update", JSONObject().put("text", text)) }
         return true
     }
 
-    /** Clipboard sync is on in the privacy settings and not denied in the permission manager. */
-    fun allowed(ctx: Context) = Privacy.clipboardEnabled(ctx) && PcAccess.mode(ctx, "clipboard") != PcAccess.Mode.DENY
+    /** Clipboard sync is on in the privacy settings and not denied in the permission manager, there or at an "Ask"
+     *  prompt of this connection. */
+    fun allowed(ctx: Context) = Privacy.clipboardEnabled(ctx) && PcAccess.mode(ctx, "clipboard") != PcAccess.Mode.DENY &&
+        BridgeService.instance?.mayShare("clipboard") != false
 
     /** Label on clips we set from the PC, so we can recognise (and later clear) our own, and nothing else. */
     const val SYNCED_LABEL = "PhoneBridge synced"
 
-    /** Removes a clip we placed from the phone's clipboard after the configured time, unless something else was copied since. */
+    private val clearer by lazy { Handler(Looper.getMainLooper()) }
+    private var pendingClear: Runnable? = null
+
+    /** Removes a clip we placed from the phone's clipboard after the configured time, unless something else was copied since.
+     *  Main thread only. */
     fun scheduleClear(ctx: Context) {
+        // Every synced clip carries the same label, so an earlier one's timer would clear this one early.
+        pendingClear?.let { clearer.removeCallbacks(it) }
+        pendingClear = null
         val seconds = Privacy.clipboardExpiry(ctx)
         if (seconds <= 0) return
         val app = ctx.applicationContext
-        Handler(Looper.getMainLooper()).postDelayed({
+        val clear = Runnable {
             val cm = app.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
             // Only the clip's description is readable in the background, and it is enough: our own clips carry our label.
             if (cm.primaryClipDescription?.label == SYNCED_LABEL) {
@@ -54,21 +70,23 @@ object Clipboard {
                 runCatching { if (android.os.Build.VERSION.SDK_INT >= 28) cm.clearPrimaryClip() else cm.setPrimaryClip(android.content.ClipData.newPlainText("", "")) }
                 PhoneAudit.log(app, "clipboard.expired")
             }
-        }, seconds * 1000L)
+        }
+        pendingClear = clear
+        clearer.postDelayed(clear, seconds * 1000L)
     }
 
     private const val MAX_IMAGE_BYTES = 4 * 1024 * 1024
     @Volatile private var lastImageHash: Int = 0
 
+    /** Text took the picture's place: the same picture copied again is new. */
+    fun forgetImage() { lastImageHash = 0 }
+
     /** An image on the clipboard (a content:// URI) goes to the PC as base64 PNG, max 4 MiB. */
-    private fun sendImageIfNew(ctx: Context, svc: BridgeService, cm: ClipboardManager): Boolean {
-        val clip = cm.primaryClip ?: return false
-        val desc = clip.description
-        if (desc.mimeTypeCount == 0 || (0 until desc.mimeTypeCount).none { desc.getMimeType(it).startsWith("image/") }) return false
-        val uri = clip.getItemAt(0)?.uri ?: return false
+    private fun sendImageIfNew(ctx: Context, svc: BridgeService, uri: android.net.Uri): Boolean {
         val bytes = runCatching {
-            val bmp = ctx.contentResolver.openInputStream(uri)?.use { android.graphics.BitmapFactory.decodeStream(it) }
+            val stored = ctx.contentResolver.openInputStream(uri)?.use { android.graphics.BitmapFactory.decodeStream(it) }
                 ?: return@runCatching null
+            val bmp = Pictures.upright(stored) { ctx.contentResolver.openInputStream(uri) }
             val out = java.io.ByteArrayOutputStream()
             bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out)
             out.toByteArray()
@@ -76,7 +94,7 @@ object Clipboard {
         if (bytes.size > MAX_IMAGE_BYTES || bytes.contentHashCode() == lastImageHash) return false
         lastImageHash = bytes.contentHashCode()
         svc.lastClipText = null
-        svc.worker.execute {
+        svc.inOrder {
             svc.send("clipboard.update", JSONObject().put("image", android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)).put("mime", "image/png"))
         }
         return true
@@ -87,7 +105,7 @@ object Clipboard {
         if (!allowed(ctx)) return
         val bytes = runCatching { android.util.Base64.decode(b64, android.util.Base64.DEFAULT) }.getOrNull() ?: return
         if (bytes.size > MAX_IMAGE_BYTES) return
-        lastImageHash = bytes.contentHashCode()  // don't echo it straight back
+        BridgeService.instance?.lastClipText = null   // the picture replaces the text: copying that again is new
         val dir = java.io.File(ctx.cacheDir, "clip").apply { mkdirs() }
         dir.listFiles()?.forEach { it.delete() }
         val f = java.io.File(dir, "pc_${System.currentTimeMillis()}.png").apply { writeBytes(bytes) }

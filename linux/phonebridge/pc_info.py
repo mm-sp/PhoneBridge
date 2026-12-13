@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import base64
 import configparser
+import ipaddress
 import os
 import re
 import platform
@@ -14,6 +15,8 @@ import socket
 import subprocess
 import time
 from pathlib import Path
+
+from .display_name import display_name
 
 HOME = Path.home()
 
@@ -73,25 +76,40 @@ def _battery() -> dict:
 def _wifi() -> dict:
     try:
         out = subprocess.run(["nmcli", "-t", "-f", "ACTIVE,SSID,SIGNAL", "dev", "wifi"],
-                             capture_output=True, text=True, timeout=3).stdout
+                             capture_output=True, text=True, errors="replace", timeout=3,
+                             # untranslated values ("yes"), with non-ASCII network names intact
+                             env={**os.environ, "LC_ALL": "C.UTF-8", "LANGUAGE": ""}).stdout
     except (OSError, subprocess.TimeoutExpired):
         return {}
     for line in out.splitlines():
-        parts = line.split(":")
-        if parts and parts[0] == "yes" and len(parts) >= 3:
-            return {"wifi_ssid": parts[1], "wifi_signal_pct": int(parts[2] or 0)}
+        active, _, rest = line.partition(":")
+        ssid, sep, signal = rest.rpartition(":")  # the name may itself contain ":" (printed as "\:")
+        if active == "yes" and sep:
+            return {"wifi_ssid": re.sub(r"\\(.)", r"\1", ssid),
+                    "wifi_signal_pct": int(signal) if signal.isdecimal() else 0}
     return {}
 
 
-def pc_info() -> dict:
+# All that pc.info.basic covers; everything else in pc.info needs pc.info.detailed.
+BASIC_INFO_KEYS = ("hostname", "os", "ram_total", "ram_free", "swap_total", "swap_free", "disk_total", "disk_free",
+                   "home_total", "home_free")
+
+
+def basic_info() -> dict:
+    """The basic keys only, without collecting anything else."""
     mem = _meminfo()
-    root = shutil.disk_usage("/")
-    home = shutil.disk_usage(HOME)
+    root, home = shutil.disk_usage("/"), shutil.disk_usage(HOME)
+    return dict(zip(BASIC_INFO_KEYS, (
+        display_name(),   # (the key keeps its name; the machine's host name is not sent)
+        _os_name(), mem.get("MemTotal", 0), mem.get("MemAvailable", 0), mem.get("SwapTotal", 0),
+        mem.get("SwapFree", 0), root.total, root.free, home.total, home.free)))
+
+
+def pc_info() -> dict:
     uptime = float(_read("/proc/uptime", "0").split()[0] or 0)
     info = {
-        "hostname": socket.gethostname(),
+        **basic_info(),
         "user": os.environ.get("USER", ""),
-        "os": _os_name(),
         "kernel": platform.release(),
         "arch": platform.machine(),
         "desktop": os.environ.get("XDG_CURRENT_DESKTOP", ""),
@@ -100,14 +118,6 @@ def pc_info() -> dict:
         "cpu_cores": os.cpu_count() or 0,
         "cpu_pct": _cpu_percent(),
         "load_avg": [round(x, 2) for x in os.getloadavg()],
-        "ram_total": mem.get("MemTotal", 0),
-        "ram_free": mem.get("MemAvailable", 0),
-        "swap_total": mem.get("SwapTotal", 0),
-        "swap_free": mem.get("SwapFree", 0),
-        "disk_total": root.total,
-        "disk_free": root.free,
-        "home_total": home.total,
-        "home_free": home.free,
         "uptime_s": int(uptime),
         "ips": [a["address"] for i in interfaces() if i["kind"] != "virtual"
                 for a in i["addresses"] if ":" not in a["address"]],
@@ -171,6 +181,15 @@ def _service_name(port: int, proto: str) -> str:
         return ""
 
 
+def _is_loopback(host: str) -> bool:
+    """Whether a listener on `host` can only be reached from this PC."""
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:   # "*": every address
+        return False
+    return (getattr(ip, "ipv4_mapped", None) or ip).is_loopback
+
+
 def listening_ports() -> list[dict]:
     """Open TCP/UDP listening sockets (`ss -tulnp`); process names show for your own
     processes only (root-owned ones like sshd show without a name)."""
@@ -178,8 +197,7 @@ def listening_ports() -> list[dict]:
         out = subprocess.run(["ss", "-tulnpH"], capture_output=True, text=True, timeout=3).stdout
     except (OSError, subprocess.TimeoutExpired):
         return []
-    seen = set()
-    ports = []
+    ports: dict[tuple[str, int, str], dict] = {}
     for line in out.splitlines():
         parts = line.split()
         if len(parts) < 5:
@@ -193,81 +211,29 @@ def listening_ports() -> list[dict]:
         process = ""
         if "users:((" in line:
             process = line.split('users:(("', 1)[1].split('"', 1)[0]
-        host = host.strip("[]").split("%")[0]
+        host = host.split("%")[0].strip("[]")
         key = (proto, port, process)
-        if key in seen:
-            continue  # IPv4 + IPv6 listeners of the same service
-        seen.add(key)
-        ports.append({
+        exposed = not _is_loopback(host)
+        if key in ports and (ports[key]["exposed"] or not exposed):
+            continue  # IPv4 + IPv6 listeners of the same service: one that the network can reach is the one to show
+        ports[key] = {
             "proto": proto, "port": port, "address": host or "*",
             "service": _service_name(port, proto), "process": process,
-            "exposed": host not in ("127.0.0.1", "::1", "127.0.0.53", "127.0.0.54"),
-        })
-    return sorted(ports, key=lambda p: (p["port"], p["proto"]))
-
-
-# --------------------------------------------------------------------------- files
-
-
-def _inside_home_visible(target: Path) -> bool:
-    """True if `target` (already resolved) is HOME or below it with no hidden (dot) component.
-    Keeps ~/.ssh, ~/.gnupg, ~/.config/phonebridge (keys!), browser profiles etc. out of reach even
-    though a symlink or a typed path could name them; the listing already hides dotfiles."""
-    if target == HOME:
-        return True
-    if HOME not in target.parents:
-        return False
-    return not any(part.startswith(".") for part in target.relative_to(HOME).parts)
-
-
-def list_dir(rel: str) -> dict:
-    """Listing of a folder inside the user's home (paths are relative to ~)."""
-    target = (HOME / rel.lstrip("/")).resolve()
-    if not _inside_home_visible(target):
-        return {"path": "/", "entries": [], "error": "Only visible folders inside your home folder can be browsed"}
-    out = {"path": "/" + str(target.relative_to(HOME)) if target != HOME else "/"}
-    try:
-        children = list(target.iterdir())
-    except OSError as exc:
-        return {**out, "entries": [], "error": str(exc)}
-    entries = []
-    for child in children:
-        if child.name.startswith("."):
-            continue
-        try:
-            st = child.stat()
-            is_dir = child.is_dir()
-        except OSError:
-            continue
-        size = st.st_size
-        if is_dir:
-            try:
-                size = sum(1 for _ in child.iterdir())
-            except OSError:
-                size = 0
-        entries.append({"name": child.name, "is_dir": is_dir, "size": size, "mtime": int(st.st_mtime * 1000)})
-    entries.sort(key=lambda e: (not e["is_dir"], e["name"].lower()))
-    usage = shutil.disk_usage(target)
-    return {**out, "entries": entries, "free": usage.free, "total": usage.total}
-
-
-def resolve_home_file(rel: str) -> Path | None:
-    target = (HOME / rel.lstrip("/")).resolve()
-    if _inside_home_visible(target) and target != HOME and target.is_file():
-        return target
-    return None
+            "exposed": exposed,
+        }
+    return sorted(ports.values(), key=lambda p: (p["port"], p["proto"]))
 
 
 # --------------------------------------------------------------------------- apps
 
 
-_APP_DIRS = [
+_APP_DIRS = [   # lowest precedence first
     Path("/usr/share/applications"),
     Path("/usr/local/share/applications"),
-    HOME / ".local/share/applications",
     Path("/var/lib/flatpak/exports/share/applications"),
     HOME / ".local/share/flatpak/exports/share/applications",
     Path("/var/lib/snapd/desktop/applications"),
+    HOME / ".local/share/applications",   # the user's own copy of an entry (edited or hidden) beats every other
 ]
 _ICON_DIRS = [HOME / ".local/share/icons", Path("/usr/share/icons/hicolor"), Path("/usr/share/icons"),
               Path("/usr/share/pixmaps"), Path("/var/lib/flatpak/exports/share/icons/hicolor"),
@@ -335,6 +301,11 @@ def list_apps(on_progress=None) -> list[dict]:
         desktop = os.environ.get("XDG_CURRENT_DESKTOP", "")
         if show_in and not any(d in show_in.split(";") for d in desktop.split(":")):
             continue
+        if any(d and d in e.get("NotShowIn", "").split(";") for d in desktop.split(":")):
+            continue
+        needed = e.get("TryExec", "")
+        if needed and not shutil.which(needed):   # an entry left behind by a removed program can't be launched
+            continue
         apps.append({"id": path.name, "name": e.get("Name", path.stem), "comment": e.get("Comment", ""),
                      "icon": _icon_png_b64(_find_icon(e.get("Icon", "")))})
     return sorted(apps, key=lambda a: a["name"].lower())
@@ -343,7 +314,7 @@ def list_apps(on_progress=None) -> list[dict]:
 def desktop_file_path(app_id: str) -> Path | None:
     for d in reversed(_APP_DIRS):
         p = d / Path(app_id).name
-        if p.exists():
+        if p.is_file():   # an id with no file name in it would otherwise match the folder itself
             return p
     return None
 
@@ -362,6 +333,8 @@ _SERVER_UNITS = ("ssh", "sshd", "apache2", "httpd", "nginx", "lighttpd", "caddy"
 def _unit_base(unit: str) -> str:
     base = unit.removesuffix(".service")
     base = base.split("@", 1)[0]
+    if re.fullmatch(r"php\d+(\.\d+)?-fpm", base):   # Debian/Ubuntu put the PHP version in the name (php8.3-fpm)
+        return "php-fpm"
     return base.removeprefix("snap.").split(".", 1)[0] if base.startswith("snap.") else base
 
 

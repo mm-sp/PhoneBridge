@@ -11,12 +11,14 @@ import asyncio
 import json
 import logging
 import os
+import re
 import socket
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from . import crypto
 from .pairing import PairedDevice
+from .security import permissions
 
 if TYPE_CHECKING:
     from .transport import ControlChannelServer
@@ -26,30 +28,57 @@ log = logging.getLogger("phonebridge.relay_client")
 CONFIG_PATH = Path.home() / ".config" / "phonebridge" / "relay.json"
 SLOTS_PER_DEVICE = 3
 DEVICE_REFRESH_SECONDS = 20
+RETRY_SECONDS = 5.0        # first wait before a failed parked connection is retried (doubles, up to a minute)
 DEFAULT_PORT = 28200
 
 
+def parse_address(text: str) -> tuple[str, int]:
+    """(host, port) from "host[:port]"; ValueError, worded for the person who typed it, if it isn't one."""
+    host, colon, port_text = text.strip().partition(":")
+    host, port_text = host.strip(), port_text.strip()
+    if not host or any(c.isspace() or c == "/" for c in host):
+        raise ValueError("Enter the relay as host or host:port, e.g. relay.example.com:28200")
+    if colon and port_text and not (port_text.isascii() and port_text.isdigit()):
+        raise ValueError("The port must be a number, e.g. relay.example.com:28200")
+    port = int(port_text) if port_text else DEFAULT_PORT
+    if not 0 < port < 65536:
+        raise ValueError("The port must be between 1 and 65535")
+    return host, port
+
+
 def load_config() -> tuple[str, int] | None:
-    """(host, port) from $PHONEBRIDGE_RELAY ("host[:port]") or ~/.config/phonebridge/relay.json; None = relay off."""
+    """(host, port) from $PHONEBRIDGE_RELAY ("host[:port]") or ~/.config/phonebridge/relay.json; None = relay off.
+    A setting that is not a usable address leaves the relay off (with a warning) instead of stopping the app."""
     env = os.environ.get("PHONEBRIDGE_RELAY", "").strip()
-    if env:
-        host, _, port = env.partition(":")
-        return host, int(port or DEFAULT_PORT)
     try:
+        if env:
+            return parse_address(env)
         obj = json.loads(CONFIG_PATH.read_text())
-        if obj.get("host"):
-            return str(obj["host"]), int(obj.get("port") or DEFAULT_PORT)
-    except (OSError, ValueError):
+        if isinstance(obj, dict) and obj.get("host"):
+            return parse_address(f"{obj['host']}:{obj.get('port') or DEFAULT_PORT}")
+    except FileNotFoundError:
         pass
+    except (OSError, ValueError) as exc:
+        log.warning("relay setting ignored: %s", exc)
     return None
 
 
+def switched_off() -> bool:
+    """True once the relay was switched off here (and not set again): a phone that was away at the time still holds its
+    address and has to be told. False for a PC that never had one."""
+    if os.environ.get("PHONEBRIDGE_RELAY", "").strip():
+        return False
+    try:
+        obj = json.loads(CONFIG_PATH.read_text())
+    except (OSError, ValueError):
+        return False
+    return isinstance(obj, dict) and obj.get("host") == ""
+
+
 def save_config(host: str | None, port: int = DEFAULT_PORT) -> None:
-    if not host:
-        CONFIG_PATH.unlink(missing_ok=True)
-        return
+    """Stores the relay setting; host None stores "switched off" (see switched_off)."""
     CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
-    CONFIG_PATH.write_text(json.dumps({"host": host, "port": port}))
+    CONFIG_PATH.write_text(json.dumps({"host": host or "", "port": port}))
 
 
 class RelayClient:
@@ -59,6 +88,7 @@ class RelayClient:
         self._tasks: dict[str, set[asyncio.Task]] = {}    # room -> slot tasks (parked or serving)
         self._idle: dict[str, int] = {}                   # room -> slots currently parked/connecting
         self._runner: asyncio.Task | None = None
+        self._keys: dict[str, bytes] = {}                 # room -> the pairing key that owns it
 
     def start(self) -> None:
         self._runner = asyncio.ensure_future(self._run())
@@ -72,13 +102,24 @@ class RelayClient:
         self._tasks.clear()
         self._idle.clear()
 
+    def refresh(self) -> None:
+        """Parks or withdraws connections now, after a phone's remote access was switched."""
+        if self._runner is not None:
+            self._runner.cancel()
+            self._runner = asyncio.ensure_future(self._run())
+
     async def _run(self) -> None:
         """Keeps slots parked for every currently paired phone (new pairings are picked up within seconds)."""
         while True:
-            rooms = {crypto.relay_room(d.session_key) for d in PairedDevice.list_all()}
+            rooms = {}
+            for d in PairedDevice.list_all():
+                if permissions.mode_of(d, "remote") == permissions.DENY:
+                    continue   # no parked connection: the relay answers this phone "no PC"
+                rooms[crypto.relay_room(d.session_key)] = d.session_key
+            self._keys = rooms
             for room in rooms:
                 self._topup(room)
-            for room in set(self._tasks) - rooms:          # unpaired phone
+            for room in set(self._tasks) - set(rooms):     # unpaired phone
                 for task in self._tasks.pop(room):
                     task.cancel()
                 self._idle.pop(room, None)
@@ -97,7 +138,7 @@ class RelayClient:
     async def _slot(self, room: str) -> None:
         """One parked connection: wait for a phone, serve it, finish."""
         state = {"idle": True}
-        backoff = 5.0
+        backoff = RETRY_SECONDS
         try:
             while True:
                 try:
@@ -105,8 +146,11 @@ class RelayClient:
                     return
                 except asyncio.CancelledError:
                     raise
-                except (OSError, asyncio.IncompleteReadError, ConnectionError) as exc:
+                # asyncio.TimeoutError (a connect that took too long) is not an OSError before Python 3.11
+                except (OSError, asyncio.IncompleteReadError, ConnectionError, asyncio.TimeoutError) as exc:
                     log.warning("relay slot failed: %r", exc)
+                if not state["idle"]:
+                    return   # a phone had taken this slot and its replacement is already parked: retrying would add one
                 await asyncio.sleep(backoff)
                 backoff = min(backoff * 2, 60)
         finally:
@@ -114,9 +158,6 @@ class RelayClient:
                 self._idle[room] = max(0, self._idle.get(room, 1) - 1)
 
     async def _park_and_serve(self, room: str, state: dict) -> None:
-        if not state["idle"]:                              # retrying after a failure that happened past GO
-            state["idle"] = True
-            self._idle[room] = self._idle.get(room, 0) + 1
         loop = asyncio.get_running_loop()
         reader = asyncio.StreamReader()
         transport, protocol = await asyncio.wait_for(
@@ -131,7 +172,13 @@ class RelayClient:
             writer.close()          # also when cancelled (relay turned off), so the relay drops the parked slot
 
     async def _serve(self, room, state, loop, reader, writer, transport, protocol) -> None:
-        writer.write(f"PBRELAY pc {room}\n".encode())
+        writer.write(f"PBRELAY2 pc {room}\n".encode())
+        challenge = (await asyncio.wait_for(reader.readline(), 10)).split()
+        key = self._keys.get(room)
+        if (key is None or len(challenge) != 2 or challenge[0] != b"CHALLENGE"
+                or not re.fullmatch(rb"[0-9a-f]{32}", challenge[1])):
+            raise ConnectionError("the relay did not send a challenge (an older relay server? update it)")
+        writer.write(crypto.relay_auth_line(key, "pc", room, challenge[1].decode()))
         line = await reader.readline()                     # blocks until a phone arrives
         if line.strip() != b"GO":
             raise ConnectionError("relay closed the slot")

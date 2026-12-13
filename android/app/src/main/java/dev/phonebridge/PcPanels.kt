@@ -49,6 +49,18 @@ abstract class PcPanel(protected val act: Activity) {
     open fun onShow() {}
     open fun onHide() {}
     open fun onMessage(type: String, p: JSONObject) {}
+    /** The PC refused a request (`pc.status` with `denied`): control is off or awaiting approval, or the feature is
+     *  unavailable. Show [message] where the answer was going to appear, so nothing stays "Loading…". */
+    open fun onDenied(message: String) {}
+    /** The connection that filled this tab is gone (lost, or replaced by another one, possibly to another PC). Drop
+     *  whatever must not outlive it; the open tab gets [onShow] again once there is a new connection. */
+    open fun onLinkLost() {}
+
+    /** Replaces a tab's content with the PC's explanation. */
+    protected fun explain(list: LinearLayout, message: String) {
+        list.removeAllViews()
+        list.addView(text(message, 14f, color = Ui.WARN))
+    }
 
     protected fun send(type: String, payload: JSONObject = JSONObject()): Boolean {
         val svc = BridgeService.instance
@@ -124,21 +136,32 @@ class DevicePanel(act: Activity) : PcPanel(act) {
 
     init { list.addView(text("Loading PC info…", color = Ui.MUTED)) }
 
-    override fun onShow() { handler.post(poll) }
+    override fun onShow() { handler.removeCallbacks(poll); handler.post(poll) }
     override fun onHide() { handler.removeCallbacks(poll) }
+
+    // Asking on regardless would raise the PC's approval prompt again every time it may be raised: after a "no", only a
+    // person asks again (an approval given on the PC reaches [onShow] by itself).
+    override fun onDenied(message: String) {
+        handler.removeCallbacks(poll)
+        explain(list, message)
+        list.addView(button("Try again") { onShow() })
+    }
 
     override fun onMessage(type: String, p: JSONObject) {
         if (type != "pc.info") return
         list.removeAllViews()
         val head = card()
         head.addView(text(p.optString("hostname"), 20f, bold = true))
-        head.addView(text("${p.optString("os")} · ${p.optString("desktop")} (${p.optString("session")})", 13f, color = Ui.TEXT2))
-        head.addView(text("Kernel ${p.optString("kernel")} · ${p.optString("arch")} · user ${p.optString("user")}", 12f, color = Ui.MUTED))
+        // Without the detailed permission the PC sends only its name, system, memory and storage.
+        val detailed = p.has("kernel")
+        head.addView(text(if (detailed) "${p.optString("os")} · ${p.optString("desktop")} (${p.optString("session")})"
+            else p.optString("os"), 13f, color = Ui.TEXT2))
+        if (detailed) head.addView(text("Kernel ${p.optString("kernel")} · ${p.optString("arch")} · user ${p.optString("user")}", 12f, color = Ui.MUTED))
         list.addView(head)
 
         val cores = p.optInt("cpu_cores")
         val cpuPct = p.optDouble("cpu_pct", 0.0)
-        stat("CPU", "${p.optString("cpu_model")}\n$cores cores · ${"%.0f".format(cpuPct)}% in use", cpuPct.toInt())
+        if (detailed) stat("CPU", "${p.optString("cpu_model")}\n$cores cores · ${"%.0f".format(cpuPct)}% in use", cpuPct.toInt())
 
         val ramT = p.optLong("ram_total"); val ramF = p.optLong("ram_free")
         if (ramT > 0) stat("Memory (RAM)", "${human(ramT - ramF)} used of ${human(ramT)}", ((ramT - ramF) * 100 / ramT).toInt())
@@ -148,8 +171,9 @@ class DevicePanel(act: Activity) : PcPanel(act) {
             stat("Battery", p.optString("battery_status"), p.optInt("battery_pct"), good = true)
         }
         val up = p.optLong("uptime_s")
-        stat("Uptime", "${up / 86400}d ${(up % 86400) / 3600}h ${(up % 3600) / 60}m · load ${p.optJSONArray("load_avg")?.optDouble(0) ?: 0.0}", null)
-        network(p)
+        if (detailed) stat("Uptime", "${up / 86400}d ${(up % 86400) / 3600}h ${(up % 3600) / 60}m · load ${p.optJSONArray("load_avg")?.optDouble(0) ?: 0.0}", null)
+        if (detailed) network(p)
+        else list.addView(text("Processor, network and other details need “See detailed system details” on the PC.", 12f, color = Ui.MUTED))
     }
 
     /** Wi-Fi network + every real adapter with its IP and MAC addresses. */
@@ -193,7 +217,7 @@ class DevicePanel(act: Activity) : PcPanel(act) {
 class FilesPanel(act: Activity) : PcPanel(act) {
     override val title = "Files"
     private var path = "/"
-    private val pathLabel = text("PC › Home", 15f, bold = true)
+    private val pathLabel = text("PC › Shared", 15f, bold = true)
     private val status = text("", 12f, color = Ui.MUTED)
     private val list = column(0)
     override val view: View
@@ -212,6 +236,11 @@ class FilesPanel(act: Activity) : PcPanel(act) {
 
     override fun onShow() = load(path)
 
+    override fun onDenied(message: String) {
+        status.text = message
+        list.removeAllViews()
+    }
+
     private fun load(p: String) {
         if (send("pcfiles.list", JSONObject().put("path", p))) status.text = "Loading…"
     }
@@ -229,7 +258,7 @@ class FilesPanel(act: Activity) : PcPanel(act) {
 
     private fun show(p: JSONObject) {
         path = p.optString("path", "/")
-        pathLabel.text = "PC › Home" + if (path == "/") "" else path.replace("/", " › ")
+        pathLabel.text = "PC › Shared" + if (path == "/") "" else path.replace("/", " › ")
         status.text = p.optString("error").ifEmpty {
             if (p.has("free")) "${human(p.optLong("free"))} free on PC · tap a file to download it" else ""
         }
@@ -241,7 +270,7 @@ class FilesPanel(act: Activity) : PcPanel(act) {
             val isDir = e.optBoolean("is_dir")
             val c = card()
             c.addView(text((if (isDir) "📁  " else "📄  ") + name, 15f))
-            c.addView(text(if (isDir) "${e.optLong("size")} items" else human(e.optLong("size")), 12f, color = Ui.MUTED))
+            c.addView(text(if (isDir) "Folder" else human(e.optLong("size")), 12f, color = Ui.MUTED))
             val full = (if (path == "/") "" else path) + "/" + name
             c.setOnClickListener {
                 if (isDir) load(full)
@@ -251,7 +280,9 @@ class FilesPanel(act: Activity) : PcPanel(act) {
             }
             list.addView(c)
         }
-        if (entries.length() == 0) list.addView(text("Empty folder", color = Ui.MUTED))
+        if (entries.length() == 0) list.addView(text(
+            if (path == "/") "Nothing shared yet. On the PC, put files in PhoneBridge-Shared/Outgoing." else "Empty folder",
+            color = Ui.MUTED))
     }
 
     private fun pick() {
@@ -267,17 +298,30 @@ class FilesPanel(act: Activity) : PcPanel(act) {
         for (uri in uris) {
             var name = "file"
             var size = -1L
-            act.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use {
-                if (it.moveToFirst()) { name = it.getString(0) ?: name; size = it.getLong(1) }
+            runCatching {   // another app's provider: it may refuse or fail
+                act.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use {
+                    if (it.moveToFirst()) {
+                        name = it.getString(0) ?: name
+                        if (!it.isNull(1)) size = it.getLong(1)   // a missing size reads as 0, which is not the same
+                    }
+                }
+                if (size < 0) size = act.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: -1L
             }
-            if (size < 0) continue
-            status.text = "Sending $name to the PC (Downloads/PhoneBridge)…"
+            if (size < 0) {
+                status.text = "Couldn't send $name: the app that holds it doesn't give its size. Save it on the phone first."
+                toast(status.text.toString())
+                continue
+            }
+            status.text = "Sending $name to the PC (PhoneBridge-Shared/Incoming)…"
             val mime = act.contentResolver.getType(uri) ?: "application/octet-stream"
-            svc.worker.execute {
-                val ok = runCatching {
+            Transfer.uploads.execute {   // not svc.worker: a few big files would stall everything else the phone answers
+                val failure = runCatching {
                     Transfer.send(svc, act.contentResolver.openInputStream(uri)!!, name, size, mime)
-                }.isSuccess
-                svc.main.post { status.text = if (ok) "Sent $name to the PC's Downloads/PhoneBridge" else "Couldn't send $name" }
+                }.exceptionOrNull()
+                svc.main.post {
+                    status.text = if (failure == null) "Sent $name to the PC's PhoneBridge-Shared/Incoming"
+                                  else "Couldn't send $name: ${failure.message ?: failure.javaClass.simpleName}"
+                }
             }
         }
     }
@@ -318,7 +362,8 @@ class ScreenPanel(act: Activity) : PcPanel(act) {
         root.addView(status)
         root.addView(image, LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = dp(6) })
         view = root.apply { setBackgroundColor(BG) }
-        TouchControl(act, image) { input(it) }.attach()
+        // Only a live view can be touched: nobody should act on the PC through a picture that has stopped.
+        TouchControl(act, image) { if (streaming) input(it) }.attach()
     }
 
     private fun startStream(type: String, payload: JSONObject = JSONObject()): Boolean {
@@ -337,17 +382,31 @@ class ScreenPanel(act: Activity) : PcPanel(act) {
         if (streaming) stop() else if (startStream("pc.screen_start")) status.text = "Starting…"
     }
 
-    private fun stop() {
-        BridgeService.instance?.send("pc.screen_stop")
+    private fun stop(tellPc: Boolean = true) {
+        if (tellPc) BridgeService.instance?.send("pc.screen_stop")
         BridgeService.pcFrameListener = null
         streaming = false
         startBtn.text = "Start"
         label.text = ""
+        image.setImageDrawable(null)   // the last frame is not the PC's screen any more
         exitFullScreen()
         act.window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     }
 
     override fun onHide() { if (streaming) stop() }
+
+    override fun onLinkLost() {
+        if (!streaming) return
+        stop(tellPc = false)   // the PC ends its side when the link goes; a new link must not be told about this view
+        status.text = "The connection to the PC was lost. Tap Start to view its screen again."
+    }
+
+    override fun onDenied(message: String) {
+        if (full != null) toast(message)
+        // The PC is not streaming, and would treat a "stop" now as one more request to approve.
+        if (streaming) stop(tellPc = false)
+        status.text = message
+    }
 
     /** Back button: leave full screen first. */
     fun handleBack(): Boolean {
@@ -417,8 +476,9 @@ class FullScreenView(
         onKey = { k -> input(JSONObject().put("kind", "key").put("key", k).put("mods", JSONArray())) })
     private val keyboard = InAppKeyboard(act,
         onText = { t -> input(JSONObject().put("kind", "text").put("text", t)) },
-        onKey = { k -> input(JSONObject().put("kind", "key").put("key", if (k == "Return") "enter" else "backspace")
-            .put("mods", JSONArray())) },
+        // pc.input takes X keysym names, which is what the keyboard emits ("enter"/"backspace" are the phone's own
+        // mirror.input names and mean nothing to the PC).
+        onKey = { k -> input(JSONObject().put("kind", "key").put("key", k).put("mods", JSONArray())) },
         onHide = { hideKeyboard() }).apply { visibility = View.GONE }
 
     init {
@@ -605,7 +665,16 @@ class AppsPanel(act: Activity) : PcPanel(act) {
 
     override fun onShow() { if (apps.length() == 0) load() }
 
+    override fun onDenied(message: String) { status.text = message }
+
     override fun onHide() = hideKeyboard()
+
+    // The next connection may be to another PC: its list is asked for again.
+    override fun onLinkLost() {
+        apps = JSONArray()
+        status.text = "Not connected to the PC"
+        render()
+    }
 
     private fun hideKeyboard() {
         keyboard.visibility = View.GONE
@@ -713,7 +782,7 @@ class KeyCaptureView(ctx: Context, private val onText: (String) -> Unit, private
         // Newlines from the keyboard mean Enter.
         val parts = t.split("\n")
         parts.forEachIndexed { i, part ->
-            if (part.isNotEmpty()) onText(part)
+            typedPieces(part).forEach { onText(it) }   // the PC types at most this much per message
             if (i < parts.size - 1) onKey("Return")
         }
     }
@@ -771,6 +840,7 @@ class PortsPanel(act: Activity) : PcPanel(act) {
     init { list.addView(text("Loading…", color = Ui.MUTED)) }
 
     override fun onShow() { send("pc.ports_request") }
+    override fun onDenied(message: String) = explain(list, message)
 
     override fun onMessage(type: String, p: JSONObject) {
         if (type != "pc.ports") return
@@ -804,6 +874,7 @@ class ServersPanel(act: Activity) : PcPanel(act) {
     init { list.addView(text("Loading…", color = Ui.MUTED)) }
 
     override fun onShow() { send("pc.servers_request") }
+    override fun onDenied(message: String) = explain(list, message)
 
     override fun onMessage(type: String, p: JSONObject) {
         when (type) {
@@ -876,383 +947,5 @@ class ServersPanel(act: Activity) : PcPanel(act) {
         android.app.AlertDialog.Builder(act).setMessage(message)
             .setPositiveButton("Yes") { _, _ -> onYes() }
             .setNegativeButton("Cancel", null).show()
-    }
-}
-
-// ----------------------------------------------------------------------------- Terminal
-
-/**
- * A shell on the PC. The phone keyboard types straight into it (so bash's own editing,
- * history and Tab completion work); output is shown as plain text. Full-screen programs
- * (vim, htop) aren't supported — the PC runs the shell with TERM=dumb.
- */
-class TerminalPanel(act: Activity) : PcPanel(act) {
-    private companion object {
-        /** What a screen reader says for the symbol-only extra keys. */
-        val SPOKEN_KEYS = mapOf("↑" to "Up arrow", "↓" to "Down arrow", "←" to "Left arrow", "→" to "Right arrow",
-            "ESC" to "Escape", "PGUP" to "Page up", "PGDN" to "Page down", "/" to "Slash", "-" to "Dash")
-    }
-
-    override val title = "Terminal"
-    private val screen = TerminalBuffer()
-    private val output = TextView(act).apply {
-        typeface = Typeface.MONOSPACE
-        textSize = 12f
-        setTextColor(Color.parseColor("#D7F5DD"))
-        // Not selectable/focusable: focus must stay on the key-capture view or the
-        // phone keyboard disconnects and keys get lost.
-        isFocusable = false
-        setPadding(dp(8), dp(6), dp(8), dp(6))
-    }
-    private val scroller = ScrollView(act).apply {
-        background = Ui.rounded(Color.parseColor("#090D13"), dp(12).toFloat(), Ui.STROKE, 1)
-        isFocusable = false
-        descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
-        addView(output)
-    }
-    // Declared before init: the key bar built there registers its CTRL/ALT buttons here.
-    /** 0 = off, 1 = applies to the next key only, 2 = locked on (double-tap / long-press). */
-    private var ctrl = 0
-    private var alt = 0
-    private val modButtons = HashMap<String, Button>()
-    private val repeatHandler = Handler(Looper.getMainLooper())
-
-    private val keys = KeyCaptureView(act, onText = { t -> type(t) }, onKey = { k -> key(k) })
-    private val keyboard = InAppKeyboard(act, onText = { t -> type(t) }, onKey = { k -> key(k) },
-        onHide = { hideKeyboard() })
-    private val keyArea = LinearLayout(act).apply { orientation = LinearLayout.VERTICAL }
-    private var opened = false
-    override val view: View
-
-    init {
-        // The terminal fills the tab; Termux's extra keys and PhoneBridge's keyboard float
-        // over its bottom, see-through, so the output stays visible behind them.
-        for (line in listOf(
-            listOf("ESC", "/", "-", "HOME", "↑", "END", "PGUP"),
-            listOf("TAB", "CTRL", "ALT", "←", "↓", "→", "PGDN"),
-        )) {
-            val r = row().apply { setBackgroundColor(InAppKeyboard.BACKDROP); setPadding(dp(4), dp(2), dp(4), 0) }
-            for (label in line) r.addView(extraKey(label), LinearLayout.LayoutParams(0, dp(if (act.resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT) 36 else 22), 1f).apply {
-                setMargins(dp(2), 0, dp(2), dp(2))
-            })
-            keyArea.addView(r)
-        }
-        keyArea.addView(keyboard)
-        keyboard.visibility = View.GONE
-        // Keep the newest output line just above the overlay.
-        keyArea.addOnLayoutChangeListener { _, _, top, _, bottom, _, _, _, _ ->
-            output.setPadding(dp(8), dp(6), dp(8), (bottom - top) + dp(6))
-            scroller.post { scroller.scrollTo(0, output.height) }
-        }
-        val frame = FrameLayout(act).apply {
-            setPadding(dp(4), dp(4), dp(4), dp(4))
-            addView(scroller, FrameLayout.LayoutParams(-1, -1))
-            addView(keyArea, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
-            addView(keys, FrameLayout.LayoutParams(1, 1))
-        }
-        scroller.setOnClickListener { onTerminalTapped() }
-        output.setOnClickListener { onTerminalTapped() }
-        view = frame.apply { setBackgroundColor(BG) }
-        render()
-    }
-
-    // ------------------------------------------------------------- Termux-style extra keys
-
-    @SuppressLint("ClickableViewAccessibility")
-    private fun extraKey(label: String): Button = Button(act).apply {
-        text = label
-        isAllCaps = false
-        stateListAnimator = null
-        textSize = 11f
-        typeface = Typeface.MONOSPACE
-        setTextColor(Color.WHITE)
-        setShadowLayer(3f, 0f, 1f, Color.argb(160, 0, 0, 0))
-        minHeight = 0; minimumHeight = 0; minWidth = 0; minimumWidth = 0
-        setPadding(0, 0, 0, 0)
-        background = Ui.rounded(InAppKeyboard.KEY, dp(7).toFloat(), Color.argb(40, 255, 255, 255), 1)
-        contentDescription = SPOKEN_KEYS[label] ?: label
-        // Some keys act on touch-down/up (key repeat), which TalkBack's double-tap never produces: route its click here.
-        isClickable = true
-        accessibilityDelegate = object : View.AccessibilityDelegate() {
-            override fun performAccessibilityAction(host: View, action: Int, args: Bundle?): Boolean {
-                if (action == android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK && label != "CTRL" && label != "ALT") {
-                    pressExtra(label); return true
-                }
-                return super.performAccessibilityAction(host, action, args)
-            }
-        }
-        when (label) {
-            "CTRL", "ALT" -> {
-                modButtons[label] = this
-                var lastTap = 0L
-                setOnClickListener {
-                    val now = System.currentTimeMillis()
-                    val double = now - lastTap < 350
-                    lastTap = now
-                    setMod(label, when {
-                        double -> 2
-                        mod(label) == 0 -> 1
-                        else -> 0
-                    })
-                }
-                setOnLongClickListener { setMod(label, 2); true }
-            }
-            "↑", "↓", "←", "→", "PGUP", "PGDN" -> {
-                // Held arrow/page keys repeat, like Termux.
-                val repeat = object : Runnable {
-                    override fun run() {
-                        pressExtra(label, keepMods = true)
-                        repeatHandler.postDelayed(this, 60)
-                    }
-                }
-                setOnTouchListener { v, e ->
-                    when (e.actionMasked) {
-                        MotionEvent.ACTION_DOWN -> {
-                            v.isPressed = true
-                            pressExtra(label, keepMods = true)
-                            repeatHandler.postDelayed(repeat, 400)
-                        }
-                        MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                            v.isPressed = false
-                            repeatHandler.removeCallbacks(repeat)
-                            consumeOneShot()
-                        }
-                    }
-                    true
-                }
-            }
-            else -> setOnClickListener { pressExtra(label) }
-        }
-    }
-
-    private fun mod(name: String) = if (name == "CTRL") ctrl else alt
-
-    private fun setMod(name: String, state: Int) {
-        if (name == "CTRL") ctrl = state else alt = state
-        val b = modButtons[name] ?: return
-        b.background = Ui.rounded(when (state) {
-            0 -> InAppKeyboard.KEY
-            1 -> InAppKeyboard.KEY_ACTIVE
-            else -> Ui.ACCENT
-        }, dp(7).toFloat(), Color.argb(40, 255, 255, 255), 1)
-    }
-
-    /** One-shot modifiers switch off after a key; locked ones stay on. */
-    private fun consumeOneShot() {
-        if (ctrl == 1) setMod("CTRL", 0)
-        if (alt == 1) setMod("ALT", 0)
-    }
-
-    private fun pressExtra(label: String, keepMods: Boolean = false) {
-        when (label) {
-            "ESC" -> key("Escape", keepMods)
-            "TAB" -> key("Tab", keepMods)
-            "HOME" -> key("Home", keepMods)
-            "END" -> key("End", keepMods)
-            "PGUP" -> key("Page_Up", keepMods)
-            "PGDN" -> key("Page_Down", keepMods)
-            "↑" -> key("Up", keepMods)
-            "↓" -> key("Down", keepMods)
-            "←" -> key("Left", keepMods)
-            "→" -> key("Right", keepMods)
-            else -> type(label)  // "/" and "-"
-        }
-    }
-
-    private fun onTerminalTapped() {
-        if (!opened) { screen.clear(); render(); sendOpen(new = true) }
-        showKeyboard()
-    }
-
-    private fun write(data: String) { send("pc.term_input", JSONObject().put("data", data)) }
-
-    /** Characters from the phone keyboard (or "/" "-"), with CTRL/ALT applied like Termux. */
-    private fun type(t: String) {
-        val out = StringBuilder()
-        for (raw in t.replace("\n", "\r")) {
-            var ch = raw.toString()
-            if (ctrl != 0) {
-                val c = raw
-                ch = when {
-                    c.isLetter() && c.code < 128 -> (c.uppercaseChar().code - 64).toChar().toString()
-                    c in "@[\\]^_" -> (c.code and 0x1f).toChar().toString()
-                    c == ' ' || c == '2' -> "\u0000"
-                    c == '?' || c == '8' -> "\u007f"
-                    c == '3' -> "\u001b"
-                    c == '4' -> "\u001c"
-                    c == '5' -> "\u001d"
-                    c == '6' -> "\u001e"
-                    c == '7' || c == '-' || c == '/' -> "\u001f"
-                    else -> ch
-                }
-            }
-            if (alt != 0) ch = "\u001b" + ch
-            out.append(ch)
-            consumeOneShot()
-        }
-        write(out.toString())
-    }
-
-    private fun key(k: String, keepMods: Boolean = false) {
-        // xterm modifier parameter: 1 + Shift(1) + Alt(2) + Ctrl(4)
-        val m = 1 + (if (alt != 0) 2 else 0) + (if (ctrl != 0) 4 else 0)
-        fun csi(final: Char) = if (m > 1) "\u001b[1;$m$final" else "\u001b[$final"
-        fun tilde(n: Int) = if (m > 1) "\u001b[$n;$m~" else "\u001b[$n~"
-        val seq = when (k) {
-            "BackSpace" -> if (ctrl != 0) "\u0008" else if (alt != 0) "\u001b\u007f" else "\u007f"
-            "Return" -> if (alt != 0) "\u001b\r" else "\r"
-            "Tab" -> if (alt != 0) "\u001b\t" else "\t"
-            "Escape" -> "\u001b"
-            "Delete" -> tilde(3)
-            "Up" -> csi('A')
-            "Down" -> csi('B')
-            "Right" -> csi('C')
-            "Left" -> csi('D')
-            "Home" -> csi('H')
-            "End" -> csi('F')
-            "Page_Up" -> tilde(5)
-            "Page_Down" -> tilde(6)
-            else -> ""
-        }
-        if (seq.isNotEmpty()) write(seq)
-        if (!keepMods) consumeOneShot()
-    }
-
-    private fun size(): Pair<Int, Int> {
-        val charW = output.paint.measureText("M").coerceAtLeast(1f)
-        val portrait = act.resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT
-        val w = (scroller.width.takeIf { it > 0 } ?: (act.resources.displayMetrics.widthPixels * (if (portrait) 1f else 0.75f)).toInt()) - dp(16)
-        val h = (scroller.height.takeIf { it > 0 } ?: act.resources.displayMetrics.heightPixels / 2)
-        return (w / charW).toInt().coerceIn(20, 300) to (h / output.lineHeight).coerceIn(5, 200)
-    }
-
-    private fun sendOpen(new: Boolean = false) {
-        val (cols, rows) = size()
-        if (send("pc.term_open", JSONObject().put("cols", cols).put("rows", rows).put("new", new))) opened = true
-    }
-
-    override fun onShow() {
-        scroller.post {
-            if (!opened) sendOpen() else {
-                val (cols, rows) = size()
-                send("pc.term_open", JSONObject().put("cols", cols).put("rows", rows))  // replays recent output
-                screen.clear()
-            }
-            showKeyboard()
-        }
-    }
-
-    override fun onHide() = hideKeyboard()
-
-    private fun showKeyboard() {
-        keyboard.visibility = View.VISIBLE
-        keys.requestFocus()  // hardware keyboards too
-    }
-
-    private fun hideKeyboard() {
-        keyboard.visibility = View.GONE
-    }
-
-    override fun onMessage(type: String, p: JSONObject) {
-        when (type) {
-            "pc.term_output" -> {
-                if (p.optBoolean("replay")) screen.clear()
-                screen.feed(p.optString("data"))
-                render()
-            }
-            "pc.term_exit" -> {
-                screen.feed("\n[shell exited — tap New session]\n")
-                opened = false
-                render()
-            }
-        }
-    }
-
-    private fun render() {
-        output.text = screen.text()
-        // scrollTo, not fullScroll: fullScroll moves focus and would cut the keyboard off.
-        scroller.post { scroller.scrollTo(0, output.height) }
-    }
-}
-
-/**
- * Minimal line-based terminal model: enough for a shell with TERM=dumb (and the common
- * cursor/erase sequences readline still emits). Unknown escape sequences are dropped.
- */
-class TerminalBuffer(private val maxLines: Int = 2000) {
-    private val lines = ArrayList<StringBuilder>().apply { add(StringBuilder()) }
-    private var col = 0
-    private var esc: StringBuilder? = null
-
-    private val line get() = lines.last()
-
-    fun clear() {
-        lines.clear(); lines.add(StringBuilder()); col = 0; esc = null
-    }
-
-    fun feed(data: String) {
-        for (ch in data) {
-            val e = esc
-            if (e != null) {
-                e.append(ch)
-                if (e.length == 1 && ch != '[' && ch != ']') { esc = null; continue }  // two-char escape
-                if (e.length > 1 && (ch in '@'..'~') && e[0] == '[') { csi(e.substring(1, e.length - 1), ch); esc = null }
-                else if (e[0] == ']' && (ch == '\u0007' || e.endsWith("\u001b\\"))) esc = null  // OSC (window title)
-                else if (e.length > 64) esc = null
-                continue
-            }
-            when (ch) {
-                '\u001b' -> esc = StringBuilder()
-                '\n' -> newLine()
-                '\r' -> col = 0
-                '\b' -> if (col > 0) col--
-                '\u0007' -> {}
-                '\t' -> repeat(8 - col % 8) { put(' ') }
-                else -> if (ch >= ' ') put(ch)
-            }
-        }
-    }
-
-    private fun put(ch: Char) {
-        val l = line
-        if (col < l.length) l.setCharAt(col, ch) else {
-            while (l.length < col) l.append(' ')
-            l.append(ch)
-        }
-        col++
-    }
-
-    private fun newLine() {
-        lines.add(StringBuilder())
-        col = 0
-        while (lines.size > maxLines) lines.removeAt(0)
-    }
-
-    private fun csi(params: String, cmd: Char) {
-        val n = params.trimStart('?').split(';').firstOrNull()?.toIntOrNull() ?: 0
-        when (cmd) {
-            'K' -> when (n) {               // erase in line
-                0 -> if (col < line.length) line.setLength(col)
-                1 -> for (i in 0 until minOf(col, line.length)) line.setCharAt(i, ' ')
-                2 -> line.setLength(0)
-            }
-            'D' -> col = (col - maxOf(1, n)).coerceAtLeast(0)
-            'C' -> col += maxOf(1, n)
-            'G' -> col = (maxOf(1, n) - 1)
-            'J' -> if (n == 2 || n == 3) clear()
-            'H' -> if (params.isEmpty()) col = 0
-            'P' -> repeat(maxOf(1, n)) { if (col < line.length) line.deleteCharAt(col) }
-            '@' -> repeat(maxOf(1, n)) { if (col <= line.length) line.insert(col, ' ') }
-        }
-    }
-
-    /** Everything, with a block cursor shown at the typing position. */
-    fun text(): String {
-        val sb = StringBuilder()
-        for (i in 0 until lines.size - 1) sb.append(lines[i]).append('\n')
-        val last = StringBuilder(line)
-        while (last.length < col) last.append(' ')
-        if (col < last.length) last.setCharAt(col, '█') else last.append('█')
-        return sb.append(last).toString()
     }
 }

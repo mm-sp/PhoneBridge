@@ -1,4 +1,5 @@
 """MessagesPage MMS flow (attach, send_mms callback, sms.mms_status updates). Needs a display: `xvfb-run -a python3 tests/test_messages_mms_ui.py`."""
+import os.path as _p, sys as _s; _s.path.insert(0, _p.dirname(_p.abspath(__file__))); import _home  # noqa: E401,E402,F401  (first: isolates HOME)
 import base64
 import sys
 from pathlib import Path

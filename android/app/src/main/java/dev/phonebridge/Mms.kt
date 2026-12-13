@@ -121,8 +121,9 @@ object Mms {
         var maxDim = 1280
         var sample = 1
         while (maxOf(bounds.outWidth, bounds.outHeight) / sample > maxDim * 2) sample *= 2
-        var bmp = BitmapFactory.decodeByteArray(data, 0, data.size, BitmapFactory.Options().apply { inSampleSize = sample })
+        val stored = BitmapFactory.decodeByteArray(data, 0, data.size, BitmapFactory.Options().apply { inSampleSize = sample })
             ?: throw IllegalArgumentException("Couldn't read an attached picture")
+        val bmp = Pictures.upright(stored) { data.inputStream() }
         try {
             while (true) {
                 val scale = minOf(1f, maxDim.toFloat() / maxOf(bmp.width, bmp.height))

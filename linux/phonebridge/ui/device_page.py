@@ -10,6 +10,8 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, GLib, Gtk  # noqa: E402
 
 from .. import pairing
+from ..security.capabilities import PC_CAPS
+from . import pc_control_dialog
 
 
 def human_bytes(n: float | int | None) -> str:
@@ -21,6 +23,11 @@ def human_bytes(n: float | int | None) -> str:
             return f"{n:.0f} {unit}" if unit in ("B", "KB") else f"{n:.1f} {unit}"
         n /= 1024
     return f"{n:.1f} TB"
+
+
+def _say(row: Adw.ActionRow, text: str) -> None:
+    """Row subtitles are read as markup: a carrier or network name with "&" or "<" in it must be shown as written."""
+    row.set_subtitle(GLib.markup_escape_text(text))
 
 
 def _battery_icon(pct: int | None, charging: bool) -> str:
@@ -45,38 +52,68 @@ def _wifi_icon(pct: int | None) -> str:
 
 
 class _DeviceCard:
-    def _on_pc_control_toggled(self, button: Gtk.CheckButton) -> None:
-        from ..security import permissions
+    _syncing = False
+    _chooser = None   # the open "how long?" dialog
 
-        fresh = pairing.PairedDevice.load(self.device.fingerprint) or self.device
-        permissions.set_mode(fresh, "remote_control", permissions.ALLOW if button.get_active() else permissions.DENY)
-        self.device.allow_pc_control, self.device.pc_control_until = fresh.allow_pc_control, fresh.pc_control_until
+    def sync_pc_control(self, stored: pairing.PairedDevice) -> None:
+        """Shows the stored grants, which also change elsewhere (the banner's "Revoke now", the Security page, a phone's
+        request approved in a dialog, expiry). Showing them records nothing."""
+        self.device.pc_grants = dict(stored.pc_grants)
         self._update_pc_control_label()
 
-    def _update_pc_control_label(self) -> None:
-        """Shows how long remote control stays on, and unticks the box once it has timed out."""
+    def _on_pc_permissions(self, button) -> None:
+        if self._chooser is not None:
+            self._chooser.present()
+            return
+        fresh = pairing.PairedDevice.load(self.device.fingerprint) or self.device
+        self._chooser = pc_control_dialog.choose(button.get_root(), fresh, self._apply_pc_grants,
+                                                 lambda: setattr(self, "_chooser", None))
+
+    def _apply_pc_grants(self, chosen: set, minutes: int) -> None:
+        """Unticked capabilities are revoked; newly ticked ones start only when a time was chosen. One that stays
+        ticked keeps its own deadline."""
+        from ..security import permissions
+
+        fresh = pairing.PairedDevice.load(self.device.fingerprint)
+        if fresh is None:   # forgotten while the dialog was open: don't bring its record back
+            return
+        held = set(fresh.pc_active_caps())
+        for cap in held - chosen:
+            permissions.set_mode(fresh, cap, permissions.DENY)
+        if minutes:
+            forever = minutes == pairing.PC_CONTROL_FOREVER
+            for cap in sorted(chosen - held):
+                permissions.set_mode(fresh, cap, permissions.ALLOW,
+                                     duration=pairing.PC_CONTROL_FOREVER if forever else minutes * 60)
+        self.sync_pc_control(fresh)
+
+    def _update_pc_control_label(self) -> bool:
+        """How many capabilities the phone holds right now; the tooltip says which and for how long."""
         import time
 
         d = self.device
-        if d.pc_control_active():
-            left = max(1, int((d.pc_control_until - time.time()) // 60) + 1)
-            self._pc_control.set_label(f"Allow PC control ({left} min left)")
-        else:
-            self._pc_control.set_label("Allow PC control")
-            if self._pc_control.get_active():
-                self._pc_control.set_active(False)   # toggled handler records the switch-off
-        widget = getattr(self, "widget", None)
-        return widget is None or widget.get_root() is not None   # stop the timer once the card has been removed
+        lines = []
+        for cap in d.pc_active_caps():
+            until = d.pc_grants[cap]
+            left = ("until revoked" if until >= pairing.PC_CONTROL_NO_DEADLINE
+                    else f"{pc_control_dialog.time_left(until, time.time())} left")
+            lines.append(f"{PC_CAPS[cap][0]}: {left}")
+        self._pc_control.set_label(f"PC permissions ({len(lines)} on)" if lines else "PC permissions (none)")
+        self._pc_control.set_tooltip_text("\n".join(lines) or "This phone can do nothing on this PC.")
+        return True
 
-    def __init__(self, device: pairing.PairedDevice, on_forget, on_control, on_disconnect, on_hotspot=None, on_mount=None) -> None:
+    def __init__(self, device: pairing.PairedDevice, on_forget, on_control, on_disconnect, on_hotspot=None, on_mount=None,
+                 on_ask_status=None) -> None:
         self.device = device
+        self._status_shared = False
         self._on_hotspot = on_hotspot
         self.group = Adw.PreferencesGroup()
         self._status = Gtk.Label(css_classes=["status-pill"])
         self._disconnect_btn = Gtk.Button(label="Disconnect", css_classes=["flat"], valign=Gtk.Align.CENTER,
                                           visible=False, tooltip_text="Let another paired phone connect")
         self._disconnect_btn.connect("clicked", lambda _b: on_disconnect(device.fingerprint))
-        forget = Gtk.Button(label="Forget", css_classes=["flat"], valign=Gtk.Align.CENTER)
+        forget = Gtk.Button(label="Forget", css_classes=["flat", "destructive-action"], valign=Gtk.Align.CENTER,
+                            halign=Gtk.Align.END, tooltip_text="Remove this phone's pairing from this PC")
         forget.connect("clicked", lambda _b: on_forget(device))
         self.connected = False
         self._link = "lan"
@@ -100,13 +137,11 @@ class _DeviceCard:
         self._chips = Gtk.Box(spacing=6, margin_top=6)
         text.append(self._chips)
         hero.append(text)
-        actions = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, valign=Gtk.Align.CENTER)
+        actions = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, valign=Gtk.Align.CENTER, halign=Gtk.Align.END)
         actions.append(self._disconnect_btn)
-        self._pc_control = Gtk.CheckButton(label="Allow PC control", active=device.pc_control_active(),
-                                           tooltip_text="Let this phone use this PC's shell, files, screen view "
-                                                        "and keyboard/mouse. Off by default and switches itself off after "
-                                                        "an hour (tick again to extend).")
-        self._pc_control.connect("toggled", self._on_pc_control_toggled)
+        self._pc_control = Gtk.Button(label="PC permissions")
+        self._pc_control.connect("clicked", self._on_pc_permissions)
+        self._pc_control.set_halign(Gtk.Align.END)
         actions.append(self._pc_control)
         self._update_pc_control_label()
         GLib.timeout_add_seconds(15, self._update_pc_control_label)
@@ -129,6 +164,14 @@ class _DeviceCard:
             hs_row.add_suffix(b)
         self.group.add(hs_row)
         self._hotspot_row = hs_row
+
+        # The phone shares its status only when its owner allows it; asking is something the user of this PC does.
+        self._ask_status_row = Adw.ActionRow(title="Phone status not shared",
+                                             subtitle="Battery, network and screen are shown once the phone allows it")
+        ask = Gtk.Button(label="Ask the phone", valign=Gtk.Align.CENTER, css_classes=["flat"])
+        ask.connect("clicked", lambda _b: on_ask_status and on_ask_status(device.fingerprint))
+        self._ask_status_row.add_suffix(ask)
+        self.group.add(self._ask_status_row)
 
         # Phone storage as a read-only folder in the file manager (FUSE).
         fm_row = Adw.ActionRow(title="Phone files in your file manager",
@@ -190,23 +233,49 @@ class _DeviceCard:
         label = self.link_label()
         self._status.set_label(f"● Connected · {label}")
         where = f", {self._address}" if self._address and self._link != "relay" else ""
-        self._rows["link"].set_subtitle(f"{label}{where} · encrypted")
+        _say(self._rows["link"], f"{label}{where} · encrypted")
 
     def set_connected(self, connected: bool, address: str | None = None, link: str = "lan") -> None:
         self.connected = connected
         self._link = link
         self._address = address or ""
         self._disconnect_btn.set_visible(connected)
+        # Live readings only mean something while the phone is there; offline they'd be a column of "—".
+        for key, row in self._rows.items():
+            row.set_visible(connected or key == "link")
+        self._hotspot_row.set_sensitive(connected)
+        if not connected:
+            self._status_shared = False
+            self._clear_readings()
+        self._ask_status_row.set_visible(connected and not self._status_shared)
         self._status.set_label("● Connected" if connected else "○ Offline")
         self._status.set_css_classes(["status-pill", "online" if connected else "offline"])
         if connected:
             self._refresh_link()
         else:
             seen = self.device.last_lan_ip or "never connected"
-            self._rows["link"].set_subtitle(f"Not connected (last address {seen}) — open PhoneBridge on the phone")
+            _say(self._rows["link"], f"Not connected (last address {seen}) — open PhoneBridge on the phone")
+
+    def _clear_readings(self) -> None:
+        """What the phone reported belongs to that connection: after it, the phone has to be allowed to share again,
+        so old readings must not stand beside "Phone status not shared"."""
+        self._info = {}
+        self._sub.set_label("")
+        while (child := self._chips.get_first_child()) is not None:
+            self._chips.remove(child)
+        for key, row in self._rows.items():
+            if key != "link":   # set_connected says how that one stands
+                row.set_subtitle("—")
+        for bar in self._bars.values():
+            bar.set_fraction(0)
+        self._icons["battery"].set_from_icon_name("battery-missing-symbolic")
+        self._icons["signal"].set_from_icon_name("network-cellular-offline-symbolic")
+        self._icons["wifi"].set_from_icon_name("network-wireless-offline-symbolic")
 
     def update(self, info: dict) -> None:
         self._info = info
+        self._status_shared = True
+        self._ask_status_row.set_visible(False)
         self._refresh_link()
         if info.get("name"):
             self._name.set_label(info.get("device_name") or info["name"])
@@ -234,7 +303,7 @@ class _DeviceCard:
             bits.append(f"{info['battery_temp_c']:.0f} °C")
         if info.get("battery_health") and info["battery_health"] != "Good":
             bits.append(info["battery_health"])
-        self._rows["battery"].set_subtitle(" · ".join(bits))
+        _say(self._rows["battery"], " · ".join(bits))
         self._icons["battery"].set_from_icon_name(_battery_icon(pct, charging))
         self._bars["battery"].set_fraction((pct or 0) / 100)
 
@@ -250,13 +319,13 @@ class _DeviceCard:
             sig_bits.append(f"{info['signal_dbm']} dBm")
         if info.get("sim_state") == "No SIM":
             sig_bits = ["No SIM"]
-        self._rows["signal"].set_subtitle(" · ".join(sig_bits))
+        _say(self._rows["signal"], " · ".join(sig_bits))
         self._icons["signal"].set_from_icon_name(_signal_icon(level))
         self._bars["signal"].set_fraction((info.get("signal_pct") or 0) / 100)
 
         if info.get("hotspot_on"):
-            self._rows["wifi"].set_subtitle("Sharing this phone's hotspot" +
-                                            (" · PC connected through it" if not info.get("on_wifi") else ""))
+            _say(self._rows["wifi"], "Sharing this phone's hotspot" +
+                 (" · PC connected through it" if not info.get("on_wifi") else ""))
             self._icons["wifi"].set_from_icon_name("network-wireless-hotspot-symbolic")
         elif info.get("on_wifi") or info.get("wifi_ssid"):
             ssid = info.get("wifi_ssid") or "Connected (allow Location on the phone to show the network name)"
@@ -265,10 +334,10 @@ class _DeviceCard:
                 w_bits.append(f"{info['wifi_signal_pct']}% signal")
             if info.get("wifi_link_mbps"):
                 w_bits.append(f"{info['wifi_link_mbps']} Mbps")
-            self._rows["wifi"].set_subtitle(" · ".join(w_bits))
+            _say(self._rows["wifi"], " · ".join(w_bits))
             self._icons["wifi"].set_from_icon_name(_wifi_icon(info.get("wifi_signal_pct")))
         else:
-            self._rows["wifi"].set_subtitle("Not on Wi-Fi")
+            _say(self._rows["wifi"], "Not on Wi-Fi")
             self._icons["wifi"].set_from_icon_name("network-wireless-offline-symbolic")
 
         total, free = info.get("storage_total"), info.get("storage_free")
@@ -283,13 +352,14 @@ class _DeviceCard:
 
         model = info.get("model") or self.device.name
         os_name = info.get("os") or ""
-        self._rows["system"].set_subtitle(f"{model} · {os_name} · updated {time.strftime('%H:%M:%S')}")
+        _say(self._rows["system"], f"{model} · {os_name} · updated {time.strftime('%H:%M:%S')}")
 
 
 class DevicePage(Gtk.ScrolledWindow):
     def __init__(self, on_pair, on_forget, on_control, on_disconnect, on_hotspot=None, on_mount=None,
-                 on_relay=None) -> None:
+                 on_relay=None, on_ask_status=None) -> None:
         super().__init__(vexpand=True)
+        self._on_ask_status = on_ask_status
         self._on_hotspot = on_hotspot
         self._on_mount = on_mount
         self._on_disconnect = on_disconnect
@@ -323,7 +393,8 @@ class DevicePage(Gtk.ScrolledWindow):
                 title="Use away from home (optional)",
                 description="Run your own relay server (python3 -m phonebridge.relay_server) on a machine both "
                             "devices can reach, and enter its address. The phone then connects through it when it "
-                            "isn't on this network. The relay only sees encrypted bytes.")
+                            "isn't on this network. The relay only sees encrypted bytes. Each phone's owner must approve the "
+                            "address on the phone, and the Security tab can switch it off per phone.")
             cfg = relay_client.load_config()
             self._relay_row = Adw.EntryRow(title="Relay address, e.g. relay.example.com:28200 (empty = off)",
                                            show_apply_button=True, text=f"{cfg[0]}:{cfg[1]}" if cfg else "")
@@ -338,16 +409,23 @@ class DevicePage(Gtk.ScrolledWindow):
     def add_device(self, device: pairing.PairedDevice) -> None:
         if device.fingerprint in self._cards:
             return
-        card = _DeviceCard(device, self._on_forget, self._on_control, self._on_disconnect, self._on_hotspot, self._on_mount)
+        card = _DeviceCard(device, self._on_forget, self._on_control, self._on_disconnect, self._on_hotspot, self._on_mount,
+                           self._on_ask_status)
         self._cards[device.fingerprint] = card
         # newest first, above the Pair button
         self._box.insert_child_after(card.widget, self._empty)
         self._empty.set_visible(False)
 
+    def sync_pc_control(self, devices: list[pairing.PairedDevice]) -> None:
+        for device in devices:
+            card = self._cards.get(device.fingerprint)
+            if card is not None:
+                card.sync_pc_control(device)
+
     def set_hotspot_text(self, fingerprint: str, text: str) -> None:
         card = self._cards.get(fingerprint)
         if card is not None:
-            card._hotspot_row.set_subtitle(text)
+            _say(card._hotspot_row, text)
 
     def sync_with_disk(self) -> None:
         """Drop cards whose pairing record is gone (e.g. replaced by a re-pair)."""

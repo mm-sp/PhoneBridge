@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """UDP video transport (protocol/PROTOCOL.md section 1f): sealing, fragmentation, loss handling
 and the real UDP endpoint wired into ControlChannelServer. Run: `python3 tests/test_udp_video.py`"""
+import os.path as _p, sys as _s; _s.path.insert(0, _p.dirname(_p.abspath(__file__))); import _home  # noqa: E401,E402,F401  (first: isolates HOME)
 import asyncio
 import os
 import shutil
@@ -84,6 +85,34 @@ async def main_async() -> int:
     r, out, req = make_reassembler()
     feed_frame(r, 0, b"P-before-key", False)
     check("deltas before the first keyframe are held back", out == [])
+
+    # A frame given up while newer ones were still arriving is one lost frame, not two.
+    r, out, req = make_reassembler()
+    feed_frame(r, 0, b"K0", True)
+    for fid in range(1, uv.MAX_PENDING_FRAMES + 2):   # all incomplete: the oldest (1) is given up
+        feed_frame(r, fid, b"P" * 3000, False, drop=(1,))
+    check("giving up an incomplete frame counts it once", r.lost == 1)
+    for body in uv.fragment(1, b"P" * 3000, False):
+        r.feed(body)
+    check("…and its late fragments don't bring it back", len(out) == 1 and r.lost == 1)
+    feed_frame(r, uv.MAX_PENDING_FRAMES + 2, b"P-next", False)
+    check("the next complete frame counts only the frames not counted yet",
+          r.lost == uv.MAX_PENDING_FRAMES + 1 and len(out) == 1)
+    r, out, req = make_reassembler()
+    feed_frame(r, 0, b"K0", True)
+    for fid in range(2, uv.MAX_PENDING_FRAMES + 3):   # 2 is given up; 1 never arrives yet
+        feed_frame(r, fid, b"P" * 3000, False, drop=(1,))
+    feed_frame(r, 1, b"K1", True)
+    check("a keyframe older than a given-up frame resumes delivery", len(out) == 2 and r.lost == 1)
+    feed_frame(r, 3, b"P" * 3000, False)
+    check("…but a delta beyond that gap is still held back", len(out) == 2 and r.lost == 1)
+
+    stream = uv._Stream(pairing.PairedDevice(fingerprint=fp, name="x", session_key=key), key)  # noqa: SLF001
+    epochs = [i.to_bytes(3, "big") for i in range(uv.MAX_OLD_EPOCHS + 3)]
+    fresh = all(stream.accept_counter(e, 1) for e in epochs)
+    check("every new stream is accepted", fresh)
+    check("the most recently retired streams stay refused (the longest retired are forgotten first)",
+          not any(stream.accept_counter(e, 2) for e in epochs[2:-1]))
 
     print("4. real endpoint through ControlChannelServer")
     tmp = Path(tempfile.mkdtemp()) / "devices"
@@ -177,6 +206,31 @@ async def main_async() -> int:
     check("window: a new epoch is accepted once, and the retired epoch can never return",
           st.accept_counter(b"e2\0", 1) and not st.accept_counter(b"e1\0", 10 ** 6) and st.accept_counter(b"e2\0", 2))
     spoof_tr.close()
+
+    print("6. the screen permission applies to UDP video too")
+    from phonebridge.security import permissions
+    transport.VIDEO_POLICY_SECONDS = 0.05
+
+    async def send_key(fid: int, data: bytes) -> bool:
+        frames.clear()
+        tr.sendto(phone2.seal(uv.T_VIDEO, uv.fragment(fid, data, True)[0]))
+        await asyncio.sleep(0.2)
+        return frames == [data]
+
+    permissions.set_mode(pairing.PairedDevice.load(fp), "screen", permissions.DENY)
+    await asyncio.sleep(0.1)
+    check("with screen=deny a running UDP stream reaches no viewer", not await send_key(50, b"denied") and frames == [])
+    permissions.set_mode(pairing.PairedDevice.load(fp), "screen", permissions.ASK)
+    await asyncio.sleep(0.1)
+    check("with screen=ask and no approval for this session, nothing either", not await send_key(51, b"unasked"))
+    server.get_connection(fp).granted.add("screen")
+    check("…once approved for this session, frames flow", await send_key(52, b"approved"))
+    permissions.set_mode(pairing.PairedDevice.load(fp), "screen", permissions.DENY)
+    await asyncio.sleep(0.1)
+    check("an earlier approval does not override a later deny", not await send_key(53, b"denied-again"))
+    permissions.set_mode(pairing.PairedDevice.load(fp), "screen", permissions.ALLOW)
+    await asyncio.sleep(0.1)
+    check("allowing it again resumes the same stream", await send_key(54, b"allowed"))
 
     tr.close()
     server._udp_video.close()  # noqa: SLF001

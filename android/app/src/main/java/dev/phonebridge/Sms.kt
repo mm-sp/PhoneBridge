@@ -1,10 +1,16 @@
 package dev.phonebridge
 
+import android.app.Activity
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.net.Uri
 import android.provider.ContactsContract
 import android.provider.Telephony
 import android.telephony.SmsManager
+import androidx.core.content.ContextCompat
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -95,6 +101,7 @@ object Sms {
         val msgs = ArrayList<JSONObject>()
         var address = ""
         var total = 0
+        var oldestOfNewer: Long? = null   // the last text of the page before (newer than) this one
         ctx.contentResolver.query(
             Telephony.Sms.CONTENT_URI,
             arrayOf(Telephony.Sms._ID, Telephony.Sms.TYPE, Telephony.Sms.BODY, Telephony.Sms.DATE, Telephony.Sms.ADDRESS),
@@ -103,6 +110,7 @@ object Sms {
             total = c.count
             val page = minOf(limit, (total - offset).coerceAtLeast(0))
             onProgress(0, page)
+            if (offset in 1..total && c.moveToPosition(offset - 1)) oldestOfNewer = c.getLong(3)
             if (offset < total && c.moveToPosition(offset)) {
                 do {
                     val type = c.getInt(1)
@@ -124,10 +132,9 @@ object Sms {
         // MMS (pictures, group texts) live in a separate table: merge the ones that fall into
         // this page's time window. `sms_count` lets the PC page by SMS rows only.
         val smsCount = msgs.size
-        val lo = if (msgs.isNotEmpty() && offset + smsCount < total) msgs.last().getLong("ts") else 0L
-        val hi = if (offset == 0) Long.MAX_VALUE else (msgs.firstOrNull()?.getLong("ts")?.plus(1) ?: 0L)
-        if (offset == 0 || msgs.isNotEmpty()) {
-            runCatching { msgs.addAll(mms(ctx, threadId, lo, hi)) }
+        val window = MmsWindow.of(offset, smsCount, total, msgs.lastOrNull()?.getLong("ts"), oldestOfNewer)
+        if (window != null) {
+            runCatching { msgs.addAll(mms(ctx, threadId, window.first, window.second)) }
             msgs.sortByDescending { it.getLong("ts") }
         }
         msgs.reverse()
@@ -140,6 +147,7 @@ object Sms {
     /** MMS rows of a conversation with ts (ms) in [loMs, hiMs): text parts + image thumbnails. */
     private fun mms(ctx: Context, threadId: String, loMs: Long, hiMs: Long): List<JSONObject> {
         val out = ArrayList<JSONObject>()
+        val previews = PreviewBudget()   // newest first: a page full of pictures must still fit in one message
         val maxSec = if (hiMs == Long.MAX_VALUE) Long.MAX_VALUE / 1000 else hiMs / 1000 + 1
         ctx.contentResolver.query(
             Telephony.Mms.CONTENT_URI, arrayOf(Telephony.Mms._ID, Telephony.Mms.DATE, Telephony.Mms.MESSAGE_BOX),
@@ -159,7 +167,8 @@ object Sms {
                         when {
                             ct == "text/plain" -> p.getString(2)?.let { text.append(it) }
                             ct.startsWith("image/") && atts.length() < 6 -> atts.put(JSONObject().put("mime", ct)
-                                .put("name", p.getString(3) ?: "").put("thumb", mmsThumb(ctx, p.getString(0))))
+                                .put("name", p.getString(3) ?: "")
+                                .put("thumb", previews.take { mmsThumb(ctx, p.getString(0)) }))
                             ct.startsWith("video/") || ct.startsWith("audio/") -> atts.put(JSONObject().put("mime", ct)
                                 .put("name", p.getString(3) ?: ""))
                         }
@@ -181,6 +190,7 @@ object Sms {
         while (maxOf(bounds.outWidth, bounds.outHeight) / sample > 960) sample *= 2
         val opts = android.graphics.BitmapFactory.Options().apply { inSampleSize = sample }
         val bmp = ctx.contentResolver.openInputStream(uri)?.use { android.graphics.BitmapFactory.decodeStream(it, null, opts) }
+            ?.let { Pictures.upright(it) { ctx.contentResolver.openInputStream(uri) } }
         val o = java.io.ByteArrayOutputStream()
         bmp?.compress(android.graphics.Bitmap.CompressFormat.JPEG, 72, o)
         android.util.Base64.encodeToString(o.toByteArray(), android.util.Base64.NO_WRAP)
@@ -201,13 +211,48 @@ object Sms {
         } ?: ""
     }.getOrDefault("")
 
+    /** How long the radio's answer is awaited. Without one the PC keeps showing "sending…": nothing is known. */
+    private const val RESULT_WAIT_MS = 10 * 60_000L
+
+    /** Sends a text the PC asked for. The PC hears "sent" only once the radio has confirmed every part, and is told why
+     *  otherwise. */
     fun send(svc: BridgeService, number: String, text: String) {
         if (number.isBlank() || text.isBlank()) return
-        @Suppress("DEPRECATION")
-        val sms = SmsManager.getDefault()
-        val parts = sms.divideMessage(text)
-        if (parts.size > 1) sms.sendMultipartTextMessage(number, null, parts, null, null)
-        else sms.sendTextMessage(number, null, text, null, null)
+        var receiver: BroadcastReceiver? = null
+        try {
+            @Suppress("DEPRECATION")
+            val sms = SmsManager.getDefault()
+            val parts = sms.divideMessage(text)
+            val outcome = SmsOutcome(parts.size)
+            val action = "dev.phonebridge.SMS_SENT.${java.util.UUID.randomUUID()}"
+            val results = object : BroadcastReceiver() {
+                override fun onReceive(ctx: Context, intent: Intent) {
+                    val code = resultCode
+                    val sent = outcome.part(code == Activity.RESULT_OK) ?: return
+                    runCatching { svc.unregisterReceiver(this) }
+                    if (sent) svc.later { runCatching { confirm(svc, number) } }
+                    else failed(svc, number, SmsOutcome.reason(code))
+                }
+            }
+            ContextCompat.registerReceiver(svc, results, IntentFilter(action), ContextCompat.RECEIVER_NOT_EXPORTED)
+            receiver = results
+            val intents = ArrayList(parts.indices.map { i ->
+                PendingIntent.getBroadcast(svc, i, Intent(action).setPackage(svc.packageName), PendingIntent.FLAG_IMMUTABLE)
+            })
+            if (parts.size > 1) sms.sendMultipartTextMessage(number, null, parts, intents, null)
+            else sms.sendTextMessage(number, null, text, intents[0], null)
+            svc.main.postDelayed({ if (outcome.giveUp()) runCatching { svc.unregisterReceiver(results) } }, RESULT_WAIT_MS)
+        } catch (e: Exception) {
+            receiver?.let { runCatching { svc.unregisterReceiver(it) } }
+            failed(svc, number, if (e is SecurityException) "allow the SMS permission for PhoneBridge on the phone"
+                                else e.message ?: e.javaClass.simpleName)
+        }
+    }
+
+    private fun failed(svc: BridgeService, number: String, reason: String) = svc.send("error",
+        JSONObject().put("message", "Text to $number not sent: $reason").put("sms_address", number).put("reason", reason))
+
+    private fun confirm(svc: BridgeService, number: String) {
         // Give the system a moment to write it to the provider, then refresh the PC's view.
         Thread.sleep(1500)
         val tid = Telephony.Threads.getOrCreateThreadId(svc, number).toString()

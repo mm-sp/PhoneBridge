@@ -37,7 +37,7 @@ fun main(args: Array<String>) {
         require(rk.getString("type") == "rekey") { "expected rekey, got $rk" }
         val eph = s.respondRekey(rk.getJSONObject("payload").getString("eph"))
         send(s.cipher.encrypt(JSONObject().put("ch", "control").put("type", "rekey.ack").put("seq", 2)
-            .put("payload", JSONObject().put("eph", eph)).toString().toByteArray()))
+            .put("payload", JSONObject().put("eph", eph).put("gen", s.generation + 1)).toString().toByteArray()))
         s.commitSend()
         val done = JSONObject(String(s.cipher.decrypt(recv())))
         require(done.getString("type") == "rekey.done") { "expected rekey.done, got $done" }
@@ -47,8 +47,9 @@ fun main(args: Array<String>) {
         println("AFTER " + String(s.cipher.decrypt(recv())))
         println("EXPORTER2 " + toHex(s.exporter))
         // identity rotation, both directions (args: new PC pub, Python's signature over it, a new phone pub)
-        println("ROT_VERIFY " + SecureSession.verifyRotation(pcPub, fp, args[6], args[7]))
-        println("ROT_FORGED " + SecureSession.verifyRotation(identity.pubB64, fp, args[6], args[7]))
-        println("ROT_SIGN " + SecureSession.signRotation(identity, fp, args[8]))
+        println("ROT_VERIFY " + SecureSession.verifyRotation(pcPub, fp, args[6], args[7], 1))
+        println("ROT_REPLAY " + SecureSession.verifyRotation(pcPub, fp, args[6], args[7], 2))
+        println("ROT_FORGED " + SecureSession.verifyRotation(identity.pubB64, fp, args[6], args[7], 1))
+        println("ROT_SIGN " + SecureSession.signRotation(identity, fp, args[8], 1))
     }
 }

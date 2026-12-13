@@ -14,11 +14,15 @@ import java.io.ByteArrayOutputStream
  * toggle (Settings > Apps > Special access), which MainActivity links to.
  */
 class NotificationRelay : NotificationListenerService() {
-    private val iconCache = HashMap<String, String>()
+    // Filled from the listener's thread and, in sendAll(), from the service's workers.
+    private val iconCache = java.util.concurrent.ConcurrentHashMap<String, String>()
+    /** Ids of the notifications this phone has put into a message for the PC. */
+    private val sentIds: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+    private val buttonIds: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()   // sent with their buttons
 
     override fun onListenerConnected() {
         instance = this
-        BridgeService.instance?.worker?.execute { sendAll() }
+        sendAll()
     }
 
     override fun onListenerDisconnected() {
@@ -29,45 +33,73 @@ class NotificationRelay : NotificationListenerService() {
         if (!relevant(sbn)) return
         val svc = BridgeService.instance ?: return
         val out = outgoing(sbn) ?: return   // blocked / switched off: nothing leaves the phone
-        svc.worker.execute { svc.send("notification.posted", out) }
+        svc.inOrder { svc.send("notification.posted", out) }
     }
+
+    /** False when the PC may learn nothing about this notification: sharing off, denied (also at an "Ask" prompt), or its
+     *  app blocked. */
+    private fun shareable(sbn: StatusBarNotification): Boolean =
+        Privacy.notificationsEnabled(this) && PcAccess.mode(this, "notifications") != PcAccess.Mode.DENY &&
+            BridgeService.instance?.mayShare("notifications") != false && sbn.packageName !in Privacy.blockedApps(this)
 
     /** What the privacy settings allow to be shared for this notification (null = nothing), with text hidden if required. */
     private fun outgoing(sbn: StatusBarNotification): JSONObject? {
-        if (!Privacy.notificationsEnabled(this) || PcAccess.mode(this, "notifications") == PcAccess.Mode.DENY) return null
-        if (sbn.packageName in Privacy.blockedApps(this)) return null
+        if (!shareable(sbn)) return null
         val json = toJson(sbn)
         val sensitive = Privacy.isSensitive(sbn.packageName, json.optString("title") + " " + json.optString("text"))
         if (Privacy.hideNotificationText(this) || (sensitive && Privacy.hideSensitive(this))) {
             json.put("title", json.optString("app")).put("text", "Content hidden").put("hidden", true)
             json.put("actions", JSONArray())   // no reply box for a notification whose text the PC may not see
         }
+        sentIds.add(sbn.key)
+        if (json.optBoolean("hidden")) buttonIds.remove(sbn.key) else buttonIds.add(sbn.key)
         return json
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification) {
         val svc = BridgeService.instance ?: return
-        svc.send("notification.removed", JSONObject().put("id", sbn.key))
+        // The id alone names the app, so it only goes out if the PC may know it, or already does (so a notification shown
+        // there before sharing was switched off still disappears).
+        val known = sentIds.remove(sbn.key)
+        buttonIds.remove(sbn.key)
+        if (!known && !shareable(sbn)) return
+        svc.inOrder { svc.send("notification.removed", JSONObject().put("id", sbn.key)) }
     }
 
     /** Sends the full current set in one message so the PC can replace its list. */
     fun sendAll() {
         val svc = BridgeService.instance ?: return
-        val arr = JSONArray()
-        runCatching { activeNotifications }.getOrNull()?.filter(::relevant)?.sortedByDescending { it.postTime }
-            ?.forEach { sbn -> outgoing(sbn)?.let { arr.put(it) } }
-        svc.send("notifications.all", JSONObject().put("notifications", arr))
+        // Read and sent in line with the posts and removals: a list read earlier must not arrive after a later change.
+        svc.inOrder {
+            val arr = JSONArray()
+            runCatching { activeNotifications }.getOrNull()?.filter(::relevant)?.sortedByDescending { it.postTime }
+                ?.forEach { sbn -> outgoing(sbn)?.let { arr.put(it) } }
+            svc.send("notifications.all", JSONObject().put("notifications", arr))
+        }
     }
 
     fun handleAction(p: JSONObject) {
         val key = p.optString("id")
-        when (p.optString("action_id")) {
+        val action = p.optString("action_id")
+        if (action == "dismiss_all") {   // everything the PC was shown, not everything on the phone
+            sentIds.toList().forEach { runCatching { cancelNotification(it) } }
+            return
+        }
+        val current = runCatching { activeNotifications.firstOrNull { it.key == key } }.getOrNull()
+        if (!PcAccess.mayActOnNotification(action, key in sentIds, key in buttonIds, current != null && shareable(current))) {
+            PhoneAudit.log(this, "access.denied", "feature" to "notification_actions", "message" to "notification.action")
+            return
+        }
+        when (action) {
             "dismiss" -> runCatching { cancelNotification(key) }
-            "dismiss_all" -> runCatching { cancelAllNotifications() }
             "open" -> runCatching {
                 activeNotifications.firstOrNull { it.key == key }?.notification?.contentIntent?.send()
             }
-            "reply" -> runCatching { reply(key, p.optString("reply_text")) }
+            "reply" -> if (!runCatching { reply(key, p.optString("reply_text")) }.getOrDefault(false)) {
+                // The PC shows the reply as sent: it must hear that it wasn't.
+                BridgeService.instance?.send("error", JSONObject().put("message",
+                    "Your reply wasn't sent: that notification is gone or no longer takes a reply"))
+            }
             else -> {
                 // A notification's own action button, addressed by index.
                 val idx = p.optString("action_id").removePrefix("action:").toIntOrNull() ?: return
@@ -78,14 +110,16 @@ class NotificationRelay : NotificationListenerService() {
         }
     }
 
-    private fun reply(key: String, text: String) {
-        val sbn = activeNotifications.firstOrNull { it.key == key } ?: return
-        val action = sbn.notification.actions?.firstOrNull { a -> a.remoteInputs?.isNotEmpty() == true } ?: return
+    /** True once the reply was handed to the app that posted the notification. */
+    private fun reply(key: String, text: String): Boolean {
+        val sbn = activeNotifications.firstOrNull { it.key == key } ?: return false
+        val action = sbn.notification.actions?.firstOrNull { a -> a.remoteInputs?.isNotEmpty() == true } ?: return false
         val intent = android.content.Intent()
         val bundle = android.os.Bundle()
         action.remoteInputs.forEach { bundle.putCharSequence(it.resultKey, text) }
         android.app.RemoteInput.addResultsToIntent(action.remoteInputs, intent, bundle)
-        action.actionIntent.send(this, 0, intent)
+        action.actionIntent.send(this, 0, intent)   // throws if the app has withdrawn it
+        return true
     }
 
     private fun relevant(sbn: StatusBarNotification): Boolean {

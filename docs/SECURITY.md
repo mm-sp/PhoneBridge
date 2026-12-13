@@ -67,7 +67,7 @@ Findings in the surrounding code, and what was done:
 | 8 | Android MMS `requestId` path traversal | low | **Fixed** (letters/digits only) |
 | 9 | Phone-chosen file names auto-opened on the PC | low | **Fixed** (only inert types open automatically; others need a click) |
 | 10 | Rotated-away phone identity key honoured forever | low | **Fixed** (7-day grace period) |
-| 11 | Smaller: secrets files briefly world-readable; USB tunnel throttle (loopback) lets a local user cut off the USB phone; huge `size` overflow; docker ids starting with `-` | low | **Fixed** (0600 from creation; loopback exempt from throttle; overflow-safe check; id validation). **Not changed:** `device.info_request` and `relay.config` skip the phone's permission gate (metadata only; TLS pinning still holds); `remove_stale_pairings` removes any pairing with the same phone name (needs the user to approve a new pairing first). |
+| 11 | Smaller: secrets files briefly world-readable; USB tunnel throttle (loopback) lets a local user cut off the USB phone; huge `size` overflow; docker ids starting with `-` | low | **Fixed** (0600 from creation; loopback exempt from throttle; overflow-safe check; id validation). **Not changed:** `device.info_request` and `relay.config` skip the phone's permission gate (metadata only; TLS pinning still holds); `remove_stale_pairings` removes any pairing with the same phone name (only after the user has approved a new pairing and it has completed). |
 | 12 | "Join phone hotspot from this PC" ran `nmcli … password <PW>`: the Wi-Fi password was visible in `ps` to every local user, and the process was never reaped | low | **Fixed** (`wifi_join.py`: profile created over NetworkManager's D-Bus API, activated with `nmcli connection up id`; `tests/test_wifi_join.py`, including a real NetworkManager round trip. Joining a real access point was **not** exercised) |
 | 13 | A PC app killed while the phone panel was powered off left the phone dark until the app was started again | low | **Fixed** (detached watchdog, `screensync/display_watchdog.py`; hardware, author-reported: panel back 1.4 s after `kill -9`; `tests/test_display_watchdog.py`) |
 
@@ -91,14 +91,41 @@ Regression tests for all of these: `tests/test_audit_fixes.py` (31), `test_udp_v
   forge a device or decrypt past traffic, but a stolen key plus an attacker who can reach the port can make the PC spend CPU
   on handshakes (rate-limited; and only LAN/USB sources are accepted).
 * **Phone-side "ask":** shown as a notification; with notifications disabled for PhoneBridge the request times out as *deny*.
-  On connect the PC's GUI asks for messages, calls and screen state, so a fresh connection can raise several prompts at once.
+  On connect the PC's GUI asks for messages, calls and contacts, so a fresh connection can raise several prompts at once.
+  **Deny** also stops what the phone would send by itself (new texts, call state, call history), and so does refusing the
+  **Ask** prompt, for that connection. While an Ask is unanswered, new texts, call details and clipboard text are not sent,
+  nor are notifications if you set them to Ask (they start at Allow).
 * **Local log trust anchor:** the plain local ledger detects edits, deletions and reordering; replacing a whole log with a new
   valid chain is only caught if you enable the optional anchoring (`anchor.json`).
 * **Android 8–9** cannot speak TLS 1.3 and are refused unless `PHONEBRIDGE_ALLOW_TLS12=1`. Android lint also lists
   compatibility errors for calls that need newer Android versions (pre-existing, not security).
-* **PC control** (shell, remote input, files, screen view) is as powerful as ever while enabled. Safeguards: off by default; it can only be switched on **on the PC** (Device page checkbox, or by approving the prompt a phone's request raises: *Deny / Allow 15 minutes / Allow 1 hour*, default Deny); hard maximum one hour (`PC_CONTROL_MAX_SECONDS`, not configurable beyond that); a red banner in the main window names the phone and the minutes left, with **Revoke now**; revoking or expiry closes a running shell/screen view immediately (revoke) or within ~5 s (expiry sweep); a refused or revoked phone cannot raise another prompt for 2 minutes; requests, approvals, refusals, revocations and expiries are written to the signed audit ledger (`permission.changed` records with `action=pc_control.*`). A stored "on" without a deadline counts as off. Not covered: malware already running as your user can edit the device file; the approval dialog itself (`app.py`) is not covered by an automated test.
+* **Taking access away:** revoking a phone, "Disconnect all", denying files or photos, and PC control being switched
+  off or running out (within about 5 s for expiry) stop the file transfers resting on it and delete partial uploads. A
+  file you yourself are sending to a phone stops only on revoke or "Disconnect all". Not covered yet: video and webcam
+  connections are not ended by this mechanism, and the phone app has no equivalent for its own permissions.
+* **Relay:** the PC only proposes one; the phone uses it after its owner approves that host, port and PC, and refuses
+  special-use addresses (private ones unless approved). Both ends sign the relay's challenge, so a room name alone
+  gives no access to it. Traffic stays end to end encrypted and remote sessions get no extra permissions.
+  to allow a private one.
+* **Refused file requests** under the shared folder are recorded as `access.denied` with the refusing rule, never the path.
+* **Basic system details** (`pc.info.basic`) are off until you grant them, for every phone. What is sent: this PC's host
+  name, operating system name and version, memory and swap (total and free) and disk space (total and free, for the disk
+  and for your home folder). Nothing else: no user name, addresses, kernel, CPU, uptime, ports or programs (those are
+  `pc.info.detailed`, which only ever lasts up to 60 minutes). It is sent when the phone asks, to show the PC's name and
+  free space in the phone app, and only to a phone you paired. The remediation plan's table makes this one allowed by
+  default; PhoneBridge 1.5.0 keeps it off, a deliberate and stricter deviation (gate 02 is recorded as FAIL for that
+  reason, not as a pass).
+* **PC capabilities:** system details, shared files, screen view, mouse, keyboard, clipboard reading, applications and
+  Docker are separate grants (`protocol/PROTOCOL.md`, "PC capabilities"). The PC checks them on every message, again
+  before sending an answer or a screen frame, and again before injecting queued input. Keyboard control can run commands
+  through any open terminal window, and screen view shows whatever is on screen: grant them as such.
+* **PC control** (remote input, files, screen view) is powerful while enabled. The built-in terminal is unavailable (every `pc.term_*` request is refused, whatever the grant, without an approval prompt, and recorded as `access.denied`), but this is not containment: with mouse, keyboard and screen view a phone can still run commands in a terminal window on the PC. Safeguards: off by default; it can only be switched on **on the PC** (Device page checkbox, or by approving the prompt a phone's request raises: *Deny / Allow 15 minutes / Allow for the custom time*, default Deny; ticking the Device page checkbox or choosing Allow on the Security page asks the same). Only `pc.files` is written to disk and may last 30 days or "forever". Every other capability is memory-only, capped at 15 minutes (screen view and system details: 60) and removed when the connection ends or is replaced, on revocation, "Disconnect all" and restart; grants stored by earlier builds are never honoured; a red banner in the main window names the phone and the time left, with **Revoke now**; revoking or expiry closes a running screen view immediately (revoke) or within ~5 s (expiry sweep); a refused or revoked phone cannot raise another prompt for 2 minutes; requests, approvals, refusals, revocations and expiries are written to the signed audit ledger (`permission.changed` records with `action=pc_control.*`). A stored "on" without a deadline counts as off. A grant given while the phone is offline applies to its next connection. Not covered: malware already running as your user can edit the device file; the approval dialog itself (`app.py`) is not covered by an automated test.
 * **Memory/malware:** anything running as you can read the unlocked keyring and process memory; the keystore protects
   against file theft and backups, not malware running as you. Python cannot zero key bytes.
+* **Keyring unreachable at start-up:** a PC that already has an identity whose key is not in the file fallback does not
+  start (it says why) rather than replacing its certificate and ledger key. The opposite change is not handled: keys
+  created in the file fallback are not looked for once a keyring becomes reachable, so phones then have to be paired
+  again.
 * **Screen mirroring needs an unlocked phone** (Android shows its consent dialog behind the lock screen).
 
 ## Author-reported hardware results (Xiaomi Mi A3, Android 17) - not re-run in the 2026-11-19 audit

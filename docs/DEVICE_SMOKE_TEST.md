@@ -77,7 +77,7 @@ Tally: 3 PASS, 8 PARTIAL, 7 NOT TESTED (of 18).
 8. Live screen mirroring: the live phone screen was shown on the PC and the PC mirror counter reached 160 frames (decoding not independently verified beyond that).
 9. Screen sync: the phone's display was powered off while mirroring and restored when mirroring stopped; no pending-restore marker was left behind.
 10. Device information on the PC: battery, storage, memory, Wi-Fi.
-11. Browsing the PC's home folder from the phone after approval.
+11. Browsing `PhoneBridge-Shared/Outgoing` from the phone after approval (and that nothing else on the PC is listed).
 12. File transfer PC to phone: 200,000 bytes, identical SHA-256.
 13. Zero application crashes during the session.
 14. PC-control approval workflow: a phone request raised the prompt (Deny / Allow 15 minutes / Allow 1 hour).
@@ -100,7 +100,7 @@ Tally: 3 PASS, 8 PARTIAL, 7 NOT TESTED (of 18).
 3. **Mirroring diagnostics** do not clearly identify missing permissions: mirroring stayed at "starting, 0 frames" until notifications, "display over other apps" and the remote-control approval were in place, and the PC reports only "no screen frames arrived". Which of these was strictly required was not isolated.
 4. **Possible race** (suspected, not confirmed as a defect): accepting a still-pending screen-capture prompt after the PC has cancelled the session may start capture and open a video connection that nothing uses until the next session.
 5. **ISSUE-14:** connecting starts mirroring automatically, even with `PHONEBRIDGE_ORIGIN=auto`, which raises a capture prompt on the phone.
-6. **Approved phone access can expose files in the PC's home directory** (non-hidden files can be listed and downloaded while control is approved). This is by design, but users should not leave sensitive files in their home folder while approving control.
+6. **An approved phone can read everything in `~/PhoneBridge-Shared/Outgoing`.** Nothing else in the home folder is served, but remote keyboard and mouse control, when approved, can still reach anything the PC user can.
 
 Minor extras noticed in the same session: Android logged two `requestLayout() improperly called ... during layout` warnings on the Terminal tab (no visible effect); on the phone's Security tab the "DISCONNECT NOW" and "Rotate identity key" buttons are slightly misaligned; the phone's `user_rotation` setting changed during the session although PhoneBridge contains no code that writes it (cause not established; restored to its original value afterwards).
 

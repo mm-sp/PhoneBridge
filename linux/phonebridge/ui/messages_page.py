@@ -61,8 +61,9 @@ class MessagesPage(Gtk.Box, LoadingMixin):
         self._thread_list = Gtk.ListBox(css_classes=["navigation-sidebar"])
         self._thread_list.set_filter_func(self._filter)
         self._thread_list.connect("row-activated", self._on_thread_activated)
-        self._thread_list.set_placeholder(Gtk.Label(label="No conversations loaded yet", margin_top=24,
-                                                    css_classes=["dim-label"]))
+        self._thread_list.set_placeholder(Adw.StatusPage(title="No conversations", icon_name="mail-unread-symbolic",
+                                                      description="Connect your phone to load its text messages.",
+                                                      css_classes=["compact"]))
         left_inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         left_inner.append(self._thread_list)
         self._more_threads_btn = Gtk.Button(label="Load more conversations", visible=False, margin_top=6,
@@ -139,16 +140,78 @@ class MessagesPage(Gtk.Box, LoadingMixin):
     def mark_requested(self) -> None:
         self._loaded = True
 
+    def forget_phone(self) -> None:
+        """Another phone takes over: the previous one's conversations, open thread and half-written message go, so a
+        reply meant for its contacts can't be sent from this one."""
+        self._loaded = False
+        self._clear_thread_rows()
+        self._local_mms.clear()
+        self._clear_conversation()
+        self._active_thread_id = None
+        self._active_address = ""
+        self._title.set_label("Select a conversation")
+        self._subtitle.set_label("")
+        self._to_entry.set_text("")
+        self._to_entry.set_visible(False)
+        self._entry.set_text("")
+        self._set_attachments([])
+        self._search.set_text("")
+        self._count_label.set_label("")
+        self._more_threads_btn.set_visible(False)
+
+    def _clear_thread_rows(self) -> None:
+        for row in list(self._rows.values()):
+            self._thread_list.remove(row)
+        self._rows.clear()
+        self._threads.clear()
+
+    def after_refusal(self, what: str) -> None:
+        if what == "sms.threads":
+            self._loaded = bool(self._rows)   # nothing to show: ask again the next time the tab is opened
+            self._more_threads_btn.set_sensitive(True)
+        elif self._thread_msgs:
+            self._render_thread()   # brings the "Load older messages" button back
+
+    def send_refused(self, mms: bool, request_id: str | None, reason: str) -> None:
+        """The phone didn't send a message typed here: its bubble must not stay "sending…"."""
+        if mms:
+            pending = [m for _addr, m in self._local_mms if m.get("status") == "sending"
+                       and (not request_id or m.get("request_id") == request_id)]
+        else:   # bubbles added here have no id, unlike messages listed by the phone
+            pending = [m for m in self._thread_msgs
+                       if m.get("status") == "sending" and not m.get("mms") and not m.get("id")]
+        if not pending:
+            return
+        pending[0].update(status="failed", error=reason)   # answers arrive in the order the messages were sent
+        self._render_thread()
+        self._scroll_to_end()
+
+    def text_sent(self, address: str) -> None:
+        """sms.sent: the phone handed a text to this number to the network. Normally the conversation follows and replaces
+        the bubble; it doesn't when the phone may not show its messages to this PC."""
+        self._answer_text(address, status=None)
+
+    def text_failed(self, address: str, reason: str) -> None:
+        """The phone could not send a text to this number."""
+        self._answer_text(address, status="failed", error=reason)
+
+    def _answer_text(self, address: str, **outcome) -> None:
+        if not _same_number(address, self._active_address):
+            return
+        for message in self._thread_msgs:   # the oldest unanswered text typed here (those have no id)
+            if message.get("status") == "sending" and not message.get("mms") and not message.get("id"):
+                message.update(outcome)
+                self._render_thread()
+                self._scroll_to_end()
+                return
+
     # --- data from phone ---
 
     def set_threads(self, payload: dict) -> None:
         """A page of conversations: offset 0 replaces the list, later pages append."""
         self._loaded = True
         if not payload.get("offset"):
-            for row in list(self._rows.values()):
-                self._thread_list.remove(row)
-            self._rows.clear()
-            self._threads.clear()
+            self._clear_thread_rows()
         for thread in payload.get("threads", []):
             if str(thread.get("id")) not in self._rows:
                 self._add_thread_row(thread)
@@ -188,15 +251,31 @@ class MessagesPage(Gtk.Box, LoadingMixin):
         self._set_header(payload.get("name") or "", payload.get("address") or self._active_address)
         page = payload.get("messages", [])
         older = bool(payload.get("offset"))
-        self._thread_msgs = page + self._thread_msgs if older else page
-        if not older:
+        if older:
+            self._thread_msgs = page + self._thread_msgs
+            self._thread_has_more = bool(payload.get("has_more"))
+        else:
+            earlier = self._loaded_before(page)
+            self._thread_msgs = earlier + page
             self._thread_msgs += [m for addr, m in self._local_mms if _same_number(addr, self._active_address)]
-        self._thread_has_more = bool(payload.get("has_more"))
+            if not earlier:   # otherwise what we already know about still older messages holds
+                self._thread_has_more = bool(payload.get("has_more"))
         self._render_thread()
         if older:
             GLib.timeout_add(50, lambda: (self._messages_scroll.get_vadjustment().set_value(0), False)[1])
         else:
             self._scroll_to_end()
+
+    def _loaded_before(self, page: list[dict]) -> list[dict]:
+        """Earlier messages already on screen ("Load older messages") that a fresh newest page doesn't carry: the phone
+        sends one after every text or picture message. Kept only if the page overlaps what is shown, so that nothing can
+        be missing in between."""
+        ids = {m.get("id") for m in page if m.get("id")}
+        if not any(m.get("id") in ids for m in self._thread_msgs):
+            return []
+        oldest = page[0].get("ts") or 0
+        return [m for m in self._thread_msgs
+                if m.get("id") and m["id"] not in ids and (m.get("ts") or 0) <= oldest]
 
     def _render_thread(self) -> None:
         for child in list(self._messages_box):
@@ -220,8 +299,11 @@ class MessagesPage(Gtk.Box, LoadingMixin):
         if self._active_thread_id is not None:
             button.set_sensitive(False)
             button.set_label("Loading…")
-            # Paging counts SMS rows only (MMS are merged in by time on the phone).
-            self._on_request_thread(self._active_thread_id, sum(1 for m in self._thread_msgs if not m.get("mms")))
+            # Paging counts SMS rows only (MMS are merged in by time on the phone), and only those the phone has: a
+            # text typed here that is unanswered or failed would make the next page skip one.
+            self._on_request_thread(self._active_thread_id, sum(
+                1 for m in self._thread_msgs
+                if not m.get("mms") and (m.get("id") or not m.get("from_me") or m.get("status") is None)))
 
     def add_incoming_message(self, payload: dict) -> None:
         thread_id = str(payload.get("thread_id"))
@@ -251,8 +333,7 @@ class MessagesPage(Gtk.Box, LoadingMixin):
         self._active_thread_id = None
         self._active_address = number
         self._thread_list.unselect_all()
-        for child in list(self._messages_box):
-            self._messages_box.remove(child)
+        self._clear_conversation()
         self._title.set_label(name or "New message")
         self._subtitle.set_label("")
         self._to_entry.set_visible(True)
@@ -319,11 +400,15 @@ class MessagesPage(Gtk.Box, LoadingMixin):
         self._active_thread_id = thread_id
         self._active_address = thread.get("address", "")
         self._set_header(thread.get("name", ""), self._active_address)
+        self._clear_conversation()
+        self._on_request_thread(thread_id, 0)
+
+    def _clear_conversation(self) -> None:
+        """Nothing of the conversation shown before may reappear (or be answered) under another one."""
         for child in list(self._messages_box):
             self._messages_box.remove(child)
         self._thread_msgs = []
         self._thread_has_more = False
-        self._on_request_thread(thread_id, 0)
 
     # --- MMS ---
 
@@ -349,11 +434,16 @@ class MessagesPage(Gtk.Box, LoadingMixin):
         picked, total, skipped = list(self._attachments), sum(len(a["data"]) * 3 // 4 for a in self._attachments), []
         for gfile in files:
             try:
+                # The size first: a film picked by mistake must not be read into memory only to be refused.
+                size = gfile.query_info("standard::size", Gio.FileQueryInfoFlags.NONE, None).get_size()
+                if total + size > self.MAX_ATTACH_BYTES:
+                    skipped.append(gfile.get_basename())
+                    continue
                 ok, data, _etag = gfile.load_contents(None)
             except GLib.Error:
                 skipped.append(gfile.get_basename())
                 continue
-            if total + len(data) > self.MAX_ATTACH_BYTES:
+            if total + len(data) > self.MAX_ATTACH_BYTES:   # it grew meanwhile
                 skipped.append(gfile.get_basename())
                 continue
             total += len(data)
@@ -386,24 +476,33 @@ class MessagesPage(Gtk.Box, LoadingMixin):
         address = self._to_entry.get_text().strip() if self._to_entry.get_visible() else self._active_address
         if not (text or self._attachments) or not address:
             return
+        if self._active_thread_id is None and address != self._active_address:
+            self._clear_conversation()   # a new message to someone else than the one written to a moment ago
         self._active_address = address
         if self._attachments:
             request_id = uuid.uuid4().hex
-            attachments, self._attachments = self._attachments, []
+            attachments = self._attachments
+            if self._on_send_mms(address, text, attachments, request_id) is False:
+                return   # not connected: keep the text and the pictures so they can be sent later
             self._set_attachments([])
             msg = {"from_me": True, "text": text, "ts": int(time.time() * 1000), "status": "sending",
                    "request_id": request_id, "mms": True,
                    "attachments": [{"thumb": a["data"], "name": a["name"], "mime": a["mime"]} for a in attachments]}
             self._thread_msgs.append(msg)
             self._local_mms.append((address, msg))
-            self._on_send_mms(address, text, attachments, request_id)
             self._render_thread()
             self._scroll_to_end()
             self._entry.set_text("")
             return
-        self._on_send(address, text)
-        self._thread_msgs.append({"from_me": True, "text": text, "ts": None, "status": "sending"})
-        self._append_bubble(True, text, None, "sending")
+        if "," in address or ";" in address:   # a plain text has one recipient; the phone can't send to a list
+            self._set_attachments([], "A text goes to one number. To message several people, attach a picture (sent as MMS).")
+            return
+        self._set_attachments([])
+        if self._on_send(address, text) is False:
+            return   # not connected: the text stays in the box
+        now = int(time.time() * 1000)   # without a time, a redraw would file the bubble under 1970
+        self._thread_msgs.append({"from_me": True, "text": text, "ts": now, "status": "sending"})
+        self._append_bubble(True, text, now, "sending")
         self._scroll_to_end()
         self._entry.set_text("")
 

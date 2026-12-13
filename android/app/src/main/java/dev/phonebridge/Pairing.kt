@@ -23,6 +23,8 @@ data class PairedPc(
     val pcIdentityPub: String = "",
     /** This phone's identity (private key held only in Android-Keystore-wrapped storage). */
     val identity: SecureSession.Identity? = null,
+    /** The PC identity key before its last rotation, until the PC has signed with the new one. */
+    val pcIdentityPrev: String = "",
 )
 
 object Store {
@@ -44,6 +46,7 @@ object Store {
             sessionKey = sessionKey,
             pcIdentityPub = p.getString("pc_identity_pub", "")!!,
             identity = identity(ctx),
+            pcIdentityPrev = p.getString("pc_identity_prev", "")!!,
             lanIp = p.getString("lan_ip", "")!!,
             lanPort = p.getInt("lan_port", 28100),
             certFingerprint = p.getString("cert_fingerprint", "")!!,
@@ -58,6 +61,7 @@ object Store {
             .putString("session_key_enc", KeystoreVault.seal(pc.sessionKey, "session-key:${pc.fingerprint}"))
             .remove("session_key")
             .putString("pc_identity_pub", pc.pcIdentityPub)
+            .remove("pc_identity_prev").remove("pc_rotations").remove("own_rotations").remove("pending_identity_enc")
             .putString("lan_ip", pc.lanIp)
             .putInt("lan_port", pc.lanPort)
             .putString("cert_fingerprint", pc.certFingerprint)
@@ -75,14 +79,37 @@ object Store {
     }
 
     /** The PC rotated its identity key (and the old key vouched for it): remember the new one. */
-    fun setPcIdentity(ctx: Context, newPub: String) {
-        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString("pc_identity_pub", newPub).apply()
+    fun setPcIdentity(ctx: Context, newPub: String, counter: Int) {
+        val p = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        p.edit().putString("pc_identity_prev", p.getString("pc_identity_pub", ""))
+            .putString("pc_identity_pub", newPub).putInt("pc_rotations", counter).apply()
+    }
+
+    fun pcRotations(ctx: Context) = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getInt("pc_rotations", 0)
+    fun ownRotations(ctx: Context) = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getInt("own_rotations", 0)
+
+    /** A new identity key the PC has been sent and not yet acknowledged (sealed like the current one). */
+    fun pendingIdentity(ctx: Context): SecureSession.Identity? =
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("pending_identity_enc", null)?.let {
+            runCatching { SecureSession.Identity.fromRaw(KeystoreVault.open(it, "identity-pending")) }.getOrNull()
+        }
+
+    fun setPendingIdentity(ctx: Context, key: SecureSession.Identity) {
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putString("pending_identity_enc", KeystoreVault.seal(key.priv.encoded, "identity-pending")).commit()
+    }
+
+    /** The PC signed with its new key: the one before it is no longer accepted. */
+    fun retirePreviousPcIdentity(ctx: Context) {
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove("pc_identity_prev").apply()
     }
 
     /** This phone rotated its own identity key and the PC acknowledged: switch to the new one. */
     @Synchronized fun setIdentity(ctx: Context, fresh: SecureSession.Identity) {
         ctx.getSharedPreferences("identity", Context.MODE_PRIVATE).edit()
             .putString("ed25519_enc", KeystoreVault.seal(fresh.priv.encoded, "identity-ed25519")).apply()
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putInt("own_rotations", ownRotations(ctx) + 1)
+            .remove("pending_identity_enc").apply()
     }
 
     /** Called when discovery finds the PC at a new address (DHCP gave it another IP). */
@@ -91,11 +118,19 @@ object Store {
             .putString("lan_ip", ip).putInt("lan_port", port).apply()
     }
 
-    /** Set when the PC sends link.disconnect: stay off until the user taps Connect. */
+    /** Set only by the owner (emergency disconnect): stay off until they tap Connect. */
     fun isPaused(ctx: Context) = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean("paused", false)
 
-    fun setPaused(ctx: Context, paused: Boolean) {
+    /** Pause or resume. Only the owner's own press may: it takes a [LocalIntent]. */
+    fun setPaused(ctx: Context, paused: Boolean, by: LocalIntent): Boolean {
+        if (!LocalIntentGate.consume(ctx, by, if (paused) "pause" else "resume")) return false
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("paused", paused).apply()
+        return true
+    }
+
+    /** A new pairing (entered or scanned by the owner) starts unpaused. The only write of the flag without a press. */
+    fun resumeForNewPairing(ctx: Context) {
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("paused", false).apply()
     }
 
     fun clear(ctx: Context) {
@@ -115,7 +150,7 @@ class PairingException(msg: String) : Exception(msg)
  */
 object Pairing {
     private const val RFCOMM_CHANNEL = 4
-    private const val PROTOCOL_VERSION = 4   // v4: the PIN is verified with SPAKE2 (see Spake2.kt), not an HMAC proof
+    private const val PROTOCOL_VERSION = 5   // the PIN is verified with SPAKE2 (see Spake2.kt)
     private val SERVICE_UUID: UUID = UUID.fromString("b43c1e00-35ee-4b8a-9e3f-6c3f2a1b9d10")
 
     /** Pair from a scanned QR payload, or from just the PIN (`qr == null`). */
@@ -260,7 +295,8 @@ object Pairing {
             identity = identity,
         )
         Store.save(ctx, pc)
-        Store.setPaused(ctx, false)
+        Relay.remove(ctx)   // a relay approved for an earlier pairing isn't this PC's; this one proposes its own
+        Store.resumeForNewPairing(ctx)
         return pc
     }
 

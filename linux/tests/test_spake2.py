@@ -3,6 +3,7 @@
 a recorded exchange gives no offline PIN oracle), and the REAL Android Spake2.kt (compiled on the JVM with Gradle's bundled
 Kotlin compiler) against the Python implementation. The Kotlin part skips if java/kotlinc/bcprov aren't found.
 Run: `python3 tests/test_spake2.py`"""
+import os.path as _p, sys as _s; _s.path.insert(0, _p.dirname(_p.abspath(__file__))); import _home  # noqa: E401,E402,F401  (first: isolates HOME)
 import glob
 import os
 import subprocess
@@ -99,7 +100,7 @@ def main():
         run_cp = f"{stdlib}:{bc[-1]}"
         with tempfile.TemporaryDirectory() as tmp:
             r = subprocess.run([java, "-cp", kcp, "org.jetbrains.kotlin.cli.jvm.K2JVMCompiler", "-no-stdlib", "-no-reflect", "-cp", run_cp,
-                                "-d", f"{tmp}/out", str(ANDROID / "Spake2.kt"), str(ANDROID / "Crypto.kt"), str(HERE / "spake/Harness.kt"),
+                                "-d", f"{tmp}/out", str(ANDROID / "Spake2.kt"), str(ANDROID / "Crypto.kt"), str(ANDROID / "RelayAuth.kt"), str(HERE / "spake/Harness.kt"),
                                 str(HERE / "v4/android/util/Base64.kt")], capture_output=True, text=True)
             if r.returncode:
                 print(r.stdout, r.stderr)

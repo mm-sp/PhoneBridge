@@ -2,6 +2,7 @@
 """Protocol v4: Ed25519 identities, per-connection ephemeral handshake (forward secrecy), key rotation, data-key
 derivation, downgrade/impersonation rejection. Real ControlChannelServer over loopback TLS.
 Run: `python3 tests/test_secure_session.py`"""
+import os.path as _p, sys as _s; _s.path.insert(0, _p.dirname(_p.abspath(__file__))); import _home  # noqa: E401,E402,F401  (first: isolates HOME)
 import asyncio
 import os
 import shutil
@@ -15,6 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from _isolate import isolate_tls  # noqa: E402
 from phonebridge import crypto, pairing, secure_session as S, transport  # noqa: E402
+from phonebridge.security import ratelimit  # noqa: E402
 from phonebridge.protocol import Envelope  # noqa: E402
 from phonebridge.security import keystore, ledger as L  # noqa: E402
 
@@ -134,6 +136,8 @@ async def server_tests(tmp):
     ph_id = S.Identity.generate()
     pairing.PairedDevice(fingerprint=fp, name="V4 Phone", session_key=key, identity_pub=ph_id.public_b64).save()
     server = transport.ControlChannelServer(port=0)
+    # Pings are used here to force rekeys, far faster than a phone sends them (limits: test_rate_limits.py).
+    server.rates = ratelimit.RateLimiter(limits={n: ratelimit.Limit(10000, 1, 10000) for n in ratelimit.RATE_LIMITS})
     server.ledger = L.LocalLedger(tmp / "audit.jsonl", keystore.for_config_dir(tmp / "cfg"))
     await server.start()
     asyncio.ensure_future(server.serve_forever())
@@ -186,7 +190,7 @@ async def server_tests(tmp):
         if env.type == "rekey":
             eph = ph.session.respond_rekey(env.payload["eph"])
             ph.seq += 1
-            ack = ph.session.cipher.encrypt(Envelope("control", "rekey.ack", ph.seq, {"eph": eph}).to_json())
+            ack = ph.session.cipher.encrypt(Envelope("control", "rekey.ack", ph.seq, {"eph": eph, "gen": ph.session.generation + 1}).to_json())
             ph.w.write(crypto.pack_frame(ack)); await ph.w.drain()
             ph.session.commit_send()
         elif env.type == "rekey.done":
@@ -254,8 +258,11 @@ async def rotation_tests(tmp):
     ph = phone(old_id)
     await ph.connect()
     new_id = S.Identity.generate()
-    await ph.send("identity.rotate", {"new_pub": new_id.public_b64,
-                                      "sig": S.sign_rotation(old_id, fp, new_id.public_b64)})
+    notices: list = []
+    server.rotation_listeners.append(lambda f, who: notices.append((f, who)))
+    first_rotation = {"new_pub": new_id.public_b64, "counter": 1,
+                      "sig": S.sign_rotation(old_id, fp, new_id.public_b64, 1)}
+    await ph.send("identity.rotate", first_rotation)
     env = await ph.recv()
     check("the PC accepted a rotation signed by the old key", env.type == "identity.rotated")
     dev = pairing.PairedDevice.load(fp)
@@ -266,12 +273,21 @@ async def rotation_tests(tmp):
     ph2 = phone(old_id)
     await ph2.connect()
     await ph2.send("ping")
+    again = await ph2.recv()
+    check("a phone still signing with the replaced key is sent the acknowledgement again",
+          again.type == "identity.rotated" and again.payload == {"new_pub": new_id.public_b64})
     check("during the grace period the old key still signs in (a lost ack can't lock the phone out)", (await ph2.recv()).type == "pong")
+    await ph2.send("identity.rotate", first_rotation)
+    repeat = await ph2.recv()
+    check("the same notice again is only acknowledged: nothing changes",
+          repeat.type == "identity.rotated" and pairing.PairedDevice.load(fp).phone_rotations == 1
+          and notices == [(fp, "phone")])
+    check("test_rotation_notifies_user: the app is told once", notices == [(fp, "phone")])
     ph2.w.close(); await asyncio.sleep(0.2)
     ph3 = phone(new_id)
     await ph3.connect()
     await ph3.send("ping")
-    check("the new key signs in", (await ph3.recv()).type == "pong")
+    check("the new key signs in, with nothing left to acknowledge", (await ph3.recv()).type == "pong")
     check("…which retires the old key", pairing.PairedDevice.load(fp).identity_pub_prev is None)
     ph3.w.close(); await asyncio.sleep(0.2)
     stale = phone(old_id)
@@ -284,11 +300,20 @@ async def rotation_tests(tmp):
     ph4 = phone(new_id)
     await ph4.connect()
     evil = S.Identity.generate()
-    await ph4.send("identity.rotate", {"new_pub": evil.public_b64, "sig": S.sign_rotation(evil, fp, evil.public_b64)})
+    await ph4.send("identity.rotate", {"new_pub": evil.public_b64, "counter": 2,
+                                      "sig": S.sign_rotation(evil, fp, evil.public_b64, 2)})
     await asyncio.sleep(0.3)
     check("a rotation not signed by the current key is ignored and audited",
           pairing.PairedDevice.load(fp).identity_pub == new_id.public_b64
           and any(x["type"] == L.SECURITY_ERROR and x["meta"].get("error") == "bad_identity_rotation" for x in server.ledger.records()))
+    for label, signer, counter in (("test_rotation_replay_rejected: the earlier notice", old_id, 1),
+                                   ("a skipped number", new_id, 3), ("a used number", new_id, 1),
+                                   ("test_rotation_old_key_cannot_rotate", old_id, 2)):
+        await ph4.send("identity.rotate", {"new_pub": evil.public_b64, "counter": counter,
+                                          "sig": S.sign_rotation(signer, fp, evil.public_b64, counter)})
+        await asyncio.sleep(0.2)
+        dev = pairing.PairedDevice.load(fp)
+        check(f"{label} changes nothing", dev.identity_pub == new_id.public_b64 and dev.phone_rotations == 1)
     check("accepted rotations are in the ledger", any(x["type"] == L.IDENTITY_ROTATED and x["meta"]["who"] == "phone" for x in server.ledger.records()))
 
     print("   the PC rotates its identity key while the phone is connected")
@@ -297,10 +322,21 @@ async def rotation_tests(tmp):
     new_pc = pairing.pc_identity().public_b64
     check("the connected phone is told immediately", notified == 1 and env.type == "identity.rotate" and env.payload["new_pub"] == new_pc)
     check("the notice is signed by the OLD PC key the phone knows",
-          S.verify_rotation(known_pc["pub"], fp, env.payload["new_pub"], env.payload["sig"]))
+          S.verify_rotation(known_pc["pub"], fp, env.payload["new_pub"], env.payload["sig"], env.payload["counter"]))
     check("a forged notice (new key signing for itself) would not verify",
-          not S.verify_rotation(env.payload["new_pub"], fp, "AAAA", env.payload["sig"]))
+          not S.verify_rotation(env.payload["new_pub"], fp, "AAAA", env.payload["sig"], env.payload["counter"]))
+    try:
+        pairing.rotate_pc_identity()   # this phone hasn't acknowledged the change yet
+        again = True
+    except pairing.RotationPending:
+        again = False
+    check("a second change waits until every phone has the first", not again)
+    check("test_rotation_counter_monotonic: the PC's number waits for the acknowledgement",
+          env.payload["counter"] == 1 and pairing.PairedDevice.load(fp).pc_rotations == 0)
     await ph4.send("identity.rotated", {"new_pub": env.payload["new_pub"]})
+    await ph4.send("identity.rotated", {"new_pub": env.payload["new_pub"]})
+    await asyncio.sleep(0.2)
+    check("…and moves once, however often it is acknowledged", pairing.PairedDevice.load(fp).pc_rotations == 1)
     await asyncio.sleep(0.3)
     check("after the phone acknowledges, the PC records it and deletes the old private key",
           pairing.PairedDevice.load(fp).pc_pub_acked == new_pc and pairing.pc_identity_prev() is None)
@@ -317,7 +353,7 @@ async def rotation_tests(tmp):
     await late.connect()
     notice = await late.recv()
     check("the returning phone authenticates the PC with the old key, then learns the new one",
-          notice.type == "identity.rotate" and S.verify_rotation(old_pc, fp, notice.payload["new_pub"], notice.payload["sig"]))
+          notice.type == "identity.rotate" and S.verify_rotation(old_pc, fp, notice.payload["new_pub"], notice.payload["sig"], notice.payload["counter"]))
     await late.send("identity.rotated", {"new_pub": notice.payload["new_pub"]})
     await asyncio.sleep(0.3)
     check("now fully rotated: acknowledged and the old key is gone",
@@ -392,7 +428,7 @@ async def network_tests(tmp):
     # concurrent updates of a device record never lose a change
     import threading
     feats = list(__import__("phonebridge.security.permissions", fromlist=["x"]).FEATURES)
-    feats.remove("remote_control")
+    feats = [f for f in feats if not f.startswith("pc.")]
     from phonebridge.security import permissions as P
     def toggle(f):
         P.set_mode(pairing.PairedDevice.load(fp), f, P.DENY)

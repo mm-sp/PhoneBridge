@@ -7,6 +7,8 @@ methods here, which send to the connected phone.
 from __future__ import annotations
 
 import re
+import threading
+import time
 from pathlib import Path
 
 import gi
@@ -17,6 +19,7 @@ from gi.repository import Adw, Gio, GLib, Gtk  # noqa: E402
 
 from .. import pairing
 from ..screensync import glue as sync_glue, settings as sync_settings
+from ..security import permissions
 from .apps_page import AppsPage
 from .calls_page import CallsPage
 from .clipboard_page import ClipboardBridge, ClipboardPage
@@ -24,6 +27,7 @@ from .device_page import DevicePage
 from .files_page import FilesPage
 from .messages_page import MessagesPage
 from .mirror_page import MirrorPage
+from . import pc_control_dialog
 from .notifications_page import NotificationsPage
 from .pairing_window import PairingWindow
 from .photos_page import PhotosPage
@@ -45,6 +49,21 @@ SECTIONS = [
     ("security", "Security", "security-high-symbolic|channel-secure-symbolic"),
 ]
 
+
+# The phone's own names for its permissions (PcAccess.FEATURES in the Android app), so the user can find the switch.
+PHONE_PERMISSIONS = {
+    "files": "Files", "photos": "Photos and videos", "notifications": "Notifications", "sms": "Messages (read)",
+    "sms_send": "Sending messages", "calls": "Calls and contacts", "call_dial": "Placing calls",
+    "clipboard": "Clipboard sync", "screen": "Screen mirroring", "webcam": "Camera",
+    "remote_control": "Remote control of this phone", "apps": "Apps", "hotspot": "Hotspot", "screen_sync": "Screen sync", "device_status": "Phone status",
+    "files_browse": "Files: list them", "files_download": "Files: copy them to the PC",
+    "files_upload": "Files: save files from the PC", "notification_actions": "Notification buttons and replies",
+    "device_info": "Device details",
+}
+# Refused requests the PC makes on its own: nothing to tell the user.
+_BACKGROUND_REQUESTS = {"screen.state_request"}
+# One reminder per permission in this time: clipboard updates and touch input are sent far more often.
+DENIAL_TOAST_SECONDS = 30
 
 # Page sizes: tabs load this many first, then "Load more" fetches the next page.
 SMS_PAGE = 20
@@ -71,6 +90,11 @@ _LOAD_RESPONSES = {
     "photos.list_result": "photos",
     "apps.list": "apps",
 }
+# Request -> the message (type, telling payload fields) the phone answers with, as this PC's permissions judge it.
+_ANSWER_TO = {request: (answer, {}) for request, (_page, what) in _LOAD_REQUESTS.items()
+              for answer, answered in _LOAD_RESPONSES.items() if answered == what}
+_ANSWER_TO |= {"notifications.sync": ("notifications.all", {}), "files.get": ("file.offer", {}),
+               "photos.get": ("file.offer", {"photo_id": "any"})}
 
 
 class MainWindow(Adw.ApplicationWindow):
@@ -84,12 +108,14 @@ class MainWindow(Adw.ApplicationWindow):
         self._active_fp: str | None = None  # phone the tabs show/control
         self._updating_dropdown = False
         self._current_key = "device"
+        self._denial_toasted: dict[str, float] = {}  # phone permission -> when its refusal was last shown
 
         self._device_page = DevicePage(on_pair=self._open_pairing, on_forget=self._forget_device,
                                        on_control=self._set_active_phone,
                                        on_disconnect=lambda fp: self._disconnect_phone(fp),
-                                       on_hotspot=lambda action: self._send("hotspot.request", {"action": action}),
-                                       on_mount=self._mount_phone, on_relay=self._configure_relay)
+                                       on_hotspot=self._request_hotspot,
+                                       on_mount=self._mount_phone, on_relay=self._configure_relay,
+                                       on_ask_status=self._ask_phone_status)
         self._mounts: dict[str, object] = {}
         self._notifications_page = NotificationsPage(
             on_action=self._on_notification_action,
@@ -181,7 +207,8 @@ class MainWindow(Adw.ApplicationWindow):
         sidebar_toolbar = Adw.ToolbarView()
         sidebar_header = Adw.HeaderBar(title_widget=Gtk.Label(label="PhoneBridge", css_classes=["heading"]))
         sidebar_toolbar.add_top_bar(sidebar_header)
-        sidebar_toolbar.set_content(sidebar_list)
+        sidebar_toolbar.set_content(Gtk.ScrolledWindow(child=sidebar_list, hscrollbar_policy=Gtk.PolicyType.NEVER,
+                                                       propagate_natural_height=False))
         bottom = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4, margin_bottom=10, margin_start=10,
                          margin_end=10)
         status_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2, css_classes=["status-card"])
@@ -214,13 +241,16 @@ class MainWindow(Adw.ApplicationWindow):
         self._control_banner.connect("button-clicked", lambda _b: self._revoke_pc_control())
         content_toolbar.add_top_bar(self._control_banner)
         GLib.timeout_add_seconds(2, self._refresh_control_banner)
+        self._drop_hotspot_profile()   # left by a run that ended without cleaning up
+        GLib.timeout_add_seconds(self.HOTSPOT_CHECK_SECONDS, self._check_hotspot_profile)
         self._toasts = Adw.ToastOverlay()
         self._toasts.set_child(self._stack)
         content_toolbar.set_content(self._toasts)
         split_view.set_content(Adw.NavigationPage(title="Content", child=content_toolbar))
 
         self.set_content(split_view)
-        self._clip_bridge = ClipboardBridge(self, self._on_local_clipboard_changed, self._on_local_image_changed)
+        self._clip_bridge = ClipboardBridge(self, self._on_local_clipboard_changed, self._on_local_image_changed,
+                                            self._on_local_clipboard_replaced)
         self.connect("close-request", self._on_close)
         self._update_link_label()
 
@@ -229,22 +259,28 @@ class MainWindow(Adw.ApplicationWindow):
     def _refresh_control_banner(self) -> bool:
         import time
 
-        active = [d for d in pairing.PairedDevice.list_all() if d.pc_control_active()]
+        devices = pairing.PairedDevice.list_all()
+        page = getattr(self, "_device_page", None)
+        if page is not None:
+            page.sync_pc_control(devices)   # the cards' checkboxes follow the same stored state as the banner
+        active = [d for d in devices if d.pc_control_active()]
         if active:
-            left = max(1, int((max(d.pc_control_until for d in active) - time.time()) // 60) + 1)
+            until = max(d.pc_grants[c] for d in active for c in d.pc_active_caps())
+            ends = ("until you revoke it" if until >= pairing.PC_CONTROL_NO_DEADLINE
+                    else f"switches off in {pc_control_dialog.time_left(until, time.time())}")
             names = ", ".join(f"“{d.name}”" for d in active)
-            self._control_banner.set_title(f"{names} can control this PC — switches off in {left} min")
+            count = len({c for d in active for c in d.pc_active_caps()})
+            self._control_banner.set_title(f"{names}: {count} PC permission{'s' if count != 1 else ''} on — "
+                                           f"the last one {ends}")
         self._control_banner.set_revealed(bool(active))
         return True
 
     def _revoke_pc_control(self) -> None:
-        from ..security import permissions
-
         for d in pairing.PairedDevice.list_all():
-            if d.allow_pc_control:
+            if d.pc_grants:
                 permissions.set_mode(d, "remote_control", permissions.DENY)
         self._refresh_control_banner()
-        self.toast("Remote control revoked")
+        self.toast("All PC permissions revoked")
 
     # ---------------------------------------------------------------- navigation
 
@@ -257,10 +293,10 @@ class MainWindow(Adw.ApplicationWindow):
         self._stack.set_visible_child_name(key)
         title = next(t for k, t, _i in SECTIONS if k == key)
         self._content_title.set_title(title)
-        if self._connected:
-            page = self._pages[key]
-            if hasattr(page, "on_shown"):
-                page.on_shown()
+        page = self._pages[key]
+        # Pages that show this PC's own state (works_offline) are brought up to date with or without a phone.
+        if hasattr(page, "on_shown") and (self._connected or getattr(page, "works_offline", False)):
+            page.on_shown()
 
     def _open_pairing(self) -> None:
         connected = self._fingerprint()
@@ -286,8 +322,8 @@ class MainWindow(Adw.ApplicationWindow):
         dialog.present()
 
     def _disconnect_phone(self, fingerprint: str) -> None:
-        """Ask the phone to stay disconnected (until "Connect" is tapped on it), so another
-        paired phone can take over."""
+        """Ask the phone to step aside for ten minutes (sooner if "Connect" is tapped on it), so another paired phone
+        can take over."""
         conn = self._server.get_connection(fingerprint)
         if conn is None:
             return
@@ -299,7 +335,7 @@ class MainWindow(Adw.ApplicationWindow):
                 conn.close()
 
         self._net_thread.run_coro(go())
-        self.toast(f"Disconnected {self._phone_name(fingerprint)}")
+        self.toast(f"Disconnected {self._phone_name(fingerprint)}. It reconnects after about 10 minutes unless you pause it there.")
 
     def _on_device_paired(self, device: pairing.PairedDevice) -> None:
         self._device_page.sync_with_disk()
@@ -353,7 +389,8 @@ class MainWindow(Adw.ApplicationWindow):
             if error:
                 GLib.idle_add(self.toast, error)
             else:
-                GLib.idle_add(lambda: (Gio.AppInfo.launch_default_for_uri(f"file://{mount.path}", None), False)[1])
+                # as_uri() escapes spaces and other characters of the path (it ends in the phone's name)
+                GLib.idle_add(lambda: (Gio.AppInfo.launch_default_for_uri(mount.path.as_uri(), None), False)[1])
 
         threading.Thread(target=work, daemon=True).start()
 
@@ -384,11 +421,35 @@ class MainWindow(Adw.ApplicationWindow):
         if fingerprint is None:
             self.toast("Phone not connected")
             return False
+        blocked = self._blocked_here(fingerprint, type_)
+        if blocked:
+            # Don't make the phone read (and maybe prompt for) data this PC would throw away on arrival.
+            message = f"“{blocked}” is turned off for this phone on this PC (Security tab)."
+            if type_ in _LOAD_REQUESTS:
+                page_key, what = _LOAD_REQUESTS[type_]
+                self._pages[page_key].loading_refused(what, message)
+            elif type_ == "files.get":
+                self._files_page.download_refused(payload.get("path"), message)
+            elif type_ == "photos.get":
+                self._photos_page.download_refused(message)
+            return False
         self._net_thread.run_coro(self._server.send(fingerprint, "control", type_, payload))
         if type_ in _LOAD_REQUESTS:
             page_key, what = _LOAD_REQUESTS[type_]
             self._pages[page_key].loading_started(what)
         return True
+
+    @staticmethod
+    def _blocked_here(fingerprint: str, type_: str) -> str | None:
+        """This PC's name for the permission that is set to Deny and would drop the answer to request `type_`, if any."""
+        answer = _ANSWER_TO.get(type_)
+        if answer is None:
+            return None
+        feature = permissions.feature_for(answer[0], answer[1])
+        device = pairing.PairedDevice.load(fingerprint)
+        if device is None or feature is None or permissions.mode_of(device, feature) != permissions.DENY:
+            return None
+        return permissions.FEATURES[feature]
 
     def _msg_load_progress(self, payload: dict) -> None:
         what = payload.get("what", "")
@@ -403,22 +464,30 @@ class MainWindow(Adw.ApplicationWindow):
             self._connected[fingerprint] = address
         else:
             self._connected.pop(fingerprint, None)
+            if fingerprint == self._hotspot_joined_fp:
+                GLib.timeout_add_seconds(self.HOTSPOT_PHONE_GONE_SECONDS, self._hotspot_phone_gone, fingerprint)
         self._device_page.set_connected(fingerprint, connected, address, link)
         self._sync.link_kind = link if connected else ""
         self._banner.set_revealed(not self._connected)
         if connected:
-            self._net_thread.run_coro(self._server.send(fingerprint, "control", "device.info_request", {}))
             if self._active_fp not in self._connected or self._active_fp == fingerprint:
                 self._set_active_phone(fingerprint)  # first phone, or the active one came back
         elif fingerprint == self._active_fp:
             self._mirror_page.on_disconnected()
             self._webcam_page.on_disconnected()
+            self._calls_page.on_disconnected()
+            self._files_page.on_disconnected()
+            self._photos_page.on_disconnected()
+            self._app.withdraw_notification("call")
+            self._denial_toasted.clear()
             self._notifications_page.clear()
             others = list(self._connected)
             if others:
                 self._set_active_phone(others[0])
         self._refresh_phone_selector()
         self._sync.on_link_change(self._fingerprint() is not None)
+        if self._current_key == "security":
+            self._security_page.refresh()   # it names who is connected: don't leave that on screen once it changes
 
     def _video_transport(self) -> str | None:
         return self._server.video_transport.get(self._fingerprint() or "")
@@ -454,15 +523,14 @@ class MainWindow(Adw.ApplicationWindow):
         for page in self._pages.values():
             if hasattr(page, "reset"):
                 page.reset()
-        # Cheap things load straight away; heavy pages load when opened.
+            if switching and hasattr(page, "forget_phone"):
+                page.forget_phone()   # one phone's data must not be shown, or answered, as another's
+        # Only notifications load straight away. Messages, calls and contacts are asked for when their page is opened, so
+        # the phone's permission questions appear for something the user is doing, not merely because it connected.
         if not self._is_ios(fingerprint):
             self._send("notifications.sync", {})
-            self._send("sms.list_threads", {"offset": 0, "limit": SMS_PAGE})
-            self._send("calls.history_request", {"offset": 0, "limit": CALLS_PAGE})
-            self._send("contacts.list_request", {"offset": 0, "limit": CONTACTS_PAGE})
-            self._messages_page.mark_requested()  # so opening the tab doesn't ask again
-            self._calls_page.mark_requested()
-            self._send("screen.state_request", {})
+            # No screen.state_request here: the phone reports its screen by itself on connect, and asking needs its
+            # "Remote control" permission, which would prompt the phone's user on every connection.
         page = self._pages[self._current_key]
         if hasattr(page, "on_shown"):
             page.on_shown()
@@ -546,32 +614,92 @@ class MainWindow(Adw.ApplicationWindow):
         if payload.get("state") == "failed":
             self.toast(payload.get("message") or "The picture message couldn't be sent")
 
+    HOTSPOT_ANSWER_SECONDS = 180   # the phone's owner has to approve first
+    _hotspot_asked: tuple[str, float] | None = None
+
+    def _ask_phone_status(self, fingerprint: str) -> None:
+        self._net_thread.run_coro(self._server.send(fingerprint, "control", "device.info_request", {}))
+        self.toast("Asked. Answer on the phone if it shows a question.")
+
+    def _request_hotspot(self, action: str) -> None:
+        fp = self._fingerprint()
+        self._hotspot_asked = (fp, time.monotonic()) if action == "start_local" and fp else None
+        if action == "stop_local":
+            self._drop_hotspot_profile()
+        if self._send("hotspot.request", {"action": action}):
+            self._server.audit("privacy.changed", fp, setting="hotspot.request", value=action)
+
+    def _hotspot_credentials(self, fp: str, payload: dict) -> tuple[str, str] | None:
+        """The network name and password, only as the one answer to a start asked for here, by that phone."""
+        asked, ssid, password = self._hotspot_asked, payload.get("ssid"), payload.get("password")
+        if (asked is None or asked[0] != fp or time.monotonic() - asked[1] > self.HOTSPOT_ANSWER_SECONDS
+                or not isinstance(ssid, str) or not isinstance(password, str)
+                or not 0 < len(ssid.encode()) <= 32 or not 8 <= len(password) <= 63):
+            return None
+        self._hotspot_asked = None
+        return ssid, password
+
+    # The PC's connection to a phone hotspot is temporary: it goes with the hotspot, the phone or the app.
+    HOTSPOT_PHONE_GONE_SECONDS = 60   # joining switches networks, so the phone drops for a moment and comes back
+    HOTSPOT_CHECK_SECONDS = 15
+    _hotspot_joined_fp: str | None = None
+
+    @staticmethod
+    def _hotspot_state_file():
+        return pairing.DEVICES_DIR.parent / "hotspot_profile.json"
+
+    def _drop_hotspot_profile(self) -> None:
+        from .. import wifi_join
+
+        self._hotspot_joined_fp = None
+        state = self._hotspot_state_file()
+        if state.exists():
+            threading.Thread(target=wifi_join.cleanup, args=(state,), daemon=True).start()
+
+    def _check_hotspot_profile(self) -> bool:
+        from .. import wifi_join
+
+        state = self._hotspot_state_file()
+        if state.exists():   # left the network, or the phone stopped its hotspot
+            threading.Thread(target=wifi_join.cleanup_if_inactive, args=(state,), daemon=True).start()
+        return True
+
+    def _hotspot_phone_gone(self, fingerprint: str) -> bool:
+        if fingerprint == self._hotspot_joined_fp and fingerprint not in self._connected:
+            self._drop_hotspot_profile()
+        return False
+
     def _msg_hotspot_state(self, payload: dict) -> None:
         fp = self._fingerprint() or ""
+        if (not payload.get("on") and payload.get("kind") != "tether"
+                and self._hotspot_joined_fp in (None, fp)):
+            self._drop_hotspot_profile()
         if payload.get("error"):
             self._device_page.set_hotspot_text(fp, payload["error"])
             self.toast(payload["error"])
         elif payload.get("on"):
-            ssid, password = payload.get("ssid", ""), payload.get("password", "")
-            self._device_page.set_hotspot_text(fp, f"On — {ssid}  /  {password}")
+            self._device_page.set_hotspot_text(fp, "On")   # never the password outside the dialog it was asked for
+            shared = self._hotspot_credentials(fp, payload)
+            if shared is None:
+                return
+            ssid, password = shared
             dialog = Adw.MessageDialog(
                 transient_for=self, heading="Phone hotspot is on",
-                body=f"Network: {ssid}\nPassword: {password}\n\nThis is a private network with no internet. "
-                     "Joining it disconnects this PC from its current Wi-Fi.")
+                body=f"Network: {ssid}\n\nThis is a private network with no internet. Joining it disconnects this PC "
+                     "from its current Wi-Fi. The password is not shown, and the connection is removed afterwards.")
             dialog.add_response("close", "Close")
             dialog.add_response("join", "Join from this PC")
             dialog.set_response_appearance("join", Adw.ResponseAppearance.SUGGESTED)
 
             def on_response(_d, response: str) -> None:
                 if response == "join":
-                    import threading
-
                     from .. import wifi_join
 
                     def join() -> None:   # off the GTK thread: it waits for NetworkManager; the password never reaches a command line
-                        _ok, message = wifi_join.join(ssid, password)
+                        _ok, message = wifi_join.join(ssid, password, self._hotspot_state_file())
                         GLib.idle_add(self.toast, message)
 
+                    self._hotspot_joined_fp = fp
                     threading.Thread(target=join, daemon=True).start()
                     self.toast(f"Joining {ssid}…")
 
@@ -600,9 +728,11 @@ class MainWindow(Adw.ApplicationWindow):
         image = payload.get("image")
         if image:
             if len(image) <= 6 * 1024 * 1024:  # base64 of the 4 MiB cap
-                self._last_clip_image = image
-                self._clip_bridge.set_image(image)
-                self.toast("Copied image from phone")
+                if self._clip_bridge.set_image(image):
+                    self._last_clip_image, self._last_clip_text = image, None
+                    self.toast("Copied image from phone")
+                else:
+                    self.toast("Couldn't read the image the phone sent")
             return
         text = payload.get("text", "")
         if not text:
@@ -610,7 +740,7 @@ class MainWindow(Adw.ApplicationWindow):
         self._clipboard_page.set_remote_text(text)
         self._mirror_page.set_clipboard(text, "phone")
         if self._clipboard_page.sync_switch.get_active() or payload.get("copied_on_phone"):
-            self._last_clip_text = text  # suppress the echo our own clipboard write triggers
+            self._last_clip_text, self._last_clip_image = text, None  # suppress the echo our own write triggers
             self._clip_bridge.set_text(text, expire=True)   # synced text doesn't linger on the clipboard
             preview = " ".join(text.split())
             self.toast(f"Copied from phone: {preview[:60]}{'…' if len(preview) > 60 else ''}")
@@ -627,7 +757,9 @@ class MainWindow(Adw.ApplicationWindow):
         self._desktop_notify(f"sms-{payload.get('thread_id')}", who, payload.get("message", {}).get("text", ""),
                              "messages")
 
-    def _msg_sms_sent(self, _payload: dict) -> None:
+    def _msg_sms_sent(self, payload: dict) -> None:
+        if not payload.get("mms"):   # a picture message announced by the phone says nothing about a text still waiting
+            self._messages_page.text_sent(str(payload.get("address") or ""))
         self._send("sms.list_threads", {"offset": 0, "limit": SMS_PAGE})
 
     def _msg_calls_history(self, payload: dict) -> None:
@@ -644,7 +776,7 @@ class MainWindow(Adw.ApplicationWindow):
 
     def _msg_call_state(self, payload: dict) -> None:
         self._calls_page.on_state(payload)
-        if payload.get("state") == "ended":
+        if payload.get("state") in ("active", "ended"):   # answered or over: it is no longer ringing
             self._app.withdraw_notification("call")
 
     def _msg_photos_list_result(self, payload: dict) -> None:
@@ -685,14 +817,69 @@ class MainWindow(Adw.ApplicationWindow):
             self._sync.on_mirror_error(payload.get("message", "") or payload.get("state"))
             self._mirror_page.stop_if_running()
             self.toast(payload.get("message", ""))
+        else:
+            self._sync.on_phone_status(str(payload.get("message", "")))
 
     def _msg_webcam_status(self, payload: dict) -> None:
+        ended = payload.get("state") in ("error", "stopped")
+        if ended:   # the phone's camera is not streaming (any more): don't keep waiting on a frozen or empty picture
+            self._webcam_page.stop_if_running()
         self._webcam_page.set_status(payload.get("message", ""))
-        if payload.get("state") == "error":
+        if ended:
             self.toast(payload.get("message", ""))
 
     def _msg_error(self, payload: dict) -> None:
-        self.toast(payload.get("message", "Phone reported an error"))
+        message = payload.get("message", "Phone reported an error")
+        if payload.get("transfer_id"):
+            self._files_page.on_phone_failed(str(payload["transfer_id"]), message)
+        if payload.get("source_path"):
+            self._files_page.request_failed(str(payload["source_path"]), message)
+        if payload.get("photo_id"):
+            self._photos_page.request_failed(str(payload["photo_id"]), message)
+        if payload.get("sms_address"):
+            self._messages_page.text_failed(str(payload["sms_address"]), str(payload.get("reason") or message))
+        request = str(payload.get("request", ""))
+        if request in _LOAD_REQUESTS:   # that list won't come: say why where it was going to appear
+            page_key, what = _LOAD_REQUESTS[request]
+            self._pages[page_key].loading_failed(what, message)
+        self.toast(message)
+
+    def _msg_permission_denied(self, payload: dict) -> None:
+        """The phone's permission manager refused a request, or is still asking its user. Whatever was waiting for the
+        answer must stop waiting, and the user needs to know where the switch is. (file.offer: file_transfer.py.)"""
+        type_ = str(payload.get("type", ""))
+        feature = str(payload.get("feature", ""))
+        if type_ in _BACKGROUND_REQUESTS or type_ == "file.offer":
+            return
+        name = PHONE_PERMISSIONS.get(feature, feature)
+        message = f"The phone didn't allow “{name}”. Approve it there, or change it in PhoneBridge › Security."
+        if type_ in _LOAD_REQUESTS:
+            page_key, what = _LOAD_REQUESTS[type_]
+            self._pages[page_key].loading_refused(what, message)
+        elif type_ in ("sms.send", "sms.send_mms"):
+            self._messages_page.send_refused(type_ == "sms.send_mms", payload.get("request_id"),
+                                             f"“{name}” isn't allowed on the phone")
+            self.toast(f"Not sent. {message}")
+        elif type_ == "call.dial":
+            self._calls_page.dial_refused()
+            self.toast(f"Not called. {message}")
+        elif type_ == "mirror.start":
+            self._msg_mirror_status({"state": "denied", "message": message})
+        elif type_ in ("webcam.start", "webcam.switch"):
+            if type_ == "webcam.start":
+                self._webcam_page.stop_if_running()
+            self._webcam_page.set_status(message)
+            self.toast(message)
+        else:
+            if type_ == "files.get":
+                self._files_page.download_refused(payload.get("path"), message)
+            elif type_ == "photos.get":
+                self._photos_page.download_refused(message)
+            elif type_ == "mirror.input":
+                self._mirror_page.set_status(message)
+            if time.monotonic() - self._denial_toasted.get(feature, float("-inf")) >= DENIAL_TOAST_SECONDS:
+                self._denial_toasted[feature] = time.monotonic()
+                self.toast(message)
 
     # file transfers phone -> PC (called by app.py)
 
@@ -707,6 +894,14 @@ class MainWindow(Adw.ApplicationWindow):
             self._files_page.on_file_received(payload, dest_path)
             if not payload.get("source_path"):
                 self.toast(f"Received {dest_path.name} from phone")
+
+    def on_file_failed(self, payload: dict, reason: str) -> None:
+        if payload.get("photo_id"):
+            self._photos_page.download_failed(str(payload["photo_id"]), reason)
+        else:
+            self._files_page.on_receive_failed(payload, reason)
+            if reason != "cancelled" and not payload.get("source_path"):
+                self.toast(f"A file from the phone didn't arrive: {reason}")
 
     # ---------------------------------------------------------------- actions
 
@@ -736,12 +931,13 @@ class MainWindow(Adw.ApplicationWindow):
         """text = "host[:port]" or "" to switch the relay off."""
         from .. import relay_client
 
-        host, _, port_text = text.partition(":")
-        host = host.strip()
-        if port_text and not port_text.isdigit():
-            self.toast("The port must be a number, e.g. relay.example.com:28200")
-            return
-        port = int(port_text) if port_text else relay_client.DEFAULT_PORT
+        host, port = "", relay_client.DEFAULT_PORT
+        if text.strip():
+            try:
+                host, port = relay_client.parse_address(text)
+            except ValueError as exc:
+                self.toast(str(exc))
+                return
         relay_client.save_config(host or None, port)
         self._net_thread.run_coro(self._server.configure_relay(host or None, port))
         self.toast(f"Relay {host}:{port} turned on" if host else "Relay turned off")
@@ -760,7 +956,8 @@ class MainWindow(Adw.ApplicationWindow):
         self._webcam_page.stop_if_running()
         self._sync.adopt_manual_start()   # no-op when the sync controller itself started this
         self._server.set_video_sink(fingerprint, self._on_mirror_frame)
-        self._send("screen.state_request", {})
+        # No screen.state_request: it needs the phone's "Remote control" permission, which watching the screen does not.
+        # The phone reports its screen state by itself when "Phone status" allows it.
         app = self._mirror_page.app
         return self._send("mirror.start", {"app": app} if app else {})
 
@@ -769,7 +966,7 @@ class MainWindow(Adw.ApplicationWindow):
         if fingerprint is not None:
             self._server.set_video_sink(fingerprint, None)
             self._send("mirror.stop", {})
-        self._sync.stop_mirroring("user", stop_local=False)   # restores the phone display, ends the sync session
+        self._sync.viewer_stopped()   # restores the phone display, ends the sync session
 
     def _on_mirror_frame(self, data: bytes) -> None:
         """Net thread: every access unit counts as a received frame for the sync controller, then goes to the decoder."""
@@ -818,41 +1015,60 @@ class MainWindow(Adw.ApplicationWindow):
     # ---------------------------------------------------------------- clipboard
 
     def current_clipboard_text(self) -> str | None:
-        """Last text seen on the PC clipboard (for the phone's "Get PC clipboard")."""
-        return self._last_clip_text
+        """For the phone's "Get PC clipboard": the text last seen on this clipboard, "" if there is none, None if the
+        clipboard holds something that isn't handed out (a picture, files, a password)."""
+        if self._last_clip_text:
+            return self._last_clip_text
+        return None if self._last_clip_image or self._clip_other else ""
 
     def copy_to_pc(self, text: str) -> None:
-        self._last_clip_text = text
+        self._last_clip_text, self._last_clip_image = text, None
         self._clip_bridge.set_text(text)
         self.toast("Copied")
 
+    @staticmethod
+    def _clipboard_off(fingerprint: str) -> bool:
+        """"Clipboard sync" set to Deny for this phone stops both directions, as the phone's own setting does."""
+        device = pairing.PairedDevice.load(fingerprint)
+        return device is None or permissions.mode_of(device, "clipboard_out") == permissions.DENY   # no pairing: nothing goes
+
     def _send_clipboard_to_phone(self, text: str) -> None:
+        fp = self._fingerprint()
+        if fp is not None and self._clipboard_off(fp):
+            self.toast("“Send this PC's clipboard to the phone” is off for this phone (Security tab)")
+            return
         if self._send("clipboard.update", {"text": text}):
             self.toast("Sent to phone clipboard")
 
     _last_clip_image: str | None = None
+    _clip_other = False   # something without readable text was last put on the clipboard
 
     def _on_local_image_changed(self, b64: str) -> None:
         """An image was copied on the PC: send it to the phone when clipboard sync is on."""
         if b64 == self._last_clip_image:
             return  # our own write coming back
-        self._last_clip_image = b64
+        self._last_clip_image, self._last_clip_text = b64, None
         fp = self._fingerprint()
-        if fp and self._clipboard_page.sync_switch.get_active():
+        if fp and self._clipboard_page.sync_switch.get_active() and not self._clipboard_off(fp):
             self._net_thread.run_coro(
                 self._server.send(fp, "control", "clipboard.update", {"image": b64, "mime": "image/png"})
             )
 
+    def _on_local_clipboard_replaced(self) -> None:
+        """Something that isn't reported as text took the clipboard (a password, a picture, files), or the phone's text
+        expired: don't hand out the old text any more, and treat a new copy of it as new."""
+        self._last_clip_text = self._last_clip_image = None
+        self._clip_other = True
+
     def _on_local_clipboard_changed(self, text: str) -> None:
         if not text or text == self._last_clip_text:
             return
-        self._last_clip_text = text
+        self._last_clip_text, self._last_clip_image, self._clip_other = text, None, False
         self._clipboard_page.add(text, "pc")
         self._mirror_page.set_clipboard(text, "pc")
-        if self._clipboard_page.sync_switch.get_active() and self._fingerprint():
-            self._net_thread.run_coro(
-                self._server.send(self._fingerprint(), "control", "clipboard.update", {"text": text})
-            )
+        fp = self._fingerprint()
+        if fp and self._clipboard_page.sync_switch.get_active() and not self._clipboard_off(fp):
+            self._net_thread.run_coro(self._server.send(fp, "control", "clipboard.update", {"text": text}))
 
     # ---------------------------------------------------------------- desktop notifications
 
@@ -861,7 +1077,8 @@ class MainWindow(Adw.ApplicationWindow):
             return  # already looking at it
         n = Gio.Notification.new(title or "PhoneBridge")
         n.set_body(body[:300])
-        n.set_default_action_and_target_value("app.show-page", GLib.Variant.new_string(page))
+        # PyGObject's name for g_notification_set_default_action_and_target_value (the C name doesn't exist in Python).
+        n.set_default_action_and_target("app.show-page", GLib.Variant.new_string(page))
         if urgent:
             n.set_priority(Gio.NotificationPriority.URGENT)
         self._app.send_notification(notif_id, n)

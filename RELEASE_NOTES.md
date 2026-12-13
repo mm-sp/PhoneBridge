@@ -1,5 +1,35 @@
 # PhoneBridge release notes
 
+## 1.5.0 - 13 December 2026 (pre-release)
+
+**Update the PC app and the phone app together.** This release speaks protocol version 5 only: a 1.5.0 PC refuses a 1.4.0 phone and the other way round. You do not need to pair again.
+
+### Changed
+- **Changed, security (PC):** automatic PC-to-phone clipboard copying is off until you switch on "Sync automatically"; the choice is now remembered.
+- **Changed, security (phone app):** screen and camera, apps, setting the phone clipboard and notification buttons and replies now start at Ask; choices you made are kept. Copying and saving files ask for each file.
+- **Changed, privacy (phone app):** network names and signal, carrier, the phone's custom name, storage and memory are sent only if "Device details" is set to Allow (off by default). Name, model, Android version, battery and whether Wi-Fi or hotspot is on are still sent.
+- **Changed, security (phone app):** opening PhoneBridge opens the PC viewer only once you touch the screen, so another app cannot do it for you. The boot receiver is no longer exported.
+- **Security:** limits on unauthenticated connections and new sessions; a refused question is not asked again right away, even after reconnecting; at most five questions wait on the phone. On the PC an Allow for a file covers that file only.
+- Phone app: a request waiting for Allow or Deny is now also shown inside the app, naming the PC, what it wants, how long Allow lasts, how to take it back and the time left. Disconnecting or changing the setting cancels it.
+- **Changed, security (phone app): files and photos ask first.** Browsing the phone's files, downloading from it, sending files to it and reading its photos are four separate settings, each starting at Ask. If you had set the old files permission to Deny, all three stay Deny; otherwise, including an earlier Allow, all three start at Ask. A file you fetch from the PC using the phone app needs no extra prompt.
+- **Shared folder instead of the home folder.** The phone can browse and download only `~/PhoneBridge-Shared/Outgoing`. Files from the phone arrive in `~/PhoneBridge-Shared/Incoming` (limits: 2 GiB per file, 4 GiB in total, two uploads at a time). Your old `~/Downloads/PhoneBridge` is not touched.
+- **PC control is now eight separate permissions:** shared files, screen view, mouse, keyboard, clipboard reading, applications, Docker, system details. The prompt asks for one at a time; the Device page ("PC permissions") and the Security page switch each; the phone's Security tab lists them and can give one up. **The old single approval is not carried over: grant what you want again.** The clipboard setting is also split by direction.
+- **Permissions on the PC are short-lived.** Mouse, keyboard, clipboard reading, applications and Docker: at most 15 minutes. Screen view and system details: at most 60. All of these end when the phone disconnects or PhoneBridge restarts. Only shared-file access can be given for up to 30 days or "forever". Only the person at the PC can grant. A red banner shows who holds permissions and offers "Revoke now".
+  - **Grants you saved with an earlier build, "forever" included, are removed at the first start** (except shared files). Approve them again when you need them.
+- **Permissions on the phone:** listing files, copying them to the PC, saving files from the PC and photos now ask. An older "Files" Deny stays a Deny; an older Allow does not carry over, all three file permissions start at Ask.
+- **The phone's Terminal tab is unavailable.** The PC refuses every terminal request.
+
+- **Remote access needs your approval on the phone, and a new relay protocol.** The PC only proposes its relay; approve it on the phone's Security tab. **Update the relay server too.** Private-network relays can be approved as such. It was tested on loopback only.
+- **Taking access away stops transfers** already running.
+
+### Fixed
+- **Permissions:** Deny and refused "Ask" prompts now also stop data being sent, in both directions, for messages, calls, notifications, clipboard and screen or camera streaming. The PC says which permission caused a refusal.
+- **Pairing:** closing the "Pair a device" dialog ends pairing. Pairing a phone again keeps the working pairing unless the new one completes.
+- **PC identity:** if the desktop keyring is locked or unreachable at start-up, PhoneBridge says so and stops instead of replacing the PC's identity.
+- **Files:** failed transfers are reported instead of waiting indefinitely, and transferring the same file twice at once no longer risks a damaged copy.
+- **Messages and calls:** PC desktop notifications now appear, a text is marked as sent only once the phone's radio confirms it, and large lists no longer disconnect the phone.
+- Many smaller connection, clipboard, screen, camera and security-log fixes. `CHANGELOG.md` has the full list.
+
 ## 1.4.0
 
 ### New

@@ -1,4 +1,23 @@
-# Release readiness report - 1.4.0
+# Release readiness
+
+## 1.5.0 (unreleased), 5 December 2026
+
+**Verdict: not ready to release.**
+
+Run the PC test suite (strict, including the JVM-compiled Kotlin tests), the protocol fuzzer, Android lint, the builds
+and the shared-folder bind-mount check on the commit you intend to release. Still missing, whatever those show:
+
+- a test of the final build on a physical phone (permissions, transfers, mirroring, camera, hotspot, relay, lock screen,
+  TalkBack, restart);
+- a relay test between two real networks;
+- the boot receiver on a second Android image;
+- an upgrade test from 1.4.0 with a signed build on a device;
+- the security plan's release gates, which are not all met;
+- an independent security review, and the owner's approval.
+
+---
+
+# Historical: release readiness report - 1.4.0
 
 Last updated 2026-11-19 (documentation correction pass). Everything in "Verified" was run on this machine; the rest is explicitly not done.
 

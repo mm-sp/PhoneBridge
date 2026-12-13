@@ -5,6 +5,7 @@ cleanly (an allowed exception type) and never hangs, crashes or accepts somethin
 
   python3 tests/fuzz_protocol.py [--seconds 60] [--seed N]        (also runs briefly as part of the test suite)
 """
+import os.path as _p, sys as _s; _s.path.insert(0, _p.dirname(_p.abspath(__file__))); import _home  # noqa: E401,E402,F401  (first: isolates HOME)
 import argparse
 import asyncio
 import base64
@@ -21,7 +22,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from phonebridge import crypto, pairing, pc_info, secure_session as S, udp_video as uv, updates  # noqa: E402
+from phonebridge import crypto, pairing, shared_files, secure_session as S, udp_video as uv, updates  # noqa: E402
 from phonebridge.protocol import Envelope  # noqa: E402
 from phonebridge.security import permissions as P  # noqa: E402
 from phonebridge.transport import DeviceConnection  # noqa: E402
@@ -157,17 +158,20 @@ def run(seconds_total: float, seed: int) -> None:
 
     # 7: permission mapping + paths
     fuzz("permissions.feature_for", (), lambda t: P.feature_for(t[0], t[1]), lambda: (os.urandom(rng.randint(0, 12)).hex() + rng.choice(["", "photo.", "sms.", "pc.", "file.offer"]), {"photo_id": rng.choice([None, "", 0, "x"])}), per, rng)
-    home = tmp / "home"; (home / "ok").mkdir(parents=True); (home / ".ssh").mkdir(); (home / ".ssh/id").write_text("k"); outside = tmp / "outside"; outside.mkdir(); (outside / "s.txt").write_text("s")
-    (home / "link").symlink_to(outside); pc_info.HOME = home
+    shared = tmp / "shared"; (shared / "ok").mkdir(parents=True); (shared / ".ssh").mkdir(); (shared / ".ssh/id").write_text("k"); outside = tmp / "outside"; outside.mkdir(); (outside / "s.txt").write_text("s")
+    (shared / "link").symlink_to(outside); (shared / "ok/id").write_text("fine")
     def path_check(p):
-        got = pc_info.resolve_home_file(p)
-        if got is not None and not (str(got.resolve()).startswith(str(home.resolve()) + os.sep) and not any(x.startswith(".") for x in got.resolve().relative_to(home.resolve()).parts)):
-            raise AssertionError(f"escaped: {p!r} -> {got}")
-        lst = pc_info.list_dir(p)
-        if lst.get("entries") and lst.get("path", "/") != "/" and ".ssh" in lst["path"]:
-            raise AssertionError(f"listed hidden dir {p!r}")
+        with shared_files.SafeRoot(str(shared)) as root:
+            try:
+                with root.open_file(p) as got:
+                    if os.pread(got.fd, 10, 0) != b"fine":
+                        raise AssertionError(f"escaped: {p!r}")
+            except (OSError, ValueError):
+                pass
+            if any(e["name"] in ("id", "s.txt") for e in root.list_dir(p)[0]) and not p.startswith("ok"):
+                raise AssertionError(f"listed outside {p!r}")
     segs = ["..", ".", "", ".ssh", "link", "ok", "id", "s.txt", "%2e%2e", "\x00", "a" * 300, "~", "/etc", "\\.."]
-    fuzz("pc_info path handling", (OSError, ValueError), path_check, lambda: "/".join(rng.choice(segs) for _ in range(rng.randint(0, 6))), per, rng)
+    fuzz("shared folder path handling", (OSError, ValueError), path_check, lambda: "/".join(rng.choice(segs) for _ in range(rng.randint(0, 6))), per, rng)
 
     # 8: signed update manifests
     pub = S.Identity.generate()
@@ -187,12 +191,12 @@ def run(seconds_total: float, seed: int) -> None:
         while time.monotonic() < end:
             payload = {k: rand_json_value(rng) for k in rng.sample(["transfer_id", "filename", "size", "resume_key", "data_conn", "mime", "dest_path", "photo_id"], rng.randint(0, 8))}
             if rng.random() < 0.5:
-                payload.update({"transfer_id": os.urandom(4).hex(), "size": rng.choice([0, 5, 10**6, -1, 2**70]), "data_conn": True,
+                payload.update({"transfer_id": rng.choice([os.urandom(4).hex(), "same"]), "size": rng.choice([0, 5, 10**6, -1, 2**70, "5", 5.5, True, None]), "data_conn": True,
                                 "filename": rng.choice(["../../x", "/etc/passwd", "a/../../b", "..", "ok.bin", "‮.exe", "x" * 400]), "resume_key": rng.choice(["../../k", "ok", "x" * 100, 7])})
-            try:
+            if rng.random() < 0.2:
+                payload.pop("size", None)
+            try:   # nothing may escape: an exception here would end the phone's connection
                 await file_transfer.accept_offer(FakeConn(), Envelope("control", "file.offer", 1, payload), dest)
-            except (ValueError, TypeError, OSError, AttributeError, OverflowError):
-                pass   # a clean rejection of garbage
             except BaseException as exc:  # noqa: BLE001
                 FAILURES.append(f"accept_offer: {type(exc).__name__}: {exc} on {str(payload)[:120]}"); return n
             n += 1

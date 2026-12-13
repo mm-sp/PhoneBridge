@@ -5,6 +5,7 @@ video sink, completely separately from the normal control connection's JSON disp
 and the control connection must keep working normally at the same time (the whole point
 of splitting them). Run directly: `python3 tests/test_video_connection.py`
 """
+import os.path as _p, sys as _s; _s.path.insert(0, _p.dirname(_p.abspath(__file__))); import _home  # noqa: E401,E402,F401  (first: isolates HOME)
 import asyncio
 import os
 import shutil
@@ -17,6 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from phonebridge import crypto, pairing, transport  # noqa: E402
 from phonebridge.protocol import Envelope  # noqa: E402
+from phonebridge.security import permissions  # noqa: E402
 
 PASS = 0
 FAIL = 0
@@ -52,6 +54,7 @@ async def main_async() -> int:
                                   identity_pub=ident.public_b64)
     device.save()
 
+    transport.VIDEO_POLICY_SECONDS = 0.05   # so a permission change is picked up within the test's short waits
     server = transport.ControlChannelServer(port=0)
     await server.start()
     real_port = server._server.sockets[0].getsockname()[1]  # noqa: SLF001
@@ -103,6 +106,59 @@ async def main_async() -> int:
 
     check("control messages still dispatch correctly alongside the live video stream",
           len(received_control) == 1 and received_control[0].payload["battery_pct"] == 99)
+
+    print("3b. switching the screen permission off stops a stream that is already running")
+
+    async def send_frame(data: bytes) -> bool:
+        before = len(received_frames)
+        video_writer.write(crypto.pack_frame(cipher.encrypt(data)))
+        await video_writer.drain()
+        await asyncio.sleep(0.2)
+        return len(received_frames) > before
+
+    permissions.set_mode(pairing.PairedDevice.load(device.fingerprint), "screen", permissions.DENY)
+    await asyncio.sleep(0.1)
+    check("with screen=deny no further frame reaches the viewer", not await send_frame(b"denied"))
+    permissions.set_mode(pairing.PairedDevice.load(device.fingerprint), "screen", permissions.ASK)
+    await asyncio.sleep(0.1)
+    check("with screen=ask and no approval for this session, nothing either", not await send_frame(b"unasked"))
+    server.get_connection(device.fingerprint).granted.add("screen")
+    check("…once approved for this session, frames flow", await send_frame(b"approved"))
+    server.get_connection(device.fingerprint).granted.clear()
+    permissions.set_mode(pairing.PairedDevice.load(device.fingerprint), "screen", permissions.ALLOW)
+    await asyncio.sleep(0.1)
+    check("allowing it again resumes the same video connection", await send_frame(b"allowed"))
+    del received_frames[3:]
+
+    print("3c. withdrawing the screen closes the video connection and tells the phone to stop capturing")
+    server.get_connection(device.fingerprint).granted.add("screen")
+    await server.withdraw(device.fingerprint, "screen")
+    check("the video connection is closed", await asyncio.wait_for(video_reader.read(1), 3) == b"")
+    check("…the earlier \"yes\" is forgotten", "screen" not in server.get_connection(device.fingerprint).granted)
+    told = []
+    while len(told) < 2:
+        n = crypto.unpack_frame_len(await asyncio.wait_for(control_reader.readexactly(4), 3))
+        env = Envelope.from_json(session.cipher.decrypt(await control_reader.readexactly(n)))
+        if env.type in ("mirror.stop", "webcam.stop"):
+            told.append(env.type)
+    check("…and the phone is told to stop both", told == ["mirror.stop", "webcam.stop"])
+    video_reader, video_writer = await open_tls(real_port)
+    video_writer.write((device.fingerprint + ":video\n").encode("utf-8"))
+    await video_writer.drain()
+    await asyncio.sleep(0.2)
+    check("a new video connection works once the screen is allowed", await send_frame(b"again"))
+    await server.disconnect_all(False)
+    check("\"Disconnect all\" closes the video connection too", await asyncio.wait_for(video_reader.read(1), 3) == b"")
+    del received_frames[3:]
+    control_reader, control_writer = await open_tls(real_port)
+    session = await phone_connect(control_reader, control_writer, device.fingerprint, session_key, ident,
+                                  server.cert_fingerprint)
+    cipher = session.data_cipher("video")
+    video_reader, video_writer = await open_tls(real_port)
+    video_writer.write((device.fingerprint + ":video\n").encode("utf-8"))
+    await video_writer.drain()
+    await asyncio.sleep(0.2)
+    server.set_video_sink(device.fingerprint, lambda frame: received_frames.append(frame))
 
     print("4. clearing the sink stops delivery without breaking the connection")
     server.set_video_sink(device.fingerprint, None)

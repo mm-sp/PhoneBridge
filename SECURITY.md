@@ -12,4 +12,4 @@ You can expect an acknowledgement within a few days. This is a hobby project wit
 Only the latest release receives fixes.
 
 ## Scope and design
-Architecture, tested properties and known limits (including that no independent human audit has been done, and that phone-to-PC control gives a paired phone a shell on the PC while it is enabled): `docs/SECURITY.md`. Signing identity and release process: `docs/SIGNING.md`.
+Architecture, tested properties and known limits (including that no independent human audit has been done, and that phone-to-PC control gives a paired phone your files, mouse and keyboard on the PC while it is enabled, which is enough to run commands even though the built-in terminal is unavailable): `docs/SECURITY.md`. Signing identity and release process: `docs/SIGNING.md`.

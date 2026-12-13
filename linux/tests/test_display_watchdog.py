@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """The display watchdog: if the PC app dies with the phone panel powered off, a separate process restores it.
 Logic with fakes, plus a real end-to-end run (real process killed with SIGKILL, stub adb). Run: python3 tests/test_display_watchdog.py"""
+import os.path as _p, sys as _s; _s.path.insert(0, _p.dirname(_p.abspath(__file__))); import _home  # noqa: E401,E402,F401  (first: isolates HOME)
 import json
 import os
 import signal

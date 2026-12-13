@@ -37,9 +37,29 @@ def _key_matches(pem: bytes, cert) -> bool:
     return key.public_key().public_bytes(*fmt) == cert.public_key().public_bytes(*fmt)
 
 
+def unreachable_identity() -> str | None:
+    """Why this PC's existing identity cannot be used right now (a message for the user), or None.
+
+    An existing certificate whose key is missing from the stand-in file store means the key is in the desktop keyring,
+    which could not be reached. Making a new identity then would overwrite the certificate every paired phone pins, and
+    the pairings would stay broken after the keyring is back."""
+    if not CERT_PATH.exists() or KEY_PATH.exists():
+        return None
+    store = _store()
+    if not store.fallback or store.get(KEY_NAME) is not None:
+        return None
+    return ("PhoneBridge could not reach your desktop keyring, where this PC's keys are stored. Unlock the keyring, "
+            "then close PhoneBridge and open it again. Nothing was changed.\n\n"
+            "If the keyring's contents are gone for good, delete "
+            f"{CERT_PATH} and pair your phones again.")
+
+
 def ensure_server_identity() -> tuple[Path, str]:
     """Returns (cert_path, sha256_fingerprint_hex). The private key lives in the keystore (desktop keyring), never
     in a file; an old server_key.pem from earlier versions is moved there and deleted."""
+    problem = unreachable_identity()
+    if problem:
+        raise RuntimeError(problem)
     if CONFIG_DIR.exists():   # tighten installs created before the dir was private (keys, pairings live here)
         CONFIG_DIR.chmod(0o700)
         if (CONFIG_DIR / "devices").is_dir():

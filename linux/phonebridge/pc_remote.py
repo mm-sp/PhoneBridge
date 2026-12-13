@@ -11,6 +11,8 @@ signals there); app.py hops onto it with GLib.idle_add.
 from __future__ import annotations
 
 import logging
+import os
+import time
 import secrets
 from pathlib import Path
 
@@ -46,6 +48,9 @@ KEYSYMS = {
 class RemoteDesktop:
     """One portal session (pointer + keyboard + one monitor stream)."""
 
+    # Called when a running session is ended from outside (the desktop's "stop sharing"), not by close().
+    on_closed = None
+
     def __init__(self) -> None:
         self._bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
         self._sender = self._bus.get_unique_name()[1:].replace(".", "_")
@@ -57,17 +62,24 @@ class RemoteDesktop:
         # "Allow remote interaction" off in the dialog, which grants viewing only.
         self.devices = 0
         self._starting = False
+        self._attempt = 0  # portal replies belonging to an abandoned attempt are ignored
         self._waiters: list = []
         self._closed_sub = 0
 
     @property
     def ready(self) -> bool:
-        return self.session is not None
+        """True only once the session has actually started. A session handle exists from the first step, while the
+        PC's owner may still be looking at (or about to refuse) the dialog."""
+        return self.session is not None and not self._starting
+
+    @property
+    def starting(self) -> bool:
+        return self._starting
 
     # ------------------------------------------------------------- session setup
 
     def ensure(self, done) -> None:
-        """done(error_or_None) once a session exists (asks the user on the PC the first time)."""
+        """done(error_or_None) once the session has started (asks the user on the PC the first time)."""
         if self.ready:
             done(None)
             return
@@ -75,6 +87,7 @@ class RemoteDesktop:
         if self._starting:
             return
         self._starting = True
+        self._attempt += 1
         token = secrets.token_hex(8)
         self._request(RD, "CreateSession", lambda h: GLib.Variant("(a{sv})", ({
             "handle_token": GLib.Variant("s", h), "session_handle_token": GLib.Variant("s", "pb" + token)},)),
@@ -82,6 +95,8 @@ class RemoteDesktop:
 
     def _finish(self, error: str | None) -> None:
         self._starting = False
+        if error:
+            self.close()  # a refused or half-made session must not look usable; the next request starts afresh
         waiters, self._waiters = self._waiters, []
         for w in waiters:
             w(error)
@@ -91,9 +106,12 @@ class RemoteDesktop:
         handle = "h" + secrets.token_hex(6)
         path = f"/org/freedesktop/portal/desktop/request/{self._sender}/{handle}"
         sub = 0
+        attempt = self._attempt
 
         def on_response(_conn, _sender, _path, _iface, _signal, params) -> None:
             self._bus.signal_unsubscribe(sub)
+            if attempt != self._attempt:
+                return
             code, results = params.unpack()
             if code != 0:
                 self._finish("Remote control was not allowed on the PC" if code == 1 else f"portal error {code}")
@@ -108,7 +126,8 @@ class RemoteDesktop:
                 bus.call_finish(res)
             except GLib.Error as exc:
                 self._bus.signal_unsubscribe(sub)
-                self._finish(f"portal call {method} failed: {exc.message}")
+                if attempt == self._attempt:
+                    self._finish(f"portal call {method} failed: {exc.message}")
 
         self._bus.call(PORTAL, PORTAL_PATH, iface, method, make_args(handle), None,
                        Gio.DBusCallFlags.NONE, -1, None, on_called)
@@ -117,7 +136,7 @@ class RemoteDesktop:
         self.session = results["session_handle"]
         self._closed_sub = self._bus.signal_subscribe(
             PORTAL, "org.freedesktop.portal.Session", "Closed", self.session, None,
-            Gio.DBusSignalFlags.NONE, lambda *a: self._on_closed())
+            Gio.DBusSignalFlags.NONE, lambda *a: self._on_portal_closed())
         opts = {"types": GLib.Variant("u", 3), "persist_mode": GLib.Variant("u", 2)}
         try:
             saved = TOKEN_PATH.read_text().strip()
@@ -144,9 +163,13 @@ class RemoteDesktop:
     def _on_started(self, results: dict) -> None:
         token = results.get("restore_token")
         if token:
-            TOKEN_PATH.parent.mkdir(parents=True, exist_ok=True)
-            TOKEN_PATH.write_text(token)
-            TOKEN_PATH.chmod(0o600)
+            try:
+                TOKEN_PATH.parent.mkdir(parents=True, exist_ok=True)
+                with open(os.open(TOKEN_PATH, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
+                    os.fchmod(f.fileno(), 0o600)  # a file left by an older version may be more open
+                    f.write(token)
+            except OSError as exc:  # the dialog will simply be shown again next time
+                log.warning("could not save the remote desktop permission: %s", exc)
         self.streams = [{"node": node, "size": tuple(props.get("size", (0, 0))),
                          "kind": "window" if props.get("source_type") == 2 else "screen"}
                         for node, props in (results.get("streams") or [])]
@@ -155,12 +178,23 @@ class RemoteDesktop:
         log.info("remote desktop session ready (devices %d, %d streams: %s)", self.devices, len(self.streams), self.streams)
         self._finish(None)
 
+    def _on_portal_closed(self) -> None:
+        was_running = self.ready
+        self._on_closed()
+        if was_running and self.on_closed:
+            self.on_closed()
+
     def _on_closed(self) -> None:
         log.info("remote desktop session closed")
         if self._closed_sub:
             self._bus.signal_unsubscribe(self._closed_sub)
+            self._closed_sub = 0
         self.session = None
         self.streams = []
+        self.devices = 0
+        self._attempt += 1
+        if self._starting:  # closed before it started: no further reply will come, so answer the waiters now
+            self._finish("Remote control was closed on the PC")
 
     def forget_choice(self) -> None:
         """Drop the remembered selection so the next session asks which windows to share."""
@@ -241,9 +275,10 @@ class RemoteDesktop:
             self.keysym(m, False)
 
     def type_text(self, text: str) -> None:
-        for ch in text:
-            if ch == "\n":
-                self.tap_key(Gdk.KEY_Return)
+        # Gdk.unicode_to_keyval has no key for control characters: Enter and Tab are named here.
+        for ch in text.replace("\r\n", "\n").replace("\r", "\n"):
+            if ch in "\n\t":
+                self.tap_key(Gdk.KEY_Return if ch == "\n" else Gdk.KEY_Tab)
                 continue
             sym = Gdk.unicode_to_keyval(ord(ch))
             if sym:
@@ -254,7 +289,14 @@ class ScreenStreamer:
     """PipeWire monitor stream -> scaled JPEG frames at a few fps (cheap to decode on the
     phone, no H.264 decoder needed there)."""
 
+    on_error = None   # on_error(message): the capture stopped by itself (called on the GTK thread)
+
+    MIN_QUALITY = 20
+    HOLD_SECONDS = 15.0   # after a slow send, quality is not raised again for this long
+    _hold_until = 0.0
+
     def __init__(self, remote: RemoteDesktop, on_frame, max_width: int = 1280, fps: int = 8, quality: int = 55) -> None:
+        self.max_quality = self.quality = quality
         if not Gst.is_initialized():
             Gst.init(None)
         stream = remote.stream
@@ -264,14 +306,46 @@ class ScreenStreamer:
         self._pipeline = Gst.parse_launch(
             f"pipewiresrc fd={fd} path={stream['node']} do-timestamp=true keepalive-time=500 ! "
             f"videoconvert ! videoscale ! video/x-raw,width=[16,{max_width}],pixel-aspect-ratio=1/1 ! "
-            f"videorate drop-only=true ! video/x-raw,framerate={fps}/1 ! jpegenc quality={quality} ! "
+            f"videorate drop-only=true ! video/x-raw,framerate={fps}/1 ! jpegenc name=enc quality={quality} ! "
             "appsink name=sink emit-signals=true max-buffers=1 drop=true sync=false"
         )
         w, h = stream["size"] or (1920, 1080)
         scale = min(1.0, max_width / w) if w else 1.0
         self.size = (int(w * scale), int(h * scale))
         self._pipeline.get_by_name("sink").connect("new-sample", self._on_sample)
+        bus = self._pipeline.get_bus()
+        bus.add_signal_watch()
+        bus.connect("message::error", self._on_bus_message)
+        bus.connect("message::eos", self._on_bus_message)
         self._pipeline.set_state(Gst.State.PLAYING)
+
+    def adapt(self, send_seconds: float) -> None:
+        """Called with how long the last frame took to get onto the wire: a slow send means the link can't keep up with
+        this picture size, so lower the JPEG quality (smaller frames); creep back up while sends are quick, but only
+        once HOLD_SECONDS have passed without a slow one (a lossy link sends quickly between stalls)."""
+        q = self.quality
+        now = time.monotonic()
+        if send_seconds > 0.4:
+            self._hold_until = now + self.HOLD_SECONDS
+            q = max(self.MIN_QUALITY, q - 10)
+        elif send_seconds < 0.12 and now >= self._hold_until:
+            q = min(self.max_quality, q + 5)
+        if q != self.quality and self._pipeline is not None:
+            self.quality = q
+            enc = self._pipeline.get_by_name("enc")
+            if enc is not None:
+                enc.set_property("quality", q)
+            log.info("screen view: JPEG quality -> %d (last frame took %.0f ms)", q, send_seconds * 1000)
+
+    def _on_bus_message(self, _bus, message) -> None:
+        if message.type == Gst.MessageType.ERROR:
+            error, debug = message.parse_error()
+            log.warning("screen capture error: %s (%s)", error, debug)
+            reason = str(error.message)
+        else:
+            reason = "the shared screen is gone"
+        if self._pipeline is not None and self.on_error:
+            self.on_error(reason)
 
     def _on_sample(self, sink) -> Gst.FlowReturn:
         sample = sink.emit("pull-sample")
@@ -287,5 +361,6 @@ class ScreenStreamer:
 
     def stop(self) -> None:
         if self._pipeline is not None:
+            self._pipeline.get_bus().remove_signal_watch()
             self._pipeline.set_state(Gst.State.NULL)
             self._pipeline = None

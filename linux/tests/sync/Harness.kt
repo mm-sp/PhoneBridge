@@ -90,6 +90,15 @@ fun main(args: Array<String>) {
     check("failed launch reported", AppLaunchSyncManager({}, { false }, { false }, { true }, { true }, { t }).onRemoteCommand(cmdUser) == (false to "launch_failed"))
     check("viewer command is not a phone launch", m.onRemoteCommand(SyncWire.make(Cmd.START_MIRRORING, sid, Origin.USER, JSONObject(), t)).second == "not_a_launch_command")
 
+    check("stop and screen-on are accepted whatever session label they carry",
+        listOf(Cmd.STOP_MIRRORING, Cmd.DISPLAY_ON).all {
+            SyncValidator({ t }).validate(SyncWire.make(it, "z".repeat(16), Origin.AUTO, JSONObject(), t).toPayload(), sid).ok })
+    check("app sync off: the PC can't start mirroring through it", !ScreenPolicy.mayStart(false) && ScreenPolicy.mayStart(true))
+    check("the screen stays on if Smart Screen Mode is disabled or automatic screen-off is off",
+        !ScreenPolicy.mayBlank("disabled", true, false) && !ScreenPolicy.mayBlank("automatic", false, false))
+    check("…unless the owner just asked on the phone", ScreenPolicy.mayBlank("disabled", false, true))
+    check("otherwise it may be turned off", ScreenPolicy.mayBlank("automatic", true, false) && ScreenPolicy.mayBlank("enabled", true, false))
+
     println("KOTLIN $pass passed, $fail failed")
     System.exit(if (fail == 0) 0 else 1)
 }

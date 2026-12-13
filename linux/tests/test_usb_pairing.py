@@ -3,6 +3,7 @@
 Wi-Fi pairing listener (accept_one_pairing_wifi) serves it unchanged. Checks: the tunnel is set up for the PAIRING port, the
 SPAKE2 pairing completes through a loopback connection with a fake phone, and a wrong PIN over USB is refused and counted.
 Run: `python3 tests/test_usb_pairing.py`"""
+import os.path as _p, sys as _s; _s.path.insert(0, _p.dirname(_p.abspath(__file__))); import _home  # noqa: E401,E402,F401  (first: isolates HOME)
 import base64
 import json
 import os
@@ -35,7 +36,7 @@ def phone_over_loopback(port, pin):
     mine = crypto.Keypair.generate()
     ctx = "|".join(["phonebridge-pair-v4", offer["pub"], mine.public_b64(), offer["nonce"]]).encode()
     pake = spake2.Spake2("A", pin, ctx)
-    _send_line(sock, {"v": 4, "pub": mine.public_b64(), "name": "USB phone", "spake": base64.b64encode(pake.share).decode()})
+    _send_line(sock, {"v": 5, "pub": mine.public_b64(), "name": "USB phone", "spake": base64.b64encode(pake.share).decode()})
     first = _recv_line(sock)
     if first.get("ok") is False:
         return sock, first

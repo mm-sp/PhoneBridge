@@ -20,13 +20,15 @@ import org.json.JSONObject
 object DeviceInfo {
     @SuppressLint("MissingPermission")
     fun collect(ctx: Context): JSONObject {
+        // Network names and signal, the custom device name, storage and memory leave only when the owner allowed it.
+        val detailed = PcAccess.mode(ctx, "device_info") == PcAccess.Mode.ALLOW
         val o = JSONObject()
         o.put("name", Pairing.deviceName())
         o.put("model", Pairing.deviceName())
         o.put("os", "Android ${Build.VERSION.RELEASE}")
         o.put("android_version", Build.VERSION.RELEASE)
         o.put("sdk", Build.VERSION.SDK_INT)
-        runCatching {
+        if (detailed) runCatching {
             Settings.Global.getString(ctx.contentResolver, Settings.Global.DEVICE_NAME)
         }.getOrNull()?.let { o.put("device_name", it) }
 
@@ -47,6 +49,16 @@ object DeviceInfo {
             })
         }
 
+        val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        val caps = cm.getNetworkCapabilities(cm.activeNetwork)
+        o.put("on_wifi", caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true)
+        o.put("hotspot_on", Net.hotspotOn(ctx))
+        if (!detailed) {
+            o.remove("battery_temp_c")
+            o.remove("battery_health")
+            return o
+        }
+
         // Mobile network
         val tm = ctx.getSystemService(Context.TELEPHONY_SERVICE) as TelephonyManager
         runCatching { o.put("carrier", tm.networkOperatorName ?: "") }
@@ -63,10 +75,6 @@ object DeviceInfo {
         runCatching { o.put("sim_state", if (tm.simState == TelephonyManager.SIM_STATE_READY) "Ready" else "No SIM") }
 
         // Wi-Fi
-        val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
-        val caps = cm.getNetworkCapabilities(cm.activeNetwork)
-        o.put("on_wifi", caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true)
-        o.put("hotspot_on", Net.hotspotOn(ctx))
         runCatching {
             val wm = ctx.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
             val info = wm.connectionInfo
