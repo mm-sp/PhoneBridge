@@ -86,6 +86,11 @@ class LocalLedger(SecurityLedger):
         self._path = path
         self._lock = threading.Lock()
         raw = keystore.get(SIGNING_KEY_NAME)
+        # The file store next to a ledger must never sign with a different key from the one that signed its last record:
+        # a run without the desktop keyring (or a script forcing the file store) would leave records that fail
+        # verification for good.
+        if keystore.backend == "file":
+            self._refuse_foreign_key(path, raw)
         if raw is None:
             key = Ed25519PrivateKey.generate()
             keystore.set(SIGNING_KEY_NAME, key.private_bytes(Encoding.Raw, PrivateFormat.Raw, NoEncryption()))
@@ -95,6 +100,23 @@ class LocalLedger(SecurityLedger):
         self.public_key_b64 = base64.b64encode(key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)).decode()
         path.parent.mkdir(parents=True, exist_ok=True)
         self._prev = self._last_hash()
+
+    @staticmethod
+    def _refuse_foreign_key(path: Path, raw: bytes | None) -> None:
+        signer = None
+        for line in reversed(_read(path).splitlines()):
+            try:
+                signer = json.loads(line)["pub"]
+                break
+            except (ValueError, KeyError, TypeError):
+                continue
+        if signer is None:
+            return
+        if raw is not None:
+            public = Ed25519PrivateKey.from_private_bytes(raw).public_key()
+            if base64.b64encode(public.public_bytes(Encoding.Raw, PublicFormat.Raw)).decode() == signer:
+                return
+        raise OSError("the audit ledger was signed with a key this key store does not hold; nothing was added to it")
 
     def _last_hash(self) -> str:
         last = GENESIS
