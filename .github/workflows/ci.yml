@@ -64,14 +64,6 @@ jobs:
           cat apt-attempt.log
           grep -E '^(E|W):' apt-attempt.log | head -n 8 | sed 's/%/%25/g' | while IFS= read -r line; do echo "::error title=apt::$line"; done
           exit 1
-      - name: PC tests (allow optional prerequisites to be missing)
-        env: { PHONEBRIDGE_STRICT: '0' }
-        run: |
-          set -o pipefail
-          tools/run_tests.sh 2>&1 | tee pc-tests.log
-      - name: Explain failure (annotations)
-        if: failure()
-        run: .github/ci-annotate.sh pc-tests.log "pc tests"
       - uses: gradle/actions/setup-gradle@v4
         with: { gradle-version: '8.14.7' }
       - name: Provision K0 Kotlin test prerequisites
@@ -106,6 +98,14 @@ jobs:
           }
           fetch_jar org.json json 20240303 3cf6cd6892e32e2b4c1c39e0f52f5248a2f5b37646fdfbb79a66b46b618414ed
           fetch_jar org.bouncycastle bcprov-jdk18on 1.87 12d2d3dd82a9ec15e92ec7c7943ee64f6097c6dc12c07e984f1693b77565b9aa
+      - name: PC tests (allow optional prerequisites to be missing)
+        env: { PHONEBRIDGE_STRICT: '0' }
+        run: |
+          set -o pipefail
+          tools/run_tests.sh 2>&1 | tee pc-tests.log
+      - name: Explain failure (annotations)
+        if: failure()
+        run: .github/ci-annotate.sh pc-tests.log "pc tests"
       - name: K0 Kotlin tests (strict)
         env: { PHONEBRIDGE_STRICT: '1' }
         timeout-minutes: 20
