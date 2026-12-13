@@ -125,6 +125,16 @@ def ledger_tests(tmp):
     other.append(L.AUTH_OK, "evil")
     r = L.LedgerVerifier(led.public_key_b64).verify_file(tmp / "other.jsonl")
     check("records signed by a different key are rejected", not r.ok)
+    before = (tmp / "audit.jsonl").read_text()
+    for name, store in (("an empty", keystore.FileStore(tmp / "ks-empty")), ("another key's", keystore.FileStore(tmp / "ks2"))):
+        try:
+            L.LocalLedger(tmp / "audit.jsonl", store)
+            refused = False
+        except OSError:
+            refused = True
+        check(f"{name} file store cannot add to a ledger signed by another key", refused)
+    check("...and it neither writes to the ledger nor makes a key",
+          (tmp / "audit.jsonl").read_text() == before and keystore.FileStore(tmp / "ks-empty").get(L.SIGNING_KEY_NAME) is None)
     check("truncating the tail is not silently accepted as the full log's chain", with_lines(lines[:3]).ok and with_lines(lines[:3]).records == 3)
     check("PrivateBlockchain is the real anchored ledger (see test_anchor.py)", L.PrivateBlockchain.__name__ == "PrivateBlockchain")
 
