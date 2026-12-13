@@ -4,9 +4,11 @@
 
 # PhoneBridge
 
-Securely connect and control your Android phone and Linux PC with wireless and USB connectivity. An account-free, cloud-free bridge between an **Android phone** and a **Linux desktop**: notifications, SMS/MMS, calls, photos, files, clipboard, screen mirroring with control, phone-as-webcam, and (opt-in) controlling the PC from the phone. Everything travels directly between your two devices, end-to-end encrypted.
+**Use your Android phone from your Linux desktop. No account, no cloud.**
 
-> **Status: 1.4.0, pre-release.** Not yet published. Licensed under Apache-2.0. Verified on one phone (Xiaomi Mi A3, Android 17) and one PC (Ubuntu 24.04). Not available on Google Play (see `docs/PLAY_STORE.md`).
+Mirror and control the screen, use the phone as a webcam, read and send SMS, handle notifications, sync the clipboard and move files. The two devices talk directly to each other over Wi-Fi or USB, with encryption.
+
+> **Early pre-release (1.4.0).** Expect bugs. It has been verified on one phone (Xiaomi Mi A3, Android 17) and one PC (Ubuntu 24.04), and has had no independent security review. Testers on other devices are very welcome: [open an issue](https://github.com/mm-sp/PhoneBridge/issues). Not on Google Play (see `docs/PLAY_STORE.md`).
 
 ## Features and status
 Labels: **Implemented** = built and covered by automated tests and/or the author's hardware runs; **Partial** = works but with known gaps; **Experimental** = may fail on some apps/devices; **Not tested** = code exists, not exercised on a device in this release. Details and file locations: [`docs/PROJECT_REPORT.md`](docs/PROJECT_REPORT.md).
@@ -35,19 +37,23 @@ Labels: **Implemented** = built and covered by automated tests and/or the author
 | The shrunk (R8) release APK | **Partially tested** on one phone (Mi A3, Android 17, USB tunnel): it starts, pairs, mirrors, transfers a file and enforces the PC-control approval with no crash in those paths; most features were not exercised - see `docs/DEVICE_SMOKE_TEST.md` |
 | iPhone app, screen-rotation sync, localisation | Not implemented |
 
-## Screenshots
-_Screenshots will be added here. They must be real captures of the running apps._
-
-| PC: Device page | PC: Screen mirror | Android: Home | Android: Security |
-|---|---|---|---|
-| _placeholder_ `docs/screenshots/pc-device.png` | _placeholder_ `docs/screenshots/pc-mirror.png` | _placeholder_ `docs/screenshots/android-home.png` | _placeholder_ `docs/screenshots/android-security.png` |
-
 ## Quick start
+You build the phone app yourself for now. There is no APK release that matches this code, so **do not use the `-auto` debug APK on the releases page**: it is 1.5.0 and cannot connect to the 1.4.0 PC app.
+
+**PC** (system packages are listed in the [installation guide](docs/INSTALLATION.md)):
 ```sh
-./packaging/install.sh && phonebridge        # Linux app
-# Android: install the APK from the release page (see docs/INSTALLATION.md), then pair via QR or PIN
+git clone https://github.com/mm-sp/PhoneBridge.git && cd PhoneBridge
+./packaging/install.sh   # user-local, no root
+phonebridge
 ```
-Build from source: `docs/BUILD_GUIDE.md`. Run all tests: `tools/run_tests.sh`.
+**Phone** (needs JDK 17, Android SDK platform 35 and Gradle 8.14; see the [build guide](docs/BUILD_GUIDE.md)):
+```sh
+cd android
+echo "sdk.dir=$HOME/Android/Sdk" > local.properties
+gradle :app:assembleDebug
+adb install app/build/outputs/apk/debug/app-debug.apk
+```
+Then pair by QR code or PIN.
 
 ## Documentation
 | | |

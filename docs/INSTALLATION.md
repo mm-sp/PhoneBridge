@@ -11,7 +11,7 @@ phonebridge                     # or start it from the app menu
 Webcam: `packaging/setup-webcam.sh` (needs root to load the kernel module). Running from a checkout without installing: `cd linux && python3 -m phonebridge.app` (needs `pip install -r requirements.txt`).
 
 ## Android app
-1. Download `phonebridge-<version>.apk` and `SHA256SUMS` from the release page and check `sha256sum -c SHA256SUMS`.
+1. No APK release matches this code yet: build it from source (see the README quick start). Do not use the `-auto` debug APK on the releases page with this version. Once a matching release exists, download `phonebridge-<version>.apk` and `SHA256SUMS` from it and check `sha256sum -c SHA256SUMS`.
 2. Allow your file manager/browser to "Install unknown apps" (Settings -> Apps -> Special app access).
 3. Open the APK. Google Play Protect may warn about an app from an unknown developer that uses accessibility, SMS and screen capture. Use "More details" -> "Install anyway" only if you obtained the APK from the official release and the checksum matches. Do not disable Play Protect. Alternative: `adb install phonebridge-<version>.apk`.
 4. Installing a build signed with a different key (for example a debug build) over an existing install is refused by Android; uninstall first (this removes the pairing).
